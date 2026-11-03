@@ -9,8 +9,12 @@ import com.haocli.mcp.jsonrpc.JsonRpcException;
 import com.haocli.mcp.protocol.McpCallToolRequest;
 import com.haocli.mcp.protocol.McpCallToolResult;
 import com.haocli.mcp.protocol.McpInitializeRequest;
+import com.haocli.mcp.protocol.McpProtocolVersion;
 import com.haocli.mcp.protocol.McpSchemaSanitizer;
 import com.haocli.mcp.protocol.McpToolDescriptor;
+import com.haocli.mcp.elicitation.ElicitationRequest;
+import com.haocli.mcp.elicitation.ElicitationResponse;
+import com.haocli.mcp.elicitation.McpElicitationHandler;
 import com.haocli.mcp.resources.McpResourceContent;
 import com.haocli.mcp.resources.McpResourceDescriptor;
 import com.haocli.mcp.transport.McpTransport;
@@ -29,17 +33,50 @@ public class McpClient implements AutoCloseable {
     private static final String INITIALIZE_TIMEOUT_ENV = "HAOCLI_MCP_INITIALIZE_TIMEOUT_SECONDS";
 
     private final String serverName;
+    private final McpProtocolVersion protocolVersion;
     private final JsonRpcClient rpc;
     private final McpTransport transport;
+    private volatile McpElicitationHandler elicitationHandler = McpElicitationHandler.CANCEL;
     private volatile JsonNode serverCapabilities = JsonNodeFactory.instance.objectNode();
 
     public McpClient(String serverName, McpTransport transport) {
+        this(serverName, transport, McpProtocolVersion.LEGACY);
+    }
+
+    public McpClient(String serverName, McpTransport transport, McpProtocolVersion protocolVersion) {
+        this.protocolVersion = java.util.Objects.requireNonNull(protocolVersion);
         this.serverName = serverName;
         this.transport = transport;
-        this.rpc = new JsonRpcClient(transport);
+        this.rpc = new JsonRpcClient(transport, protocolVersion);
+        this.rpc.setSupportedElicitationModes(() -> elicitationHandler.supportedModes());
+    }
+
+    public boolean isModern() { return protocolVersion.modern(); }
+
+    /** Set by McpServerManager; used by the modern MRTR request loop. */
+    public void setElicitationHandler(McpElicitationHandler handler) {
+        elicitationHandler = handler == null ? McpElicitationHandler.CANCEL : handler;
+    }
+
+    public ElicitationResponse elicit(ElicitationRequest request) {
+        ElicitationResponse response = elicitationHandler.elicit(request);
+        return response == null ? ElicitationResponse.cancel() : response;
     }
 
     public void initialize() throws IOException {
+        if (isModern()) {
+            JsonNode result = rpc.request("server/discover", JsonNodeFactory.instance.objectNode(), initializeTimeoutSeconds());
+            JsonNode versions = result.path("supportedProtocolVersions");
+            boolean supported = false;
+            if (versions.isArray()) {
+                for (JsonNode version : versions) {
+                    if (version.isTextual() && protocolVersion.value().equals(version.textValue())) supported = true;
+                }
+            }
+            if (!supported) throw new IOException("MCP server/discover 未声明支持固定版本 2026-07-28；不会自动降级，请检查服务端或 protocolVersion 配置");
+            serverCapabilities = result.path("capabilities");
+            return;
+        }
         JsonNode result = rpc.request("initialize", McpInitializeRequest.toJson(), initializeTimeoutSeconds());
         serverCapabilities = result == null ? JsonNodeFactory.instance.objectNode() : result.path("capabilities");
         rpc.sendNotification("notifications/initialized", JsonNodeFactory.instance.objectNode());
@@ -108,7 +145,7 @@ public class McpClient implements AutoCloseable {
             args = MAPPER.readTree(argumentsJson);
         }
         ObjectNode params = McpCallToolRequest.toJson(toolName, args);
-        JsonNode result = rpc.request("tools/call", params, 60);
+        JsonNode result = requestWithInputs("tools/call", params);
         McpCallToolResult callResult = MAPPER.treeToValue(result, McpCallToolResult.class);
         ToolOutput output = callResult.toToolOutput();
         if (callResult.isError()) {
@@ -143,7 +180,7 @@ public class McpClient implements AutoCloseable {
     public List<McpResourceContent> readResource(String uri) throws IOException {
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("uri", uri);
-        JsonNode result = rpc.request("resources/read", params, 60);
+        JsonNode result = requestWithInputs("resources/read", params);
         JsonNode contents = result.path("contents");
         if (!contents.isArray()) {
             return List.of();
@@ -158,7 +195,65 @@ public class McpClient implements AutoCloseable {
         return resourceContents;
     }
 
+    public JsonNode getPrompt(String name, JsonNode arguments) throws IOException {
+        ObjectNode params = JsonNodeFactory.instance.objectNode().put("name", name);
+        if (arguments != null) params.set("arguments", arguments.deepCopy());
+        return requestWithInputs("prompts/get", params);
+    }
+
+    private static final int MAX_INPUT_ROUNDS = 4;
+    private static final int MAX_INPUT_REQUESTS = 8;
+    private static final int MAX_INPUT_MAP_CHARS = 65536;
+
+    private JsonNode requestWithInputs(String method, ObjectNode original) throws IOException {
+        if (!isModern()) return rpc.request(method, original, 60);
+        ObjectNode params = original.deepCopy();
+        for (int round = 0; ; round++) {
+            JsonNode result = rpc.requestWithInputs(method, params);
+            if ("complete".equals(result.path("resultType").asText())) return result;
+            if (round >= MAX_INPUT_ROUNDS) throw new IOException("MRTR 超过补充输入轮数上限");
+            JsonNode requests = result.get("inputRequests");
+            JsonNode state = result.get("requestState");
+            if ((requests == null && state == null) || (state != null && !state.isTextual()))
+                throw new IOException("MRTR input_required 缺少输入或 requestState 不是字符串");
+            if (requests != null && (!requests.isObject() || requests.size() > MAX_INPUT_REQUESTS
+                    || requests.toString().length() > MAX_INPUT_MAP_CHARS))
+                throw new IOException("MRTR inputRequests 格式错误或超过大小上限");
+            List<ElicitationRequest> parsed = new ArrayList<>();
+            if (requests != null) {
+                var fields = requests.fields();
+                try {
+                    while (fields.hasNext()) {
+                        var entry = fields.next();
+                        parsed.add(ElicitationRequest.parse(serverName, entry.getKey(), entry.getValue()));
+                    }
+                } catch (IllegalArgumentException e) {
+                    throw new IOException("MRTR inputRequests 包含无效或不支持的补充输入");
+                }
+            }
+            ObjectNode responses = JsonNodeFactory.instance.objectNode();
+            for (ElicitationRequest request : parsed) {
+                ElicitationResponse response = elicit(request);
+                if (response.action() == ElicitationResponse.Action.ACCEPT
+                        && (request.mode() == ElicitationRequest.Mode.URL && response.content() != null
+                        || request.mode() == ElicitationRequest.Mode.FORM && response.content() == null))
+                    throw new IOException("MRTR elicitation 响应 content 与 mode 不符");
+                responses.set(request.requestKey(), response.toJson());
+            }
+            java.util.Set<String> responseKeys = new java.util.HashSet<>();
+            responses.fieldNames().forEachRemaining(responseKeys::add);
+            java.util.Set<String> requestKeys = new java.util.HashSet<>();
+            if (requests != null) requests.fieldNames().forEachRemaining(requestKeys::add);
+            if (!responseKeys.equals(requestKeys)) throw new IOException("MRTR inputResponses key 不匹配");
+            // State and answers belong only to the immediate retry; never accumulate them.
+            params = original.deepCopy();
+            if (requests != null) params.set("inputResponses", responses);
+            if (state != null) params.set("requestState", state.deepCopy());
+        }
+    }
+
     public void subscribeResource(String uri) throws IOException {
+        if (isModern()) throw new IOException("MCP 2026-07-28 不支持 resources/subscribe；现代变化通知尚未实现，请手动重新读取资源");
         ObjectNode params = JsonNodeFactory.instance.objectNode();
         params.put("uri", uri);
         rpc.request("resources/subscribe", params, 30);
@@ -253,6 +348,7 @@ public class McpClient implements AutoCloseable {
 
     /** 探活：server 回了结果或回了“不支持 ping”的错误都算活着，超时或断开才抛 IOException。 */
     public void ping(long timeoutMillis) throws IOException {
+        if (isModern()) return;
         try {
             rpc.request("ping", JsonNodeFactory.instance.objectNode(), timeoutMillis, TimeUnit.MILLISECONDS);
         } catch (JsonRpcException ignored) {

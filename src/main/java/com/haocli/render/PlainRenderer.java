@@ -6,6 +6,9 @@ import com.haocli.hitl.ApprovalPolicy;
 import com.haocli.hitl.ApprovalRequest;
 import com.haocli.hitl.ApprovalResult;
 import com.haocli.llm.LlmClient;
+import com.haocli.mcp.elicitation.ElicitationPrompter;
+import com.haocli.mcp.elicitation.ElicitationRequest;
+import com.haocli.mcp.elicitation.ElicitationResponse;
 import com.haocli.util.AnsiStyle;
 
 import java.io.BufferedReader;
@@ -170,6 +173,20 @@ public final class PlainRenderer implements Renderer {
         }
         out.println("  [HITL] 连续多次无效输入，保守处理为拒绝");
         return ApprovalResult.reject("连续多次无效输入");
+    }
+
+    @Override
+    public java.util.Set<String> supportedElicitationModes() {
+        return java.util.Set.of("form", "url");
+    }
+
+    @Override
+    public synchronized ElicitationResponse promptElicitation(ElicitationRequest request) {
+        return ElicitationPrompter.prompt(request, out, prompt -> {
+            out.print(prompt);
+            out.flush();
+            return in.readLine();
+        }, ElicitationPrompter.desktopBrowser());
     }
 
     @Override
