@@ -13,7 +13,7 @@ AI 编码助手进入 Hao CLI 仓库时先读这个文件：Codex 直接读取�
 - 面向商业使用的 Java Agent 命令行工具，对标 Claude Code。已交付 23 期：ReAct → Plan+DAG → Memory → RAG → Multi-Agent → HITL → 并行工具 → 多模型 → 联网 → MCP → 长上下文 → Chrome DevTools → CDP 复用 → Skill → TUI → LSP 诊断 → Side-Git 快照 → Prompt 分层 → Runtime API → 图片输入 → 微信 iLink 文本消息（最小可用版）
 - 启动画面显示的版本是 `v16.1.0`，Maven 打出的 jar 是 `haocli-1.0-SNAPSHOT.jar`，两者不一致是正常的
 - `PAI.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆
-- 下一步：MCP 的 OAuth 登录、sampling。面试题对齐升级（`docs/interview-upgrade-plan.md`）已全部完成，里面记着各项的取舍和实测数据
+- MCP HTTP 已支持预注册公共客户端 OAuth Code + PKCE S256（授权服务器必须支持 response_type=code、PKCE S256 和 token auth none；若声明 grant types 则需包含 authorization_code；`/mcp login|logout`，细节见 `docs/specs/mcp-oauth.md`）；MCP 双协议默认 2025-03-26，server 显式 protocolVersion=2026-07-28 才启用现代核心，不协商、不降级；现代无握手/session/ping/订阅或变化通知。仅现代 tools/call、resources/read、prompts/get 支持有界 MRTR 补充输入，其他请求拒绝 input_required；仅这三种现代 MRTR 操作按当前 UI 动态声明 form/url；普通请求、通知、WeChat、benchmark 和无控制台 CLI 不声明；Lanterna 仅在全屏 GUI 已运行时声明，MRTR-4 界面已通过本轮 43 类/387 项完整离线回归；真实终端手工验收仍待执行，见 `docs/plans/active/PLAN-20261103-mcp-mrtr.md` 与 `docs/specs/mcp-mrtr.md`。不要实现旧 sampling，双协议见 `docs/specs/mcp-protocol-eras.md`。面试题对齐升级（`docs/interview-upgrade-plan.md`）已全部完成，里面记着各项的取舍和实测数据
 - 配套教程和面试文章以 `docs/articles/` 为准，改完用 `tools/sync-articles-to-javabetter.sh` 同步到 javabetter.cn 的副本
 
 ### 评测（Native AgentBench）
@@ -61,7 +61,7 @@ src/main/java/com/haocli/
 - `edit_file` 默认只替换唯一一处匹配的 `old_text`，`replace_all=true` 时全部替换。精确匹配失败后，逐行统一写法再匹配（NFKC、行尾空白、引号、横线、特殊空格）；还失败、并且片段每行都带着 read_file 输出的行号前缀时，去掉行号前缀再试一次。CRLF 文件保留原来的换行符。新建文件用 `write_file`
 - 读代码默认顺序：`glob_files` → `grep_code` → `read_file`；`search_code`（RAG）只用来做模糊的语义查找
 - MCP 配置合并 `~/.haocli/mcp.json` 和项目里的 `.haocli/mcp.json`；检测到 `STEP_API_KEY` 时自动加上 `step_search`。项目级 server（包括覆盖用户级的同名 server）要 `/mcp trust` 确认后才启动，确认绑定配置内容指纹；stdio 子进程只继承 `McpChildEnvironment` 白名单里的环境变量，不要改回继承全部
-- stdio server 意外退出或连续 2 次 ping 不回（判定卡死）时，移除工具、结束整棵进程树，按 1s/2s/4s 自动重启，连续 3 次没救回来就停下等用户 `/mcp restart`；提示攒在 `McpServerManager.drainNotices()`，等下一个输入框前打印，不在后台线程直接输出。ping 只发给本地 stdio server，server 正在处理请求时跳过
+- stdio server 意外退出或连续 2 次 ping 不回（判定卡死）时，移除工具、结束整棵进程树，按 1s/2s/4s 自动重启，连续 3 次没救回来就停下等用户 `/mcp restart`；提示攒在 `McpServerManager.drainNotices()`，等下一个输入框前打印，不在后台线程直接输出。ping 只发给旧协议本地 stdio server，server 正在处理请求时跳过
 - 思考模型（DeepSeek Flash / V4 Pro、GLM-5.3、混元 Hy4、Kimi thinking）返回的思考内容 `reasoning_content` 必须在下一轮请求里带回去；各家接口差异和重试策略见 `docs/agents-reference.md`
 - 手动管理模型：`/model list [provider]`、`/model refresh <provider>`、`/model add <provider> <id> [--like <同供应商模型>]`；模型支持什么能力保存在 `providers.<provider>.models`。刷新只新增不删除，添加后不自动切换，不知道能力的模型按 128k 纯文本处理；用户主动切换后才生效，保存失败时保留原来的选择；不靠实际调用模型来探测它支持什么
 - DeepSeek 是默认供应商（`HaoCliConfig.defaultProvider`，多个 Key 都有时优先用 DeepSeek），默认模型 DeepSeek V4.1 Flash（模型 ID `deepseek-flash`），支持图片。官方旧名 `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 现在也由 V4.1 Flash 提供服务，同样支持图片；它们只写成兼容说明，不作为单独的内置模型，刷新时也不新增，用户已有的选择和手动配置保留并注明对应关系。`deepseek-v4-pro` 仍然只支持文本。以前评测记录里写的模型标识不跟着改
@@ -171,7 +171,7 @@ src/main/java/com/haocli/
 
 ## 还没做到的
 
-- 还没有：通用的容器或虚拟机沙箱；MCP 的 OAuth 登录和 sampling；HTTP 类型 MCP server 的断线重连（自动重启只管 stdio 子进程）。评测用的 `DOCKER_RELAY` 只是让评测彼此隔离，不改变交互式 Hao CLI 的安全措施
+- 还没有：通用的容器或虚拟机沙箱；MCP 的 confidential client secrets、DCR/CIMD、step-up scope、device-code 和 sampling；HTTP 类型 MCP server 的断线重连（自动重启只管 stdio 子进程）。评测用的 `DOCKER_RELAY` 只是让评测彼此隔离，不改变交互式 Hao CLI 的安全措施
 - 命令沙箱默认 off：沙箱里没有网络，也看不到 `~/.m2`、`~/.gitconfig`，所以 `mvn`、`npm install`、`git push` 会失败；在 Seatbelt 沙箱里 `java -version` 仍会以 139 退出
 - 不要把 `ROADMAP.md` 里“将来要做”的内容当成“现在已经有”
 
