@@ -175,6 +175,8 @@ DeepSeek 的当前内置列表按[官方文档](https://api-docs.deepseek.com/zh
 - stdio server 进程自己退出，或者连续两次 ping 都不回（卡死）时，Hao CLI 会移除它的工具，按 1 秒、2 秒、4 秒的间隔自动重启，连续 3 次失败就停下并提示用 `/mcp restart` 手动处理；正在等它回复的请求立即失败，不用干等 60 秒超时
 - 关闭 server 时会连同 npx / uvx 拉起的子进程一起结束；Hao CLI 被强制杀掉（kill -9）后，下次启动会清理上次遗留的 MCP 子进程
 - MCP `${VAR}` 支持系统环境变量、系统属性、项目 `.env`、用户 `~/.env`；检测到 `STEP_API_KEY` 时自动内置 `step_search` 远程 MCP，显式同名配置优先
+- MCP 配置指纹使用本地 HMAC-SHA256（带私有密钥的摘要）；32 字节随机密钥仅存在私有 `~/.haocli/mcp-trust.json` 的 `fingerprintKey` 中。首次升级生成密钥会清除旧 SHA 信任记录，项目 server 需要重新 `/mcp trust`；文件损坏或密钥非法时拒绝覆盖。
+- 配置绑定会重新检查原始配置和展开后的有效配置，变化或读取失败时标记 `current=false`。本阶段不自动 reload，也未启用 MCP 永久 ALLOW。文件改动需要重新载入配置（当前可重新启动 CLI）；`/mcp restart` 只重启已载入的配置，并重新展开变量，不重读 mcp.json。
 - MCP 工具自动注册为 `mcp__{server}__{tool}`，参数 schema 会删掉 `$ref` 和超长 description，`anyOf` / `oneOf` 按真实类型收起来（例如可选的字符串参数仍标成 `string`），降低模型调用失败率；执行前按 server 返回的原始 schema 校验参数，不合格的调用不发给 server，直接把哪个字段有什么问题告诉模型
 - 所有 MCP 工具默认走 HITL 审批和审计，审计参数会脱敏 token / key / password / Authorization / Bearer 凭证
 - 支持 MCP resources：server 声明 `resources` capability 后，自动注册 `mcp__{server}__list_resources` / `mcp__{server}__read_resource` 虚拟工具
