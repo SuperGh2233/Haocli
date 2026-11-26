@@ -11,7 +11,7 @@
     <packaging>jar</packaging>
 
     <name>Hao CLI</name>
-    <description>A simple Java Agent CLI like Claude Code</description>
+    <description>Hao CLI - a Java-first extensible Agent Harness</description>
 
     <properties>
         <maven.compiler.source>17</maven.compiler.source>
