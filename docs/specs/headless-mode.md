@@ -1,0 +1,88 @@
+# 无界面模式（`-p`）规格
+
+状态：第 3 阶段第一步实现（2026-11-25）· 代码：`src/main/java/com/haocli/headless/`、`src/main/java/com/haocli/agent/event/`
+
+无界面模式执行一次任务后退出，给脚本、CI 和别的程序调用。它不弹任何确认，所以权限按白名单收紧；标准输出只放下面约定格式的内容，日志只写文件，诊断信息写标准错误。
+
+## 命令
+
+```bash
+java -jar haocli.jar -p "任务" [--output-format text|json|stream-json] [--permission-mode read-only|edit] [--allow-command "精确命令"]...
+```
+
+- `-p` / `--print` 后面不写任务或写 `-` 时，从标准输入读到结束
+- 不能和 `--continue`、`--session` 等交互参数混用；不认识的参数直接报错（退出码 2）
+- 模型选择沿用交互模式的配置（环境变量 → 项目 `.env` → 用户 `.env` → 上次保存的模型 → 默认值）
+- 会话照常写进 `~/.haocli/history/raw/`，结果里的 `session_id` 就是那条记录的 ID；记录目录不可用时为 `null`
+
+## 权限
+
+| 模式 | 暴露给模型、允许执行的工具 |
+|---|---|
+| `read-only`（默认） | `read_file`、`list_dir`、`glob_files`、`grep_code`、`search_code`、`web_search`、`web_fetch`、`load_skill` |
+| `edit` | 上面这些，加 `write_file`、`edit_file`、`create_project` |
+
+- `execute_command`：只有给了 `--allow-command` 才暴露给模型，执行时命令文本去掉首尾空白后必须和某一条完全相同（`git status && rm -rf x` 不等于 `git status`）
+- 其余工具一律不暴露也不执行：`save_memory`、`save_skill_reference`、`revert_turn`、浏览器工具、所有 MCP 工具（无界面模式不启动 MCP server）
+- 白名单之外的检查照常生效：PathGuard（路径必须在项目根目录内）、CommandGuard、命令沙箱（`HAOCLI_COMMAND_SANDBOX`）、本轮网址来源规则
+- 被拒绝的调用写一条 deny 审计记录，失败结果还给模型
+
+## 退出码
+
+| 码 | 含义 |
+|---|---|
+| 0 | 完成 |
+| 1 | 调用模型失败，或执行中出现意外错误 |
+| 2 | 参数错误、任务为空、没有可用的 API Key |
+| 3 | 超出预算或判定停滞，只整理出部分结果 |
+| 130 | 已取消 |
+
+## 输出格式
+
+### `text`（默认）
+
+完成或部分完成时，标准输出只有最终回答（部分完成时是带“⚠️ 部分完成”标题的整理结果）。失败和取消时标准输出为空，说明写到标准错误。
+
+### `json`
+
+结束时输出一行 JSON：
+
+```json
+{"type":"result","status":"completed","is_error":false,"result":"最终回答","turn_id":"…","session_id":"…",
+ "provider":"deepseek","model":"deepseek-flash","model_requests":3,"duration_ms":5120,
+ "usage":{"input_tokens":12000,"output_tokens":800,"cached_input_tokens":9000},
+ "tools":{"calls":4,"succeeded":3,"failed":1,"skipped":0,"success_rate":0.75},"notices":1}
+```
+
+- `status`：`completed` / `partial` / `cancelled` / `failed`；`is_error` 在 `failed`、`cancelled` 时为 true
+- `result`：完成时是模型的原始回答（不含思考过程和终端提示）；部分完成时是整理结果；失败和取消时是说明
+- `tools`：本轮工具统计（2026-11-26 新增）。`calls` 是真正交给执行的调用数（含被策略拒绝的），`skipped` 是没执行的（参数被截断），`success_rate` = succeeded /（succeeded + failed），一次都没执行时为 `null`；`notices` 是提示条数。口径和场景回归 `HarnessScenarioSuiteTest` 相同
+- 已知口径问题：`read_file` 读不到文件时返回“读取文件失败: …”，目前被算成成功（见升级计划“Harness 回归场景”一节）
+- 执行中途出现意外错误时只有 `type`、`status`、`is_error`、`result`、`session_id`、`provider`、`model` 这几个字段
+
+### `stream-json`
+
+每个事件一行 JSON（JSONL），最后一行是和 `json` 模式相同的 `result` 对象。事件种类：
+
+| type | 字段 | 说明 |
+|---|---|---|
+| `turn_started` | `turn_id` | 一轮开始 |
+| `reasoning_delta` | `text` | 思考内容增量 |
+| `text_delta` | `text` | 回答正文增量 |
+| `usage` | `input_tokens`、`output_tokens`、`cached_input_tokens`、`reported` | 每次模型请求一条；`reported=false` 表示供应商没给完整用量，数字不可信 |
+| `tool_call_started` | `id`、`name`、`arguments` | 模型请求调用工具（参数原文） |
+| `tool_call_finished` | `id`、`name`、`success`、`output` | 工具执行结束；`output` 是还给模型之前的原始结果 |
+| `tool_call_skipped` | `id`、`name`、`reason` | 没有执行；目前只有 `output_truncated`（模型输出被长度截断，参数不完整） |
+| `notice` | `text` | 提示，比如上下文压缩、重复调用提醒、预算触发 |
+| `turn_finished` | `turn_id`、`status`、`answer`、`model_requests`、`duration_ms`、`input_tokens`、`output_tokens`、`cached_input_tokens` | 一轮结束，Token 是本轮累计 |
+
+顺序：`turn_started` → 每次模型请求（若干 `reasoning_delta` / `text_delta`，然后一条 `usage`）→ 模型要调工具时每个调用一条 `tool_call_started`，整批执行完后每个调用一条 `tool_call_finished`（截断时改为 `tool_call_skipped`）→ 过程中可能穿插 `notice` → `turn_finished` → `result`。
+
+事件文字不含终端颜色代码。字段名是对外约定，改动要同步这份文档并保留旧字段至少一个版本。
+
+## 还没做到的
+
+- `tool_call_started` 和 `tool_call_finished` 按整批发：并行执行的只读工具没有各自的开始和结束时间
+- 没有审批事件（无界面模式不审批）；交互终端还没改成消费这套事件
+- Runtime API（`serve --http`）和后台任务还用自己的接口，没有改发这套事件。它们的工具白名单已经和本模式一致（2026-11-26，`UnattendedTaskRunner`）：`serve` 支持 `--permission-mode`、`--allow-command`，后台任务用 `HAOCLI_TASK_PERMISSION_MODE`
+- 不支持 `--resume` 接着上次的无界面会话继续
