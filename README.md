@@ -64,7 +64,7 @@ flowchart TD
 
 ## 当前开发方向
 
-本项目持续推进执行中输入控制和终端交互可靠性；未完成的接线和验证不作为已交付能力。现有 Maven 构建名称、`com.haocli` 包名、`~/.haocli`、`HAOCLI_*` 和 `PAI.md` 等历史兼容标识暂时保留，后续再评估是否迁移。启动时显示的 `v16.1.0` 是现有代码中的历史版本常量，不代表 Hao CLI 已发布对应的语义版本。
+本项目持续推进执行中输入控制和终端交互可靠性；未完成的接线和验证不作为已交付能力。对外品牌统一为 Hao CLI（未来命令名 `haocli`）。现有 Maven 坐标、jar 文件名、`com.haocli` 包名、`~/.haocli`、`HAOCLI_*`、`haocli.*` 和 `PAI.md` 仍是兼容接口；后续按独立迁移计划引入 Hao 命名及兼容读写，不直接替换或删除旧配置与历史评测证据。启动时显示的 `v16.1.0` 是现有代码中的历史版本常量，不代表 Hao CLI 已发布对应的语义版本。
 
 执行中输入控制仍处于实验开发阶段：Phase2B 的 `WakeableLineReader` 已通过独立 macOS PTY 的分段方向键唤醒与草稿恢复测试；用户也已在普通 macOS Terminal 验证 Ctrl+C / Ctrl+D 的 JLine 原生异常。Phase3A ReAct 安全点和 Phase3B-3A 的 Main 接线已实现，但只有在 `haocli.steering.enabled=true`、交互式 inline ReAct 路径启用；Plain/Lanterna 和非交互路径不启用新输入循环，Plan/Team 仍保留原审批流程。Phase3B-3A 隔离离线回归已通过（12 suites / 94 tests，0 failures / 0 errors）；真实 Main + WakeableLineReader 终端组合、中文输入法候选窗和审批/Steer 输入归属仍待人工验收。Steer/Queue 输入会清除编辑态回显并写入可见的对话记录；`/queue` 目前只保存并显示数量，不会自动启动下一任务。`haocli.steering.enabled` 默认 `false`。实现边界、测试结果和后续 Gate 见[实施计划](docs/mid-turn-steering-implementation-plan.md)。
 
@@ -387,7 +387,7 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 
 | 形态 | 启用方式 | 视觉风格 |
 |---|---|---|
-| **inline 流式 TUI**（默认） | 直接运行 / `HAOCLI_RENDERER=inline` | Claude Code / Qoder 风格：π 主题彩色开屏、主屏直出、对话记录（transcript）当前位置的 `* ` 输入提示、由 JLine `Status` 管理的底部状态栏（YOLO/HITL、MCP、Skill、model、ctx、token、cwd 等关键字段带少量彩色高亮；ctx 是当前上下文估算，in/out/cache 是调用统计）、右侧输入提示、行内可折叠工具块（`Read 3 files (ctrl+o to expand)`）、行内 git diff、HITL 单字符 `[y/n/a/s/m]` 提示 |
+| **inline 流式 TUI**（默认） | 直接运行 / `HAOCLI_RENDERER=inline` | Claude Code / Qoder 风格：Hao CLI 开屏、主屏直出、对话记录（transcript）当前位置的 `* ` 输入提示、由 JLine `Status` 管理的底部状态栏（YOLO/HITL、MCP、Skill、model、ctx、token、cwd 等关键字段带少量彩色高亮；ctx 是当前上下文估算，in/out/cache 是调用统计）、右侧输入提示、行内可折叠工具块（`Read 3 files (ctrl+o to expand)`）、行内 git diff、HITL 单字符 `[y/n/a/s/m]` 提示 |
 | **lanterna 全屏 TUI** | `HAOCLI_RENDERER=lanterna`（或兼容旧 `HAOCLI_TUI=true`） | v16 三栏全屏：文件树 + 对话流 + 状态栏 + 底部输入栏，HITL 模态弹窗 |
 | **plain 备用形态** | `HAOCLI_RENDERER=plain` | 纯 println，无折叠 / 状态栏，等价 v15 行为 |
 
