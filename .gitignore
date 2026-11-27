@@ -2,8 +2,8 @@
 .env
 .haocli/*
 !.haocli/
-!.haocli/PAI.md
-PAI.local.md
+!.haocli/HAO.md
+HAO.local.md
 
 # 编译输出
 target/

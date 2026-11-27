@@ -10,7 +10,7 @@ import java.util.Objects;
 
 /** Binary framing around strict relay JSON: 4-byte magic, 4-byte BE length, payload. */
 public final class BenchmarkFramedChannel {
-    public static final int MAGIC = 0x50414942; // "PAIB"
+    public static final int MAGIC = 0x48414F42; // "HAOB"
     public static final int MAX_FRAME_BYTES = 16 * 1_048_576;
     public static final long MAX_SESSION_BYTES = 256L * 1_048_576;
 

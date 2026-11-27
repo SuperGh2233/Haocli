@@ -29,7 +29,7 @@ Hao CLI 是一个由 GitHub 账号 **SuperGh2233** 独立开发和维护的 Java
 | Multi-Agent | Planner / Worker / Reviewer 分工、审查反馈与有限重试 |
 | Tool System | 文件读写、目录遍历、代码搜索、命令执行、项目创建 |
 | MCP | stdio / Streamable HTTP MCP Server、工具与资源发现 |
-| Memory & Context | 会话历史、长期记忆、摘要压缩、Token 预算、项目级 `PAI.md` |
+| Memory & Context | 会话历史、长期记忆、摘要压缩、Token 预算、项目级 `HAO.md` |
 | Code RAG | SQLite 向量索引、代码切块、AST 关系分析与语义检索 |
 | Safety | Human-in-the-loop、风险分级、工具审批与执行审计 |
 | Interfaces | inline TUI、可选 Lanterna TUI、Runtime API、浏览器 MCP、微信文本通道 |
@@ -64,7 +64,7 @@ flowchart TD
 
 ## 当前开发方向
 
-本项目持续推进执行中输入控制和终端交互可靠性；未完成的接线和验证不作为已交付能力。对外品牌统一为 Hao CLI（未来命令名 `haocli`）。现有 Maven 坐标、jar 文件名、`com.haocli` 包名、`~/.haocli`、`HAOCLI_*`、`haocli.*` 和 `PAI.md` 仍是兼容接口；后续按独立迁移计划引入 Hao 命名及兼容读写，不直接替换或删除旧配置与历史评测证据。启动时显示的 `v16.1.0` 是现有代码中的历史版本常量，不代表 Hao CLI 已发布对应的语义版本。
+本项目持续推进执行中输入控制和终端交互可靠性；未完成的接线和验证不作为已交付能力。名字统一为 Hao CLI：Maven 坐标、jar 文件名、`com.haocli` 包名、`~/.haocli`、`HAOCLI_*`、`haocli.*` 和 `HAO.md` 都已使用 Hao 命名（2026-11-27），旧名字不再兼容。启动时显示的 `v16.1.0` 是现有代码中的历史版本常量，不代表 Hao CLI 已发布对应的语义版本。
 
 执行中输入控制仍处于实验开发阶段：Phase2B 的 `WakeableLineReader` 已通过独立 macOS PTY 的分段方向键唤醒与草稿恢复测试；用户也已在普通 macOS Terminal 验证 Ctrl+C / Ctrl+D 的 JLine 原生异常。Phase3A ReAct 安全点和 Phase3B-3A 的 Main 接线已实现，但只有在 `haocli.steering.enabled=true`、交互式 inline ReAct 路径启用；Plain/Lanterna 和非交互路径不启用新输入循环，Plan/Team 仍保留原审批流程。Phase3B-3A 隔离离线回归已通过（12 suites / 94 tests，0 failures / 0 errors）；真实 Main + WakeableLineReader 终端组合、中文输入法候选窗和审批/Steer 输入归属仍待人工验收。Steer/Queue 输入会清除编辑态回显并写入可见的对话记录；`/queue` 目前只保存并显示数量，不会自动启动下一任务。`haocli.steering.enabled` 默认 `false`。实现边界、测试结果和后续 Gate 见[实施计划](docs/mid-turn-steering-implementation-plan.md)。
 
@@ -104,7 +104,7 @@ java -jar target/haocli-1.0-SNAPSHOT.jar -p "修复编译错误" --permission-mo
 
 - [路线图](ROADMAP.md)
 - [项目协作规则](AGENTS.md)
-- [项目记忆约定](PAI.md)
+- [项目记忆约定](HAO.md)
 - [阶段设计与实现记录](docs/)
 
 
@@ -161,7 +161,7 @@ mvn test -DskipTests=false
 
 - 每个 Agent 实例用自己的 `conversationHistory` 管理当前对话与工具结果，不另外保存一份短期记忆副本
 - 交互式 CLI 默认在任务完成后，从用户原文自动提取稳定事实并存为项目级长期记忆（标为待核实）；也可通过 `/save <事实>` 或明确说“记一下 / 记住”时的 `save_memory` 显式保存
-- 项目级记忆写在 `PAI.md` / `.haocli/PAI.md` 里，启动时自动注入，适合提交到仓库的团队共享规则；`PAI.local.md` / `.haocli/PAI.local.md` 只做本地覆盖
+- 项目级记忆写在 `HAO.md` / `.haocli/HAO.md` 里，启动时自动注入，适合提交到仓库的团队共享规则；`HAO.local.md` / `.haocli/HAO.local.md` 只做本地覆盖
 - 注入给模型的相关记忆只使用长期稳定事实，不把当前轮短期对话误当成“历史记忆”
 - 上下文增长到清理阈值（默认 min(100k, 摘要阈值 × 60%)）时，先把最近 3 条之外的旧工具结果换成一行占位说明（做法参考 Anthropic 的 context editing），需要时可以重新调用工具，或读回已写入磁盘的结果文件；仍接近预算才做摘要
 - 会话读过网页、浏览器或 MCP 返回的外部内容后，自动事实提取和其他自动写入都会停止；`save_memory` 需要用户当轮明确说“记住”，显式保存的条目标注 `external_context`（`HAOCLI_MEMORY_DISABLE_ON_EXTERNAL_CONTEXT=false` 可关闭这项保护）
@@ -324,7 +324,7 @@ DeepSeek 的当前内置列表按[官方文档](https://api-docs.deepseek.com/zh
 
 ### Better Harness 原生审计
 
-Hao CLI 内置 `better-harness` Skill 和 `/better-harness` 命令，用于审查编码 Agent 外层工作流，而不只是最终代码 diff。实现基于 QoderAI Better Harness 的 Agent Work Loop 方法，并针对 Hao CLI 的 Java 运行时、`ConversationLedger`、`PAI.md`、Skill、MCP 与 HITL 资产做了原生适配，不依赖 Node。
+Hao CLI 内置 `better-harness` Skill 和 `/better-harness` 命令，用于审查编码 Agent 外层工作流，而不只是最终代码 diff。实现基于 QoderAI Better Harness 的 Agent Work Loop 方法，并针对 Hao CLI 的 Java 运行时、`ConversationLedger`、`HAO.md`、Skill、MCP 与 HITL 资产做了原生适配，不依赖 Node。
 
 - `/better-harness` 或 `/better-harness normal`：正常深度审查，生成持久化报告
 - `/better-harness quick`：缩小项目摘录和候选 finding 上限，快速建立基线
@@ -423,7 +423,7 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 
 - ReAct、Plan task executor、Multi-Agent 三角色、Planner 的 system prompt 已从 Java 硬编码抽离到 `src/main/resources/prompts/`
 - `PromptAssembler` 按 `base -> personality -> mode -> approval -> context_mgmt -> handoff -> skills -> runtime_context -> project_context` 组装，按稳定度从高到低排列：Skill 索引只在 `/skill` 启停或重载时变，`runtime_context`（当前日期/时区）按天变，`project_context` 里的相关记忆随每条输入变化，放最后以保住前缀缓存
-- `project_context` 会先注入 `PAI.md` 项目记忆，再注入检索到的相关长期记忆（含自动提取后待核实的条目）和 MCP resource 索引
+- `project_context` 会先注入 `HAO.md` 项目记忆，再注入检索到的相关长期记忆（含自动提取后待核实的条目）和 MCP resource 索引
 - 支持用户级覆盖 `~/.haocli/prompts/...`，支持项目级覆盖 `.haocli/prompts/...`，项目级优先级最高
 - 覆盖是整文件替换；`base.md` 和最终 prompt 必须包含 `## Language`
 - Prompt 改动审计模板见 `docs/prompt-analysis-template.md`
@@ -664,12 +664,12 @@ export AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
 
 项目级记忆使用 Markdown 文件维护，和 `/save` 的长期记忆分工不同：
 
-- `~/.haocli/PAI.md`：用户级稳定偏好，所有项目可见。
-- `PAI.md` / `.haocli/PAI.md`：项目级团队规则，建议提交到 git。
-- `PAI.local.md` / `.haocli/PAI.local.md`：本地覆盖，适合个人调试约定，建议加入 `.gitignore`。
-- `@relative/path.md`：在 `PAI.md` 中导入项目根内的相对文件；越靠后的文件越接近本地覆盖，优先级越高。
+- `~/.haocli/HAO.md`：用户级稳定偏好，所有项目可见。
+- `HAO.md` / `.haocli/HAO.md`：项目级团队规则，建议提交到 git。
+- `HAO.local.md` / `.haocli/HAO.local.md`：本地覆盖，适合个人调试约定，建议加入 `.gitignore`。
+- `@relative/path.md`：在 `HAO.md` 中导入项目根内的相对文件；越靠后的文件越接近本地覆盖，优先级越高。
 
-可用 `/init` 为当前项目生成一份短 `PAI.md`。该命令默认不覆盖已有文件；确认需要重建时使用 `/init --force`。
+可用 `/init` 为当前项目生成一份短 `HAO.md`。该命令默认不覆盖已有文件；确认需要重建时使用 `/init --force`。
 代码索引默认保存在 `~/.haocli/rag/codebase.db`。
 调试日志默认滚动写入 `~/.haocli/logs/haocli.log`，旧日志会按保留天数和总容量自动清理。
 ReAct / Plan task / SubAgent / Planner 的模型 `reasoning_content` 会以 `LLM reasoning [...]` 形式写入该日志，便于排查模型为什么选择某个工具或路径。
@@ -1006,7 +1006,7 @@ I
 - `/memory clear` - 清空长期记忆
 - `/save <事实>` - 手动保存项目级关键事实到长期记忆；`/save --global <事实>` 保存跨项目通用偏好；`/save --force <事实>` 与已有记忆冲突时两条都保留
 - `save_memory` - Agent 内置工具，仅在用户明确要求保存长期偏好或稳定事实时调用；默认 `scope=project`，跨项目通用偏好才用 `scope=global`
-- `/init` - 生成精简项目级记忆 `PAI.md`；已存在时不覆盖，`/init --force` 可重写
+- `/init` - 生成精简项目级记忆 `HAO.md`；已存在时不覆盖，`/init --force` 可重写
 - `/export` - 导出当前 ReAct 会话对话记录为 Markdown（包含完整 system prompt），写入 `~/.haocli/exports/session-*.md`
 - `/resume` - 列出当前项目可以恢复的历史会话（最近 10 个，按最后使用时间排序）；`/resume <序号>` 恢复其中一个，接着那次对话继续提问。恢复的是普通对话（ReAct）的内容，会替换当前对话；最后一轮没跑完的部分不恢复，system prompt 按当前项目重新生成。只支持默认的 inline 命令行界面，只能恢复支持该命令的版本之后开始的会话
 - `/better-harness [quick|normal] [--inline]` - 审查当前项目的 AI 编码工作流；默认在 `.haocli/better-harness/` 生成 Markdown、HTML 和 findings JSON

@@ -158,7 +158,7 @@ private ExecutionPlan requestPlan(String goal, String planningRequest) throws IO
 
 ### 规划提示词
 
-提示词放在 `prompts/modes/planner.md`，拼装时带上 PAI.md。PAI.md 是放在项目根目录下的项目规则文件，写着团队希望 Agent 遵守的约定，第 3 期细讲。提示词里给了 JSON 格式的示例、5 种任务类型，结尾强调“只输出 JSON，不要有其他内容”。其中和拆分粒度有关的规则如下（节选，编号和原文件一致）。
+提示词放在 `prompts/modes/planner.md`，拼装时带上 HAO.md。HAO.md 是放在项目根目录下的项目规则文件，写着团队希望 Agent 遵守的约定，第 3 期细讲。提示词里给了 JSON 格式的示例、5 种任务类型，结尾强调“只输出 JSON，不要有其他内容”。其中和拆分粒度有关的规则如下（节选，编号和原文件一致）。
 
 ```text
 5. 简单任务允许只生成 1-3 个任务，不要为了凑步数引入无关步骤。
@@ -323,7 +323,7 @@ TurnToolPolicy taskToolPolicy = turnToolPolicy.forkWithTrustedUrls(dependencyUrl
 
 ## 06、一个任务内部怎么干活
 
-每个任务有一份独立的消息列表。system 是任务执行提示词，带上 PAI.md、Skill 索引和任务类型，Skill 索引是当前可用技能的名称和简介列表，第 15 期细讲；user 是上一节拼好的任务上下文。之后就是第 1 期那套循环，每一轮依次做这几件事。
+每个任务有一份独立的消息列表。system 是任务执行提示词，带上 HAO.md、Skill 索引和任务类型，Skill 索引是当前可用技能的名称和简介列表，第 15 期细讲；user 是上一节拼好的任务上下文。之后就是第 1 期那套循环，每一轮依次做这几件事。
 
 ```java
 // src/main/java/com/haocli/agent/PlanExecuteAgent.java，任务循环节选

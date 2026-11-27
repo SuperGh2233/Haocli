@@ -25,7 +25,7 @@
 | 4 | 帮我把 https://github.com/itwanger/haocli 的 README 总结成 5 条 | web-access | 已知 URL |
 | 5 | 知乎专栏这篇 https://zhuanlan.zhihu.com/p/xxxx 的评论区主要观点是什么 | web-access | 懒加载站点 |
 | 6 | 审查一下当前项目的 AI 编码工作流有什么问题 | better-harness | 与 `/better-harness` 同主题 |
-| 7 | 看看这个仓库的 AGENTS.md、PAI.md 对 Agent 的约束是否够用 | better-harness | Harness 资产审查 |
+| 7 | 看看这个仓库的 AGENTS.md、HAO.md 对 Agent 的约束是否够用 | better-harness | Harness 资产审查 |
 | 8 | 帮我 review 一下 src/main/java/com/haocli/tool/LoadedSkillMessages.java | code-review | 项目级 Skill |
 | 9 | 这次改动有没有 SQL 注入或者路径遍历风险，帮我查一下 | code-review | 匹配安全维度 |
 | 10 | 帮我检查 ToolRegistry 里有没有方法超过 50 行、嵌套太深 | code-review | 匹配风格维度 |

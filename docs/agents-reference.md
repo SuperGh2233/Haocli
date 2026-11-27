@@ -20,7 +20,7 @@
 | 数据 | 默认路径 | 覆盖方式 |
 |------|----------|----------|
 | 长期记忆 | `~/.haocli/memory/long_term_memory.json` | `-Dhaocli.memory.dir` |
-| 项目级记忆 | `PAI.md` / `.haocli/PAI.md` / `PAI.local.md` | 用户级稳定偏好：`~/.haocli/PAI.md` |
+| 项目级记忆 | `HAO.md` / `.haocli/HAO.md` / `HAO.local.md` | 用户级稳定偏好：`~/.haocli/HAO.md` |
 | 完整会话记录 | `~/.haocli/history/raw/session-*.jsonl` | 每个进程会话自动生成；`/resume` 从这里恢复 |
 | RAG 索引 | `~/.haocli/rag/codebase.db` | `-Dhaocli.rag.dir` |
 | 审计日志 | `~/.haocli/audit/audit-YYYY-MM-DD.jsonl` | `HAOCLI_AUDIT_DIR` / `-Dhaocli.audit.dir` |
@@ -162,10 +162,10 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - 冲突检测（`MemoryConflictDetector`）同时作用于显式写入 `LongTermMemory.write()` 和自动提取 `writeAutomatic()`：在同一范围内，只有数字或版本号不同，或者字符二元组 Dice 系数 ≥ `haocli.memory.conflict.threshold` / `HAOCLI_MEMORY_CONFLICT_THRESHOLD`（默认 0.8）且不算重复时，不写入。显式写入返回 `MemoryWriteResult.Status.CONFLICT`，列出新旧两条让用户选；自动提取直接静默跳过，不替换也不核实旧条目。`replace_id` 只能指向当前项目能看到的条目。底层 `store()` 仍然只做去重，不做冲突检测
 - 记忆新鲜度：`MemoryEntry.lastVerifiedAt` 和写入时间分开保存；`MemoryRetriever` 注入时的格式是 `- [FACT][可能已过时] 内容（写入 yyyy-MM-dd，最后核实 yyyy-MM-dd，…）`，阈值是 `haocli.memory.stale.days` / `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）。核实时间只在写入、重复保存同样内容和 `/memory verify <id>` 时更新
 - 长期记忆管理命令：`/memory list`、`/memory search <关键词>`、`/memory delete <id>`、`/memory verify <id>`、`/memory replace <id> <事实>`、`/memory clear`；`/save [--global|--project] [--force] <事实>`
-- `PAI.md` 不是 `/save` 写的长期记忆：它是启动时注入 system prompt 的项目指令文件，适合放团队共享、长期稳定、可以进 git 的规则
-- 加载顺序：`~/.haocli/PAI.md` → `PAI.md` → `.haocli/PAI.md` → `PAI.local.md` → `.haocli/PAI.local.md`
-- `PAI.md` 里单独占一行的 `@relative/path.md` 会被展开；导入的路径必须在用户配置目录或项目根内，注入的总内容超出预算时截断
-- `/init` 生成一份精简的 `PAI.md`，只写 commands / project positioning / architecture / pitfalls / don'ts；已有文件默认不覆盖，`/init --force` 重写
+- `HAO.md` 不是 `/save` 写的长期记忆：它是启动时注入 system prompt 的项目指令文件，适合放团队共享、长期稳定、可以进 git 的规则
+- 加载顺序：`~/.haocli/HAO.md` → `HAO.md` → `.haocli/HAO.md` → `HAO.local.md` → `.haocli/HAO.local.md`
+- `HAO.md` 里单独占一行的 `@relative/path.md` 会被展开；导入的路径必须在用户配置目录或项目根内，注入的总内容超出预算时截断
+- `/init` 生成一份精简的 `HAO.md`，只写 commands / project positioning / architecture / pitfalls / don'ts；已有文件默认不覆盖，`/init --force` 重写
 
 ### Multi-Agent
 
@@ -342,7 +342,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 
 - 组装顺序：base → personality → mode → approval → runtime_context → project_context → skills → context_mgmt → handoff
 - runtime_context 每轮注入当前日期和系统时区，用来理解相对日期
-- project_context 顺序：`PAI.md` 项目记忆 → 相关长期记忆 → MCP resources 索引
+- project_context 顺序：`HAO.md` 项目记忆 → 相关长期记忆 → MCP resources 索引
 - 覆盖优先级：jar 内置 < 用户级 ~/.haocli/prompts/ < 项目级 .haocli/prompts/
 - 必须满足：base.md 和最终 prompt 都要包含 `## Language`
 - 共享的 handoff 在用户明确要求机器可读输出时，不额外加围栏、标题或总结；默认用中文，但不改结构化的字段和值。普通的交付说明只用于没指定严格格式的最终回复。这条规则有六种 PromptMode 的组装测试覆盖，但不声称模型一定照做，也不会自动修正输出。
@@ -611,8 +611,8 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 - `LineReader` 用 `HaoCliCompleter` 做上下文补全：`/model` 的 provider、`/mcp` 的子命令和 server、`/skill` 的子命令和 skill 名、`/task` / `/browser` / `/snapshot` 的子命令、`@image:` 本地路径、本地 `@path` 和 MCP resource `@server:uri` 引用，都在同一个 completer 里维护。
 - 普通用户输入交给 Agent 之前，先展开 MCP resource 引用，再由 `LocalPathMentionExpander` 展开本地 `@path`：文件内联成 `<file>` 块，目录内联成 `<directory>` 列表；绝对路径或符号链接跑出项目根时，保持原文不展开。
 - `LineReader` 用 `HaoCliHistory` 把输入历史保存到 `~/.haocli/history/input.history`；如果 `haocli.history.file` / `HAOCLI_HISTORY_FILE` 指向的是目录，也会自动用该目录下的 `input.history`，免得把目录当文件读；默认忽略空白、重复、明显的密钥/Bearer、base64 图片和超长输入，用户可以用 `/history clear` 清空本机输入历史。
-- 启动时会加载 `~/.haocli/PAI.md`、项目根 `PAI.md`、项目根 `.haocli/PAI.md`、`PAI.local.md`、`.haocli/PAI.local.md`，按这个顺序注入 Project Context；`@relative/path.md` 可以导入项目根内的文件，注入的总内容有字符上限，免得项目记忆变成浪费 token 的噪音。
-- `/init` 会根据当前项目生成一份简短的 `PAI.md`，只放 commands / project positioning / architecture / pitfalls / don'ts；默认不覆盖已有文件。
+- 启动时会加载 `~/.haocli/HAO.md`、项目根 `HAO.md`、项目根 `.haocli/HAO.md`、`HAO.local.md`、`.haocli/HAO.local.md`，按这个顺序注入 Project Context；`@relative/path.md` 可以导入项目根内的文件，注入的总内容有字符上限，免得项目记忆变成浪费 token 的噪音。
+- `/init` 会根据当前项目生成一份简短的 `HAO.md`，只放 commands / project positioning / architecture / pitfalls / don'ts；默认不覆盖已有文件。
 - `/export` 把当前 ReAct `conversationHistory` 导出成 Markdown，写到 `~/.haocli/exports/session-*.md`；只支持不带参数的命令，包含完整的 system prompt，方便检查 LLM 实际收到的指令。
 - `/better-harness` 走 Hao CLI 原生的四阶段审查：按固定规则生成脱敏的证据快照 → 三个不带工具的 specialist 并行分析 → lead 汇总 → Java 按固定格式渲染。终端必须实时显示 5 个固定的工作单元、三路审查谁先完成谁先反馈的进度、累计耗时和 ESC 取消提示，不能只打一句启动文案就没动静；最终 Markdown 必须经过 `TerminalMarkdownRenderer` 按当前终端宽度渲染，不能直接输出 `#` / `**` 这类源码标记。默认只读当前会话记录的元数据和项目里公开的工程文件，不读消息正文、工具参数和结果、Memory 正文或用户目录里的配置；`--inline` 不写文件。
 - 默认 CLI 会创建一个 `ConversationLedger`，ReAct、Plan、Team 三条路径共用；原始的 `LlmClient.Message` 以只追加的 JSONL 写进 `~/.haocli/history/raw/session-*.jsonl`。每条记录包含 mode、actor、source，以及完整的 system、user、assistant、tool_call、tool_result（含 reasoning、工具参数和结果、图片数据）。`/clear`、图片裁剪和 conversationHistory 压缩只改下一轮发给模型的内容，在会话记录里只能追加一条说明记录，不能改写或删除旧行。该目录在 POSIX 上权限为 0700、文件为 0600；内容可能敏感，不要提交或随意分享。
@@ -622,7 +622,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 
 - 交互式 CLI 默认在 ReAct / Plan / Team 任务完成后，对用户实际提交的原话做一次有约束的事实提取（`HAOCLI_MEMORY_AUTO_EXTRACT_ENABLED=false` 关闭；嵌入式 Agent 默认关闭，需要显式开启）。模型只能挑原话里逐字出现的稳定偏好或项目事实，最多 3 条；自动条目只写项目级，并标注待核实；重复或冲突的不写，也不刷新旧条目的核实时间。用户可以 `/memory verify` 或删除。外部内容防护会阻止自动提取；不会从 assistant 回复、工具返回、展开的 MCP resource 或压缩摘要里提取。显式保存仍走 `/save` / `save_memory`；用户明确要求记住时，`ExplicitMemoryHints` 的浏览器登录态提示可以直接保存。会话摘要只重建 conversationHistory
 - 外部内容防护（参考 Codex 的 `memories.disable_on_external_context`；Hao CLI 默认开启，`HAOCLI_MEMORY_DISABLE_ON_EXTERNAL_CONTEXT=false` 关闭）：`web_search`、`web_fetch`、`browser_*`、任意 `mcp__*` 的结果，`execute_command` 里的 curl/wget，以及用户输入里展开的 MCP resource，都会让共享 ToolRegistry 上的会话级 `ExternalContextTracker` 记下来源。之后浏览器登录态提示不再自动写入；`save_memory` 只有在本轮用户原话明确要求记住时才放行，否则 `TurnToolPolicy` 以 `[MEMORY_EXTERNAL_CONTEXT]` 拒绝。显式保存（`/save`、用户要求后的 `save_memory`）照常写入，但 metadata 里带 `external_context=true` 和 `external_context_sources`，`/memory list` 会标上 🌐。防护关掉时仍然记 metadata。`/clear` 会重置这个标记
-- `PAI.md` 管团队共享的项目规则，长期记忆管个人或项目范围内的稳定事实；不要把一次性的协作经验写进 `PAI.md`
+- `HAO.md` 管团队共享的项目规则，长期记忆管个人或项目范围内的稳定事实；不要把一次性的协作经验写进 `HAO.md`
 - 长期记忆只保存跨会话稳定的事实，不保存临时指令；默认是项目级作用域，跨项目通用的偏好才用 global
 - 长期记忆文件可能被多个实例（ReAct / Plan / Team 各持一个）和多个进程同时读写：`LongTermMemoryFile` 负责进程内的路径锁加 `.lock` 文件锁、写临时文件后原子改名，以及坏文件备份；`LongTermMemory` 每次修改前在锁内重新读磁盘，读取前检查文件有没有变化并刷新。不要绕开 `withStorageLock` 直接写盘
 - 长期记忆去重只比较 `type + scope + project` 都相同的条目，只做确定性的 Unicode 和格式规范化，加上对语法助词的保守近似匹配；数字或版本不同的条目去重时都保留。显式重复保存等价内容会刷新核实时间；自动提取遇到重复或冲突时不写，也不刷新旧条目的核实时间

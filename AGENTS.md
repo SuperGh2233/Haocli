@@ -1,12 +1,12 @@
 # AGENTS.md
 
-AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code、Hao CLI 三个工具共用的唯一一份规则：Codex 直接读取，Claude Code 和 Hao CLI 分别通过 `CLAUDE.md`、`PAI.md` 导入（分工和体积上限见文末“说明文件怎么分工”）。这里只放每次改动都要遵守的规则；实现细节写在 `docs/agents-reference.md`，评测历史写在 `benchmarks/haocli-native-agentbench-v0.1/AGENTS-SNAPSHOT-ARCHIVE.md`。
+AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code、Hao CLI 三个工具共用的唯一一份规则：Codex 直接读取，Claude Code 和 Hao CLI 分别通过 `CLAUDE.md`、`HAO.md` 导入（分工和体积上限见文末“说明文件怎么分工”）。这里只放每次改动都要遵守的规则；实现细节写在 `docs/agents-reference.md`，评测历史写在 `benchmarks/haocli-native-agentbench-v0.1/AGENTS-SNAPSHOT-ARCHIVE.md`。
 
 写文档和回复用户都用大白话：类名、内部叫法、英文术语第一次出现时说明它是什么；不要生造“账本”“合同”“门禁”这类让人看不懂的叫法。
 
 ## 信息优先级
 
-代码实际行为 > `AGENTS.md`（`PAI.md`、`CLAUDE.md` 里的工具补充不能和它冲突）> `README.md` > `ROADMAP.md`。`ROADMAP.md` 写的是打算做什么，不代表已经做完。
+代码实际行为 > `AGENTS.md`（`HAO.md`、`CLAUDE.md` 里的工具补充不能和它冲突）> `README.md` > `ROADMAP.md`。`ROADMAP.md` 写的是打算做什么，不代表已经做完。
 
 ## 最容易踩的坑
 
@@ -16,15 +16,15 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 - 三种执行方式的工具一律走 `executeTools()`，不要自己写循环挨个调用；被安全策略拒绝的操作用户也批准不了，不要为了跑通去放宽 PathGuard、CommandGuard
 - 改 Plan 失败处理、重规划或 `parsePlan` 前先看 `src/main/resources/benchmark/e1_replay.py`；`parsePlan` 提取代码块的正则必须和它完全一致，改之前先改它
 - 交互输出走 `Renderer.stream()`，主流程不加直接的 `System.out.println`；ReAct 内核 `AgentLoop` 只发事件，终端显示改 `TerminalEventRenderer`
-- 不提交 `.env`、真实 API Key 和 `target/`；不要改掉 `com.haocli`、`~/.haocli`、`HAOCLI_*` 这些兼容名字
+- 不提交 `.env`、真实 API Key 和 `target/`
 - 计划文档里写的“已验证 / 未接线”以代码为准
 
 ## 项目概况
 
-- 对外名字是 Hao CLI（见 `README.md`），Hao CLI 是旧名，本文件和评测记录里仍会出现。`com.haocli` 包名、`~/.haocli`、`HAOCLI_*` 环境变量、`PAI.md`、jar 名都是有意保留的兼容名字，不要顺手改名
+- 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 和 `docs/UPSTREAM_ATTRIBUTION.md` 里的旧名是历史记录和对上游项目的致谢，不要改
 - 面向商业使用的 Java Agent 命令行工具，对标 Claude Code。迭代按 `ROADMAP.md` 分 21 期（从 ReAct 单 Agent 到微信接入，各期内容和完成状态看那里）
 - 启动画面显示的版本是 `v16.1.0`，Maven 打出的 jar 是 `haocli-1.0-SNAPSHOT.jar`，两者不一致是正常的
-- 产品功能：用户项目里的 `PAI.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆（本仓库自己的 `PAI.md` 只是导入本文件）
+- 产品功能：用户项目里的 `HAO.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆（本仓库自己的 `HAO.md` 只是导入本文件）
 - MCP：双协议（默认 2025-03-26，显式写 `protocolVersion: 2026-07-28` 才走新版，不协商、不降级）、OAuth 登录、MRTR（server 中途向用户要补充输入）的约束见 `docs/specs/mcp-*.md` 和 `docs/agents-reference.md`；不要实现旧的 sampling。进度写在 `docs/plans/active/PLAN-20261103-mcp-*.md`
 - 配套教程和面试文章以 `docs/articles/` 为准，改完用 `tools/sync-articles-to-javabetter.sh` 同步副本（取舍见 `docs/interview-upgrade-plan.md`）
 
@@ -179,6 +179,6 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 ## 说明文件怎么分工
 
 - `AGENTS.md`（本文件）：三个工具共用的唯一规则来源。共享规则只改这里，形成稳定的协作规则时补进来
-- `CLAUDE.md`、`PAI.md`：开头用一行 `@AGENTS.md` 导入本文件（Claude Code 和 Hao CLI 都支持这种写法），后面只写各自工具专属的补充，各保持十行左右，不复制本文件的内容
-- 体积上限：Codex 默认只读项目说明的前 32 KiB（`project_doc_max_bytes`，按字节算，一个汉字 3 字节）；Hao CLI 的 `PAI.md` 连同导入内容最多 24,000 字符（`ProjectMemoryLoader.MAX_TOTAL_CHARS`，用户级 `~/.haocli/PAI.md` 先占预算），超出部分直接截掉。所以本文件保持在 30,000 字节、19,000 字符以内（用 `wc -c`、`wc -m` 检查），要紧的规则放前面；超了就把实现细节挪进 `docs/agents-reference.md`
-- 进度和验收记录写进对应计划，评测进展写进 benchmark 目录下的 RUNBOOK 或 ARCHIVE，都不写进这三份文件；只给自己看的说明放 `PAI.local.md`（Hao CLI 会读，已被 git 忽略）
+- `CLAUDE.md`、`HAO.md`：开头用一行 `@AGENTS.md` 导入本文件（Claude Code 和 Hao CLI 都支持这种写法），后面只写各自工具专属的补充，各保持十行左右，不复制本文件的内容
+- 体积上限：Codex 默认只读项目说明的前 32 KiB（`project_doc_max_bytes`，按字节算，一个汉字 3 字节）；Hao CLI 的 `HAO.md` 连同导入内容最多 24,000 字符（`ProjectMemoryLoader.MAX_TOTAL_CHARS`，用户级 `~/.haocli/HAO.md` 先占预算），超出部分直接截掉。所以本文件保持在 30,000 字节、19,000 字符以内（用 `wc -c`、`wc -m` 检查），要紧的规则放前面；超了就把实现细节挪进 `docs/agents-reference.md`
+- 进度和验收记录写进对应计划，评测进展写进 benchmark 目录下的 RUNBOOK 或 ARCHIVE，都不写进这三份文件；只给自己看的说明放 `HAO.local.md`（Hao CLI 会读，已被 git 忽略）

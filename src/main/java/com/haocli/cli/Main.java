@@ -673,13 +673,13 @@ public class Main {
                             if (result.written()) {
                                 ui.println("✅ " + result.message());
                                 ui.println("   路径: " + result.path());
-                                ui.println("   这份 PAI.md 会在后续 system prompt 的 Project Context 中注入。\n");
+                                ui.println("   这份 HAO.md 会在后续 system prompt 的 Project Context 中注入。\n");
                             } else {
                                 ui.println("ℹ️ " + result.message());
                                 ui.println("   路径: " + result.path() + "\n");
                             }
                         } catch (IOException e) {
-                            ui.println("❌ 生成 PAI.md 失败: " + e.getMessage() + "\n");
+                            ui.println("❌ 生成 HAO.md 失败: " + e.getMessage() + "\n");
                         }
                         continue;
                     }
@@ -2056,8 +2056,8 @@ public class Main {
                 new SlashCommandHint("/graph ", "/graph <类名>", "查看代码关系图谱"),
                 new SlashCommandHint("/clear", "/clear", "清空当前对话历史"),
                 new SlashCommandHint("/compact", "/compact", "手动压缩当前对话历史"),
-                new SlashCommandHint("/init", "/init", "生成项目级记忆 PAI.md"),
-                new SlashCommandHint("/init --force", "/init --force", "重写项目级记忆 PAI.md"),
+                new SlashCommandHint("/init", "/init", "生成项目级记忆 HAO.md"),
+                new SlashCommandHint("/init --force", "/init --force", "重写项目级记忆 HAO.md"),
                 new SlashCommandHint("/history clear", "/history clear", "清空本机输入历史"),
                 new SlashCommandHint("/context", "/context", "查看上下文和记忆状态"),
                 new SlashCommandHint("/memory", "/memory", "查看记忆状态"),

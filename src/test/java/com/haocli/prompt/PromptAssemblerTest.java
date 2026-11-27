@@ -20,7 +20,7 @@ class PromptAssemblerTest {
         PromptAssembler assembler = PromptAssembler.createDefault();
 
         String prompt = assembler.assemble(PromptMode.AGENT, PromptContext.builder()
-                .projectMemoryContext("## PAI.md 项目记忆\n- 项目规则")
+                .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
                 .memoryContext("## 相关记忆\n用户偏好中文。")
                 .externalContext("## MCP Resources\n- demo://resource")
                 .skillIndex("## 可用 Skills\n- web-access")
@@ -43,7 +43,7 @@ class PromptAssemblerTest {
     void ordersSectionsFromMostToLeastStableSoPrefixCacheSurvivesQueryChanges() {
         PromptAssembler assembler = PromptAssembler.createDefault();
         PromptContext.Builder shared = PromptContext.builder()
-                .projectMemoryContext("## PAI.md 项目记忆\n- 项目规则")
+                .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
                 .skillIndex("## 可用 Skills\n- web-access");
 
         String first = assembler.assemble(PromptMode.AGENT, shared.memoryContext("## 相关记忆\n第一条输入的记忆").build());

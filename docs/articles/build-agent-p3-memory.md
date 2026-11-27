@@ -324,7 +324,7 @@ Hao CLI 仓库里有一份评测记录，用 18 条合成输入测过这套提�
 
 取分数最高的 10 条，按 Token 上限截断。上限随窗口变化，公式是 `max(500, min(5000, window / 200))`，200K 窗口是 1000，1M 窗口是 5000。
 
-注入位置在 ReAct 和 Plan 两种模式里不一样。ReAct 每个用户轮次都按本轮输入重新检索，重建整个 system prompt，记忆和 PAI.md 项目记忆一起放在 `## Project Context` 段里。
+注入位置在 ReAct 和 Plan 两种模式里不一样。ReAct 每个用户轮次都按本轮输入重新检索，重建整个 system prompt，记忆和 HAO.md 项目记忆一起放在 `## Project Context` 段里。
 
 ```java
 ContextProfile contextProfile = memoryManager.getContextProfile();

@@ -34,7 +34,7 @@ public final class BetterHarnessEvidenceCollector {
     private static final Set<String> SKIPPED_DIRECTORIES = Set.of(
             ".git", "target", "node_modules", "dist", "build", "coverage");
     private static final List<String> GUIDANCE_FILES = List.of(
-            "AGENTS.md", "PAI.md", "README.md", "ROADMAP.md", "CLAUDE.md");
+            "AGENTS.md", "HAO.md", "README.md", "ROADMAP.md", "CLAUDE.md");
 
     public record EvidenceBundle(String sessionEvidence,
                                  String projectHarness,
@@ -186,10 +186,10 @@ public final class BetterHarnessEvidenceCollector {
                         || path.startsWith("src/main/java/com/haocli/hitl/"))
                 .toList());
         lane.put("memoryEntrypoints", files.stream()
-                .filter(path -> path.equals("PAI.md")
-                        || path.equals(".haocli/PAI.md")
-                        || path.equals("PAI.local.md")
-                        || path.equals(".haocli/PAI.local.md"))
+                .filter(path -> path.equals("HAO.md")
+                        || path.equals(".haocli/HAO.md")
+                        || path.equals("HAO.local.md")
+                        || path.equals(".haocli/HAO.local.md"))
                 .toList());
         lane.put("secretValuesIncluded", false);
         lane.put("limitations", List.of(

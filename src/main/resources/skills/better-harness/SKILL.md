@@ -15,7 +15,7 @@ tags: [harness, review, workflow]
 
 1. Session Evidence：当前 Hao CLI `ConversationLedger` 的脱敏元数据，只证明被观察到的
    调用、模式和生命周期信号；未提供正文时，不得推断任务是否正确完成。
-2. Project Harness：`AGENTS.md`、`PAI.md`、README、测试、CI 和交付约束，只证明机制
+2. Project Harness：`AGENTS.md`、`HAO.md`、README、测试、CI 和交付约束，只证明机制
    存在；是否真正执行需要会话或结果证据。
 3. Agent Customize：Skill、Prompt、MCP、Memory 入口、HITL 和策略资产，只证明配置
    表面；数量多或少本身不能形成 finding。

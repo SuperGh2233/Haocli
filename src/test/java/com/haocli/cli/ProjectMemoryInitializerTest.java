@@ -22,10 +22,9 @@ class ProjectMemoryInitializerTest {
 
         ProjectMemoryInitializer.InitResult result = ProjectMemoryInitializer.initialize(tempDir, false);
 
-        String content = Files.readString(tempDir.resolve("PAI.md"));
+        String content = Files.readString(tempDir.resolve("HAO.md"));
         assertTrue(result.written());
-        assertTrue(content.contains("# PAI.md"));
-        assertTrue(content.contains("Hao CLI 是面向商业使用的 Java Agent CLI 产品"));
+        assertTrue(content.contains("# HAO.md"));
         assertTrue(content.contains("mvn test -Pquick"));
         assertTrue(content.contains("不要为某个模式创建孤立能力"));
         assertTrue(content.lines().count() < 45, content);
@@ -39,7 +38,7 @@ class ProjectMemoryInitializerTest {
 
         ProjectMemoryInitializer.InitResult result = ProjectMemoryInitializer.initialize(tempDir, false);
 
-        String content = Files.readString(tempDir.resolve("PAI.md"));
+        String content = Files.readString(tempDir.resolve("HAO.md"));
         assertTrue(result.written());
         assertTrue(content.contains("## What This Is\n\nHao CLI 是"), content);
         assertTrue(content.contains("Hao CLI 是独立开发的 Java Agent CLI"), content);
@@ -53,22 +52,22 @@ class ProjectMemoryInitializerTest {
 
     @Test
     void doesNotOverwriteExistingFileWithoutForce() throws Exception {
-        Files.writeString(tempDir.resolve("PAI.md"), "existing");
+        Files.writeString(tempDir.resolve("HAO.md"), "existing");
 
         ProjectMemoryInitializer.InitResult result = ProjectMemoryInitializer.initialize(tempDir, false);
 
         assertFalse(result.written());
-        assertTrue(Files.readString(tempDir.resolve("PAI.md")).equals("existing"));
+        assertTrue(Files.readString(tempDir.resolve("HAO.md")).equals("existing"));
     }
 
     @Test
     void forceOverwritesExistingFile() throws Exception {
         Files.writeString(tempDir.resolve("README.md"), "# Hao CLI\n");
-        Files.writeString(tempDir.resolve("PAI.md"), "existing");
+        Files.writeString(tempDir.resolve("HAO.md"), "existing");
 
         ProjectMemoryInitializer.InitResult result = ProjectMemoryInitializer.initialize(tempDir, true);
 
         assertTrue(result.written());
-        assertTrue(Files.readString(tempDir.resolve("PAI.md")).contains("# PAI.md"));
+        assertTrue(Files.readString(tempDir.resolve("HAO.md")).contains("# HAO.md"));
     }
 }

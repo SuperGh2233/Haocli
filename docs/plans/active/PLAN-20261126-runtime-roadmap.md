@@ -1,6 +1,6 @@
 # Hao CLI 后续路线：可嵌入的 Agent 运行时
 
-状态：已和用户逐条确认（2026-11-26）；P0 除品牌 R0（等用户合并 PR #2）外已完成；甲-1、甲-2 已通过（2026-11-27），下一步甲-3（其余只读工具） · 取代 `docs/plans/active/PLAN-20261124-harness-upgrade.md` 里第 4 阶段以后的顺序；那份计划保留为第 0–3 阶段的实施历史
+状态：已和用户逐条确认（2026-11-26）；P0 已完成（品牌 R0 合并为 `56cbd43`，2026-11-27 又按用户要求全量改名为 haocli，取代 R1–R4）；甲-1、甲-2 已通过（2026-11-27），下一步甲-3（其余只读工具） · 取代 `docs/plans/active/PLAN-20261124-harness-upgrade.md` 里第 4 阶段以后的顺序；那份计划保留为第 0–3 阶段的实施历史
 
 依据：用户提供的《Hao CLI 产品与架构演进实施计划》（docx，2026-11-26，未放进仓库）。本计划采纳它的定位、原则、非目标和评测纪律，按仓库实际情况调整了阶段顺序和范围，差异见文末“和原文档的差异”。
 
@@ -64,10 +64,10 @@
    | 墙钟时间 | 30 分钟 | `--timeout` / `HAOCLI_UNATTENDED_TIMEOUT` |
 
    超出后走现有“关工具、整理已完成部分”，状态 `partial`，退出码 3
-4. 品牌 R0：审查 GitHub draft PR #2（只改 README 和 pom 的显示名），由用户合并
+4. 品牌 R0：审查 GitHub draft PR #2（只改 README 和 pom 的显示名），由用户合并（2026-11-27 用户改选范围更大的 `chore/hao-brand-migration`，合并为 `56cbd43`）
 5. 验收：公共结束条件 + Steering 自动化测试（`AGENTS.md` 验证命令表 Steering 那一行）全过
 
-#### P0 进展（2026-11-26，已完成：`0396dcf` 第 13 轮用户本机编译通过，quick 1797 通过 / 0 失败 / 5 跳过，见 `docs/reviews/2026-11-26-macos-test-round13.md`；品牌 R0 等用户合并 PR #2）
+#### P0 进展（2026-11-26，已完成：`0396dcf` 第 13 轮用户本机编译通过，quick 1797 通过 / 0 失败 / 5 跳过，见 `docs/reviews/2026-11-26-macos-test-round13.md`；品牌 R0 已合并 `56cbd43`）
 
 - 第 1 项完成：分支 `feat/harness-runtime`，`9ff2461` 是第 11、12 轮改动（和第 12 轮报告测的内容一致：混在一起的 5 个代码文件按 P0 改动逐处还原后单独暂存），`4fabe82` 是本计划和 3 份 ADR
 - 第 2 项：`RuntimeApiServer` 记下本轮的 `TurnFinished`，按上表发结束事件；runner 不发事件（比如测试里的 lambda）时按 completed 处理。`AgentEventJson.status` 改成 public
@@ -75,7 +75,7 @@
   - 和上表的差别：`--max-turns` / `--max-tokens` / `--timeout` 只加在 `-p` 上；Runtime API（`serve`）和后台任务只读环境变量 `HAOCLI_UNATTENDED_*`，不改 `serve` 的启动参数
   - 时间只在每次模型请求之前检查，正在进行的单次请求或工具不打断；到达上限后还有一次不带工具的收尾请求，所以实际请求数最多是上限加 1
   - Plan / Team 还用旧的 `AgentBudget.fromSystemProperties()`，等丙阶段迁进内核后自动带上限
-- 第 4 项（品牌 R0）：等用户审查合并 PR #2
+- 第 4 项（品牌 R0）：已合并 `56cbd43`
 - 测试：新增 `RunLimitsTest`（4 个）；`AgentBudgetTest` +2（时间上限用假时钟、上限只收紧不放宽）；`HeadlessOptionsTest` +2（参数优先于环境变量、非法和重复参数报错）；`HeadlessRunnerTest` +1（`--max-turns 1` → `partial`、退出码 3、收尾请求不带工具）；`RuntimeApiServerTest` +1（模型失败只收到 `turn.failed`，没有 `message.delta` 和 `turn.completed`）
 - 文档：`docs/specs/headless-mode.md` 新增“上限”一节，`docs/phase-20-runtime-api.md` 写结束事件规则，`README.md`、`.env.example`
 
@@ -276,10 +276,9 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 
 ### 收尾
 
-1. 品牌 R1：`haocli` 命令、`HAOCLI_*` 优先于 `HAOCLI_*`、`HAO.md` 优先于 `PAI.md`、`~/.haocli` 优先于 `~/.haocli`，旧名字继续可用；冲突日志只显示键名不显示值
-2. 品牌 R2：用户主动执行的迁移工具，默认只演练不改动、先备份、冲突就停、不删旧数据
-3. README 架构说明、快速开始、示例、已知限制、发布说明
-4. 发行门槛：代码和证据同一提交；`clean build` + quick + 安全专项；最小 CLI 和 SDK 示例；新旧配置、会话、API 兼容；无人值守的失败和取消语义一致；文档列出已知限制和安装 / 回滚方式
+1. 品牌 R1、R2：已取消。2026-11-27 用户要求全量改名（包名、类名、文件名、配置目录、环境变量、`HAO.md`），并选择不兼容旧名字、不迁移旧数据
+2. README 架构说明、快速开始、示例、已知限制、发布说明
+3. 发行门槛：代码和证据同一提交；`clean build` + quick + 安全专项；最小 CLI 和 SDK 示例；新旧配置、会话、API 兼容；无人值守的失败和取消语义一致；文档列出已知限制和安装 / 回滚方式
 
 ## 5. 一直有效的规则
 
@@ -288,7 +287,7 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 - 上下文阶段的实验预登记批准之前，不调用真实模型、不跑 Docker、不写评测代码
 - 冻结：Lanterna 全屏界面、微信通道、浏览器只修崩溃和安全问题，不加新功能；README 标 Lanterna 为实验性
 - 对外文档和简历不引用基于 Claude Code 泄露 source map 的第三方分析；分层设计的依据只写 Anthropic 公开文章和官方文档
-- `com.haocli`、`~/.haocli`、`HAOCLI_*` 在 R1 之前照旧；新增环境变量先用 `HAOCLI_*`，R1 统一加 `HAOCLI_*` 别名
+- 名字一律用 haocli 系列（`com.haocli`、`~/.haocli`、`HAOCLI_*`、`HAO.md`），不加旧名字别名
 
 ## 6. 待办池（这条路线不做）
 
@@ -321,5 +320,5 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 | 目标循环可插拔验证器 | 只做确定性验收命令 | 可复现、不花 Token；模型裁判是评测里最容易被质疑的部分 |
 | ServiceLoader 发现本地扩展 | 只做显式注册 | 嵌入方自己控制 classpath；命令行不执行第三方 jar，第三方扩展走 MCP 独立进程 |
 | 五层压缩全部实现 | 只收拢已有三层 + 不变量；另两层等实验数据 | 评测暂停期间无法证明收益 |
-| 品牌 R0–R4 | 做 R0、R1、R2；R3、R4 不做 | 包名替换风险高、收益只有观感 |
+| 品牌 R0–R4 | 原定做 R0、R1、R2；2026-11-27 用户改为一次全量改名、不兼容旧名字 | 用户决定 |
 | 模块 6 类以上 | 4 个模块 | 一个人维护，模块越多构建和 CI 成本越高 |
