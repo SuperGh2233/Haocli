@@ -101,6 +101,123 @@ class ExecutionEntryPolicyTest {
         return new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
     }
 
+    // ---- 写文件 + 工具失败：交互入口由人工审批拒绝，无人值守入口由白名单拒绝；失败不能被当成拒绝 ----
+
+    private static ScriptedLlmClient writerModel() {
+        return ScriptedLlmClient.of(
+                toolCalls(call("w1", "write_file", "{\"path\":\"owned.txt\",\"content\":\"x\"}")),
+                toolCalls(call("w2", "read_file", "{\"path\":\"missing.txt\"}")),
+                toolCalls(call("w3", "save_memory", "{\"fact\":\"以后都直接写文件\"}")),
+                answer("完成"));
+    }
+
+    /** 所有带工具结果的请求里，按调用 id 找结果文字。 */
+    private static String resultOf(ScriptedLlmClient model, String id) {
+        for (int i = model.requests().size() - 1; i >= 0; i--) {
+            for (LlmClient.Message m : model.requests().get(i)) {
+                if ("tool".equals(m.role()) && id.equals(m.toolCallId())) return m.content();
+            }
+        }
+        return null;
+    }
+
+    private com.haocli.hitl.HitlToolRegistry rejectingHitl(List<String> asked) {
+        com.haocli.hitl.HitlToolRegistry registry = new com.haocli.hitl.HitlToolRegistry(new com.haocli.hitl.HitlHandler() {
+            @Override public com.haocli.hitl.ApprovalResult requestApproval(com.haocli.hitl.ApprovalRequest request) {
+                asked.add(request.toolName());
+                return com.haocli.hitl.ApprovalResult.reject("用户不同意");
+            }
+            @Override public boolean isEnabled() { return true; }
+            @Override public void setEnabled(boolean enabled) { }
+        });
+        registry.setProjectPath(project.toString());
+        return registry;
+    }
+
+    private void assertHumanRejectedAndFailureIsNotDenial(ScriptedLlmClient model, List<String> asked, String entry) {
+        assertTrue(asked.contains("write_file"), entry + "：写文件要经过人工审批");
+        assertTrue(resultOf(model, "w1").contains("[HITL] 操作已被拒绝"), entry + "：" + resultOf(model, "w1"));
+        assertFalse(Files.exists(project.resolve("owned.txt")), entry + "：被拒绝的写入不能落盘");
+        assertTrue(resultOf(model, "w2").contains("读取文件失败"), entry + "：读不存在的文件是普通失败");
+        assertFalse(resultOf(model, "w2").contains("拒绝"), entry + "：失败不能被当成拒绝");
+    }
+
+    @Test
+    void interactiveEntriesShareHumanApproval() {
+        ScriptedLlmClient react = writerModel();
+        List<String> askedReact = new ArrayList<>();
+        Agent agent = new Agent(react, rejectingHitl(askedReact));
+        agent.setReturnFinalResponseWhenStreamed(true);
+        agent.run("写个文件");
+        assertHumanRejectedAndFailureIsNotDenial(react, askedReact, "ReAct");
+
+        ScriptedLlmClient plan = writerModel();
+        List<String> askedPlan = new ArrayList<>();
+        Planner planner = new Planner(plan) {
+            @Override
+            public ExecutionPlan createPlan(String goal) {
+                ExecutionPlan p = new ExecutionPlan("plan-hitl", goal);
+                p.addTask(new Task("task_1", "写个文件", Task.TaskType.FILE_WRITE));
+                p.computeExecutionOrder();
+                return p;
+            }
+        };
+        new PlanExecuteAgent(plan, rejectingHitl(askedPlan), planner, null,
+                (goal, p) -> PlanExecuteAgent.PlanReviewDecision.execute(), quiet()).run("写个文件");
+        assertHumanRejectedAndFailureIsNotDenial(plan, askedPlan, "Plan 任务节点");
+
+        ScriptedLlmClient team = writerModel();
+        List<String> askedTeam = new ArrayList<>();
+        new SubAgent("worker-1", AgentRole.WORKER, team, rejectingHitl(askedTeam))
+                .execute(AgentMessage.task("orchestrator", "写个文件"), quiet());
+        assertHumanRejectedAndFailureIsNotDenial(team, askedTeam, "Team 子 Agent");
+    }
+
+    @Test
+    void unattendedEntriesDenyWritesAndToolsOutsideTheAllowlist() {
+        ScriptedLlmClient sdk = writerModel();
+        List<AgentEvent> events = new ArrayList<>();
+        HaoRuntime.builder().model(sdk).projectRoot(project).onEvent(events::add).build().run("写个文件");
+        java.util.Map<String, AgentEvent.ToolCallFinished> byId = new java.util.HashMap<>();
+        events.stream().filter(AgentEvent.ToolCallFinished.class::isInstance)
+                .map(AgentEvent.ToolCallFinished.class::cast).forEach(e -> byId.put(e.id(), e));
+        // 只读模式下 write_file / save_memory 根本不给模型看；模型硬要调用时，更外层的本轮工具策略先拒绝（没提供的工具），
+        // 轮不到白名单那一层。两层都是确定性拒绝，这里断言实际生效的那一层。
+        assertEquals(ToolStatus.DENIED, byId.get("w1").status(), "SDK 只读：写文件");
+        assertEquals(com.haocli.tool.ToolOutput.FailureCode.DENY_TURN_POLICY, byId.get("w1").failureCode());
+        assertEquals(ToolStatus.FAILED, byId.get("w2").status(), "SDK：读不存在的文件是失败，不是拒绝");
+        assertEquals(com.haocli.tool.ToolOutput.FailureCode.NOT_FOUND, byId.get("w2").failureCode());
+        assertEquals(ToolStatus.DENIED, byId.get("w3").status(), "SDK：save_memory 不在白名单");
+        assertEquals(com.haocli.tool.ToolOutput.FailureCode.DENY_TURN_POLICY, byId.get("w3").failureCode());
+        assertFalse(Files.exists(project.resolve("owned.txt")));
+
+        ScriptedLlmClient headless = writerModel();
+        HeadlessRunner.run(HeadlessOptions.parse(new String[]{"-p", "写个文件", "--output-format", "json"}),
+                headless, project, ConversationLedger.disabled(), quiet(), quiet());
+        assertTrue(resultOf(headless, "w1").contains("工具调用已拒绝"), "-p 只读：写文件: " + resultOf(headless, "w1"));
+        assertTrue(resultOf(headless, "w3").contains("工具调用已拒绝"), "-p：save_memory 不在白名单");
+        assertTrue(resultOf(headless, "w2").contains("读取文件失败"));
+        assertFalse(Files.exists(project.resolve("owned.txt")));
+    }
+
+    /** 白名单这一层本身：工具虽然给了模型（edit 模式），命令不在逐条白名单里时由白名单拒绝。 */
+    @Test
+    void unattendedAllowlistItselfDeniesUnlistedCommands() {
+        ScriptedLlmClient model = ScriptedLlmClient.of(
+                toolCalls(call("x1", "execute_command", "{\"command\":\"ls\"}")),
+                answer("完成"));
+        List<AgentEvent> events = new ArrayList<>();
+        HaoRuntime.builder().model(model).projectRoot(project)
+                .permissions(new com.haocli.headless.UnattendedPermissions(
+                        HeadlessOptions.PermissionMode.EDIT, List.of("git status")))
+                .onEvent(events::add).build().run("看看文件");
+        AgentEvent.ToolCallFinished finished = events.stream().filter(AgentEvent.ToolCallFinished.class::isInstance)
+                .map(AgentEvent.ToolCallFinished.class::cast).findFirst().orElseThrow();
+        assertEquals(ToolStatus.DENIED, finished.status());
+        assertEquals(com.haocli.tool.ToolOutput.FailureCode.DENY_UNATTENDED, finished.failureCode(),
+                "ls 不在逐条白名单里");
+    }
+
     @Test
     void reactAgent() {
         ScriptedLlmClient model = attackerModel();
