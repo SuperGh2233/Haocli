@@ -23,6 +23,15 @@
 |---|---|---|---|
 | `bffe18a` | regex-chess × 1（magpie） | 0（部分完成，`time_limit_exceeded`） | 验证单次请求不再限制总时长：最大单次输出 90,732 Token 正常完成，没有模型调用超时；66 次请求、输入 2.13M（缓存 2.02M）/ 输出 0.30M、约 31 分钟后撞上无人值守默认 30 分钟上限 |
 
+### 2026-11-28 上下文工程小规模对照（初步验证，不计入对比）
+
+| 提交 | 组 | 题目 | 结果 | Token | 说明 |
+|---|---|---|---|---|---|
+| `d9c0db8` | ctx-on | openssl-selfsigned-cert、git-leak-recovery、build-pov-ray、mteb-leaderboard、db-wal-recovery 各 1 次（magpie） | 4/5 | 输入 6.92M（缓存 6.70M）/ 输出 133k，254 次请求 | 任务 `haocli-d9c0db8-custom-ctx-on-ablate5-20261128-132121`；只有 build-pov-ray 触发裁剪 1、折叠 1 |
+| `d9c0db8` | ctx-off（`--harness-disable context`） | 同上 | 4/5 | 输入 6.18M（缓存 6.03M）/ 输出 139k，223 次请求 | 任务 `haocli-d9c0db8-custom-ctx-off-ablate5-20261128-140532`；首次启动因 GitHub 注册表 SSL 错误没开始，同条件补跑 |
+
+两组逐题结果相同（mteb-leaderboard 都撞 30 分钟上限）。n=5、各 1 次，不能下统计结论，详见 [对照实验报告](results/2026-11-28-context-ablation.md)。
+
 ## 子集题目清单
 
 `benchmarks/harbor/subsets/tb20-dev30.txt`（30 题，种子 20261127，按难度分层：简单 1、中等 19、困难 10）：build-pmars、build-pov-ray、code-from-image、crack-7z-hash、custom-memory-heap-crash、db-wal-recovery、distribution-search、feal-differential-cryptanalysis、git-leak-recovery、headless-terminal、hf-model-inference、large-scale-text-editing、log-summary-date-ranges、make-doom-for-mips、model-extraction-relu-logits、mteb-leaderboard、openssl-selfsigned-cert、password-recovery、polyglot-c-py、polyglot-rust-c、protein-assembly、prove-plus-comm、qemu-startup、raman-fitting、regex-chess、regex-log、sam-cell-seg、torch-tensor-parallelism、tune-mjcf、write-compressor
