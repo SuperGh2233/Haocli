@@ -125,6 +125,37 @@ class AgentConversationLedgerTest {
     }
 
     @Test
+    void historicalImagesArePrunedWithACheckpointWithoutRewritingTheSession(@TempDir Path tempDir) throws Exception {
+        QueueClient llm = new QueueClient(List.of(
+                new LlmClient.ChatResponse("assistant", "继续完成", "continued reasoning", null, 10, 2)));
+        ToolRegistry registry = new ToolRegistry();
+        registry.setProjectPath(tempDir.toString());
+        ConversationLedger ledger = ConversationLedger.open(tempDir.resolve("history"), "pruned-view");
+        Agent agent = new Agent(llm, registry);
+        agent.setConversationLedger(ledger);
+
+        agent.resumeConversation("previous", List.of(
+                LlmClient.Message.system("old project instructions"),
+                LlmClient.Message.user(List.of(LlmClient.ContentPart.text("上轮的图"),
+                        LlmClient.ContentPart.imageBase64("image-fixture", "image/png"))),
+                LlmClient.Message.assistant("已查看")));
+        assertTrue(agent.getConversationHistory().get(1).hasImageContent());
+        byte[] before = Files.readAllBytes(ledger.file());
+
+        assertTrue(agent.run("继续").contains("继续完成"));
+
+        List<LlmClient.Message> sent = llm.requests.get(0);
+        assertEquals(1, sent.stream().filter(message -> "system".equals(message.role())).count());
+        assertTrue(sent.stream().noneMatch(LlmClient.Message::hasImageContent));
+        var checkpoint = ledger.readAll().stream()
+                .filter(entry -> ConversationLedger.VIEW_CHECKPOINT_EVENT.equals(entry.event())
+                        && "historical_image_prune".equals(entry.source()))
+                .findFirst().orElseThrow();
+        assertEquals(sent.subList(1, 3), ConversationLedger.messagesFromMetadata(checkpoint.metadata().get("messages")));
+        assertArrayEquals(before, Arrays.copyOf(Files.readAllBytes(ledger.file()), before.length));
+    }
+
+    @Test
     void planModeWritesIntoTheSharedLedgerWithTaskActor(@TempDir Path tempDir)
             throws Exception {
         // 第一条是规划回复：所有 /plan 目标都要先让模型生成计划，不按关键词跳过规划

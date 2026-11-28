@@ -12,7 +12,7 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 
 - 评测已暂停：不要主动调用真实模型、跑 Docker 或继续写评测代码，用户明确同意哪一步才做哪一步（见“评测”）
 - 测试默认跳过：针对性测试必须带 `-DskipTests=false`，回归要对比改动前后的失败名单；删除、改名或搬走类之后要 `mvn clean test`，否则 `target/` 里残留的旧 class 会让按类名反射的测试假通过
-- 直接改 `conversationHistory`（压缩、清理工具结果、恢复会话）之后必须写 `view_checkpoint`，否则 `/resume` 还原出的对话和模型当时看到的不一样
+- 通过 `ConversationContext` 修改模型会话视图。它会为压缩、恢复和移除历史图片写 `view_checkpoint`，并为清空追加 `history_clear`，供 `/resume` 重建视图
 - 三种执行方式的工具一律走 `executeTools()`，不要自己写循环挨个调用；被安全策略拒绝的操作用户也批准不了，不要为了跑通去放宽 PathGuard、CommandGuard
 - 改 Plan 失败处理、重规划或 `parsePlan` 前先看 `src/main/resources/benchmark/e1_replay.py`；`parsePlan` 提取代码块的正则必须和它完全一致，改之前先改它
 - 交互输出走 `Renderer.stream()`，主流程不加直接的 `System.out.println`；ReAct 内核 `AgentLoop` 只发事件，终端显示改 `TerminalEventRenderer`；上下文压缩、诊断注入、提醒这类机制实现 `TurnHook` 挂上去，并在 `HarnessFeatures` 加开关，不写进循环
@@ -99,6 +99,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - 长期记忆默认只对当前项目生效（project），跨项目都适用的偏好才存成 global；只存长期不变的事实。用户明确要求保存时，先去重，再检查冲突（数字、版本号不同，或 Dice 相似度 ≥ 0.8 时不写入，由用户选 replace 或 force），模型不能替用户选；超过 30 天没核实的记忆标“可能已过时”
 - 长期记忆文件会被多个进程同时读写：修改必须通过 `withStorageLock`（加锁后重新读取 → 修改 → 整体写回），不要绕过它直接写文件
 - 自动提取记忆只能从用户原话里逐字摘取，最多 3 条、只存为 project 级、标“待核实”，重复或冲突的一律跳过；会话里读过网页、浏览器、MCP、curl 等外部内容后，暂停自动写入。`save_memory` 只在用户本轮明确要求“记住”时调用
+- 历史会话经验提炼由用户用 `/memory consolidate [N]` 启动，和自动抽用户原话分开。候选要引用模型看到的会话证据，冲突交由用户决定；生成的 Skill 草稿要经用户审核和项目 Skill 信任流程才可用
 - system prompt 里的记忆规则：记忆只是线索，不一定还对，行动前要对照当前文件核实
 - Agent 循环不设固定轮数上限。同一个动作或同一类错误连续出现 3 步时，`RunawayGuard` 往对话里加一次 `[runaway guard]` 提醒（只提醒，不拦工具）；停滞检测默认看最近 5 步，这个数必须大于 3。超出预算或判定停滞后，关掉工具，让模型把已完成的部分整理成结果，不丢弃已有工作
 

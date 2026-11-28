@@ -3,8 +3,12 @@ package com.haocli.agent;
 import com.haocli.history.ConversationLedger;
 import com.haocli.llm.LlmClient;
 import com.haocli.memory.MemoryManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.memory.TokenBudget;
 import com.haocli.runtime.CancellationContext;
+import com.haocli.runtime.graph.GraphRunStore;
+import com.haocli.runtime.graph.GraphRunStore.Definition;
+import com.haocli.runtime.graph.GraphRunStore.Status;
 import com.haocli.tool.ToolRegistry;
 import com.haocli.tool.TurnToolPolicy;
 import com.haocli.util.AnsiStyle;
@@ -71,6 +75,9 @@ public class AgentOrchestrator {
     public long getExecutionObservationFailures() { return executionObservationFailures.get(); }
 
     // 执行步骤的数据结构（package-private 供测试访问）
+    private GraphRunStore graphStore;
+    private GraphRunStore.Run graphRun;
+
     record ExecutionStep(String id, String description, String type,
                                   List<String> dependencies, String result,
                                   StepStatus status) {
@@ -176,9 +183,27 @@ public class AgentOrchestrator {
         return runInternal(userInput, submittedUserInput, true);
     }
 
+    public void setGraphRunStore(GraphRunStore store) {
+        graphStore = store;
+    }
+
+    public String resumeGraph(GraphRunStore.Run run) {
+        var snapshot = run.snapshot();
+        if (snapshot.mode() != GraphRunStore.Mode.TEAM) throw new IllegalArgumentException("执行图不是 Team 模式");
+        if (snapshot.finished()) return snapshot.result();
+        Definition saved = snapshot.definition();
+        graphRun = run;
+        return runInternal(saved.goal(), saved.submittedInput(), saved.explicitTask(), saved);
+    }
+
     private String runInternal(String userInput,
                                String submittedUserInput,
                                boolean explicitTaskEnvelope) {
+        return runInternal(userInput, submittedUserInput, explicitTaskEnvelope, null);
+    }
+
+    private String runInternal(String userInput, String submittedUserInput, boolean explicitTaskEnvelope,
+                               Definition restored) {
         TeamObservation observation = new TeamObservation(executionObserver);
         observation.emit(() -> new RunStarted(observation.runId, observation.now(),
                 TextFingerprint.of(userInput), TextFingerprint.of(submittedUserInput),
@@ -186,8 +211,12 @@ public class AgentOrchestrator {
         String result = null;
         Throwable failure = null;
         try {
-            result = runObserved(userInput, submittedUserInput, explicitTaskEnvelope, observation);
-            if (observation.runExitReason == RunExitReason.COMPLETED
+            result = runObserved(userInput, submittedUserInput, explicitTaskEnvelope, observation, restored);
+            if (graphRun != null && (observation.runExitReason == RunExitReason.COMPLETED
+                    || observation.runExitReason == RunExitReason.INCOMPLETE) && !CancellationContext.isCancelled()) {
+                graphRun.finish(result);
+            }
+            if (restored == null && observation.runExitReason == RunExitReason.COMPLETED
                     && !CancellationContext.isCancelled()) {
                 int saved = memoryManager.extractFactsFromUserTurn(submittedUserInput).size();
                 if (saved > 0) {
@@ -196,16 +225,27 @@ public class AgentOrchestrator {
                 }
             }
             return result;
+        } catch (GraphRunStore.Failure e) {
+            failure = e;
+            return "❌ 执行图保存或恢复失败：" + e.getMessage();
         } catch (RuntimeException | Error e) {
             failure = e;
             throw e;
         } finally {
-            observation.finish(result, failure);
+            try {
+                observation.finish(result, failure);
+            } finally {
+                if (graphRun != null) {
+                    var run = graphRun;
+                    graphRun = null;
+                    run.close();
+                }
+            }
         }
     }
 
     private String runObserved(String userInput, String submittedUserInput,
-                               boolean explicitTaskEnvelope, TeamObservation observation) {
+                               boolean explicitTaskEnvelope, TeamObservation observation, Definition restored) {
         log.info("Multi-Agent run started: inputLength={}", userInput == null ? 0 : userInput.length());
         TurnToolPolicy turnToolPolicy = explicitTaskEnvelope
                 ? TurnToolPolicy.forExplicitTask(
@@ -231,39 +271,53 @@ public class AgentOrchestrator {
             return "⏹️ 已取消当前多 Agent 任务。";
         }
 
-        // 1. 规划阶段：让规划者拆解任务
-        out.println(AnsiStyle.heading("📋 第一阶段：规划"));
-        out.println("🧑‍💼 规划者正在分析任务...\n");
+        List<ExecutionStep> steps;
+        if (restored != null) {
+            steps = restoreSteps(restored);
+        } else {
+            // 1. 规划阶段：让规划者拆解任务
+            out.println(AnsiStyle.heading("📋 第一阶段：规划"));
+            out.println("🧑‍💼 规划者正在分析任务...\n");
 
-        AgentMessage planMessage = AgentMessage.task("orchestrator",
-                "请为以下任务制定执行计划：\n" + userInput);
-        ActivationObservation planActivation = observation.activation(planner, null, 1);
-        AgentMessage planResult = planner.execute(planMessage, out, planActivation);
-        planner.clearHistory();
-        if (CancellationContext.isCancelled()) {
-            observation.runExitReason = RunExitReason.CANCELLED;
-            return "⏹️ 已取消当前多 Agent 任务。";
-        }
+            AgentMessage planMessage = AgentMessage.task("orchestrator",
+                    "请为以下任务制定执行计划：\n" + userInput);
+            ActivationObservation planActivation = observation.activation(planner, null, 1);
+            AgentMessage planResult = planner.execute(planMessage, out, planActivation);
+            planner.clearHistory();
+            if (CancellationContext.isCancelled()) {
+                observation.runExitReason = RunExitReason.CANCELLED;
+                return "⏹️ 已取消当前多 Agent 任务。";
+            }
 
-        if (planResult.type() == AgentMessage.Type.ERROR) {
-            observation.runExitReason = RunExitReason.PLAN_ERROR;
-            return "❌ 规划阶段失败，规划者 LLM 调用出错：" + planResult.content();
-        }
-        if (planResult.content() == null || planResult.content().isBlank()) {
-            observation.runExitReason = RunExitReason.PLAN_EMPTY;
-            return "❌ 规划失败：规划者未能生成有效计划";
-        }
+            if (planResult.type() == AgentMessage.Type.ERROR) {
+                observation.runExitReason = RunExitReason.PLAN_ERROR;
+                return "❌ 规划阶段失败，规划者 LLM 调用出错：" + planResult.content();
+            }
+            if (planResult.content() == null || planResult.content().isBlank()) {
+                observation.runExitReason = RunExitReason.PLAN_EMPTY;
+                return "❌ 规划失败：规划者未能生成有效计划";
+            }
 
-        // 2. 解析计划
-        List<ExecutionStep> steps = parsePlan(planResult.content());
-        observation.emit(() -> new PlanPrepared(observation.runId, observation.now(),
-                ActivationObservation.id(planActivation), TextFingerprint.of(planResult.content()),
-                steps.stream().map(step -> new StepNode(step.id(), TextFingerprint.of(step.description()),
-                        TextFingerprint.of(step.type()), step.dependencies().stream()
-                                .map(TextFingerprint::of).toList())).toList()));
-        if (steps.isEmpty()) {
-            observation.runExitReason = RunExitReason.PLAN_INVALID;
-            return "❌ 规划失败：无法解析执行计划\n原始输出:\n" + planResult.content();
+            // 2. 解析计划
+            steps = parsePlan(planResult.content());
+            observation.emit(() -> new PlanPrepared(observation.runId, observation.now(),
+                    ActivationObservation.id(planActivation), TextFingerprint.of(planResult.content()),
+                    steps.stream().map(step -> new StepNode(step.id(), TextFingerprint.of(step.description()),
+                            TextFingerprint.of(step.type()), step.dependencies().stream()
+                                    .map(TextFingerprint::of).toList())).toList()));
+            if (steps.isEmpty()) {
+                observation.runExitReason = RunExitReason.PLAN_INVALID;
+                return "❌ 规划失败：无法解析执行计划\n原始输出:\n" + planResult.content();
+            }
+
+            if (graphStore != null) {
+                var nodes = steps.stream().map(step -> new GraphRunStore.Node(step.id(), step.description(),
+                        step.type(), step.dependencies(), Status.PENDING, null)).toList();
+                var definition = new Definition(observation.runId, userInput, null,
+                        submittedUserInput == null ? "" : submittedUserInput, "", explicitTaskEnvelope, 0, nodes);
+                graphRun = graphStore.create(GraphRunStore.Mode.TEAM, definition);
+                out.println("执行图 " + graphRun.snapshot().id() + " · 可用 /resume graph 恢复");
+            }
         }
 
         out.println(AnsiStyle.heading("📋 执行计划"));
@@ -298,7 +352,7 @@ public class AgentOrchestrator {
                 String context = buildStepContext(steps, step, dependencyUrls);
                 StepObservation stepObservation = observation.step(step, steps, context, batchIndex);
                 try {
-                    runStep(step, steps, retryCount, worker, reviewer, context, out,
+                    runStep(graphRun, step, steps, retryCount, worker, reviewer, context, out,
                             stepPolicy, stepTrustedUrls, stepObservation);
                 } catch (RuntimeException | Error e) {
                     if (stepObservation != null) stepObservation.threw(e);
@@ -352,6 +406,20 @@ public class AgentOrchestrator {
     /**
      * 获取当前可执行的步骤（依赖已全部完成）
      */
+    private static List<ExecutionStep> restoreSteps(Definition definition) {
+        var steps = new ArrayList<ExecutionStep>();
+        for (var node : definition.nodes()) {
+            StepStatus status = switch (node.status()) {
+                case COMPLETED -> StepStatus.COMPLETED;
+                case FAILED, INTERRUPTED, SKIPPED -> StepStatus.FAILED;
+                case PENDING -> StepStatus.PENDING;
+                case RUNNING -> throw new IllegalStateException("执行图仍包含运行中的节点");
+            };
+            steps.add(new ExecutionStep(node.id(), node.description(), node.type(), node.dependencies(), node.result(), status));
+        }
+        return steps;
+    }
+
     List<ExecutionStep> getExecutableSteps(List<ExecutionStep> steps) {
         Map<String, StepStatus> statusMap = new HashMap<>();
         for (ExecutionStep step : steps) {
@@ -399,6 +467,7 @@ public class AgentOrchestrator {
                                   TurnToolPolicy turnToolPolicy,
                                   Map<String, TurnToolPolicy.TrustedUrlContext> stepTrustedUrls,
                                   TeamObservation observation, int batchOrdinal) {
+        var run = graphRun;
         int parallelism = Math.min(batch.size(), workers.size());
         ExecutorService executor = Executors.newFixedThreadPool(parallelism, r -> {
             Thread t = new Thread(r, "haocli-multi-agent");
@@ -427,13 +496,15 @@ public class AgentOrchestrator {
                     localReviewer.setConversationLedger(conversationLedger);
                     try {
                         worker = workerPool.take();
-                        runStep(step, steps, retryCount, worker, localReviewer, context, stepOut,
+                        runStep(run, step, steps, retryCount, worker, localReviewer, context, stepOut,
                                 stepPolicy, stepTrustedUrls, stepObservation);
                     } catch (InterruptedException e) {
                         if (stepObservation != null) stepObservation.cancelled(e);
                         Thread.currentThread().interrupt();
                         updateStep(steps, step.id(), step.withFailed("并行执行被中断"));
                         stepOut.println("❌ 步骤 [" + step.id() + "] 被中断\n");
+                    } catch (GraphRunStore.Failure e) {
+                        throw e;
                     } catch (RuntimeException e) {
                         if (stepObservation != null) stepObservation.threw(e);
                         log.error("Parallel step {} failed unexpectedly", step.id(), e);
@@ -456,17 +527,22 @@ public class AgentOrchestrator {
             }));
         }
 
-        for (Future<?> f : futures) {
-            try {
-                f.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                log.warn("Batch wait interrupted");
-            } catch (ExecutionException e) {
-                log.error("Parallel step task failed", e.getCause());
+        try {
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Batch wait interrupted");
+                } catch (ExecutionException e) {
+                    if (e.getCause() instanceof GraphRunStore.Failure failure) throw failure;
+                    if (run != null && e.getCause() instanceof Error error) throw error;
+                    log.error("Parallel step task failed", e.getCause());
+                }
             }
+        } finally {
+            executor.shutdownNow();
         }
-        executor.shutdownNow();
 
         // 按 step_id 顺序 flush 各步骤的缓冲输出，保证用户看到的执行过程有稳定顺序
         for (ExecutionStep step : batch) {
@@ -483,18 +559,41 @@ public class AgentOrchestrator {
      *
      * 此方法被串行和并行两条路径共享，通过 {@code out} 控制流式输出目的地。
      */
-    private void runStep(ExecutionStep step, List<ExecutionStep> steps,
+    private void runStep(GraphRunStore.Run run, ExecutionStep step, List<ExecutionStep> steps,
                          Map<String, Integer> retryCount,
                          SubAgent worker, SubAgent reviewer, String context,
                          PrintStream out, TurnToolPolicy stepPolicy,
                          Map<String, TurnToolPolicy.TrustedUrlContext> stepTrustedUrls,
                          StepObservation observation) {
         try {
+            if (run != null && !CancellationContext.isCancelled()) run.startNode(step.id());
+            worker.setRecoveryPlan(() -> recoveryPlan(step, steps));
             runStepWithPolicy(step, steps, retryCount, worker, reviewer, context, out,
                     stepPolicy, stepTrustedUrls, observation);
+            if (run != null && !CancellationContext.isCancelled()) saveStepResult(run, steps, step.id());
+        } catch (RuntimeException e) {
+            if (run != null && !(e instanceof GraphRunStore.Failure) && !CancellationContext.isCancelled()) {
+                run.settleNode(step.id(), Status.FAILED, e.getMessage());
+            }
+            throw e;
         } finally {
+            worker.setRecoveryPlan(null);
             stepPolicy.releaseBrowserLease();
         }
+    }
+
+    private synchronized void saveStepResult(GraphRunStore.Run run, List<ExecutionStep> steps, String id) {
+        ExecutionStep result = steps.stream().filter(step -> step.id().equals(id)).findFirst().orElseThrow();
+        run.settleNode(id, Status.valueOf(result.status().name()), result.result());
+    }
+
+    private synchronized ContextRecovery.Plan recoveryPlan(ExecutionStep current, List<ExecutionStep> steps) {
+        List<String> queued = steps.stream()
+                .filter(step -> !step.id().equals(current.id()) && step.status() == StepStatus.PENDING)
+                .limit(3)
+                .map(step -> step.id() + " " + step.description())
+                .toList();
+        return new ContextRecovery.Plan(current.id() + " " + current.description(), queued);
     }
 
     private void runStepWithPolicy(ExecutionStep step, List<ExecutionStep> steps,

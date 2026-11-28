@@ -401,6 +401,7 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - 通用命令：`/mode`（或 Shift+Tab）、`/clear`、`/context`、`/memory`、`/memory clear`、`/save <事实>`、`/export`、`/resume`、`/better-harness`、`/hitl`、`/hitl on`、`/hitl default`、`/config`、`/exit`
 - Lanterna 的展示快照保存到 `~/.haocli/history/session_*.jsonl`
 - 完整会话记录保存到 `~/.haocli/history/raw/session-*.jsonl`，每个会话一个文件：默认 CLI 的 ReAct / Plan / Team 写进同一个文件，只追加不改写，system、user、assistant、工具调用和工具结果都原样保留（含思考内容、工具参数/结果和图片数据）。`/clear` 和上下文压缩只改下一轮发给模型的内容，不改写已保存的记录；压缩后会把模型当前看到的完整对话补记一份，供 `/resume` 还原。POSIX 下目录为 0700、文件为 0600。记录可能包含敏感内容，请勿提交或随意分享
+- `/compact` 或自动摘要压缩后，模型可以从摘要末尾的恢复索引找回近期文件、落盘输出、Skill 名和历史清单。需要内容时按原权限读回，Plan 和 Team 的排队步骤仍由调度器推进。压缩预算不足时使用普通摘要。
 - 兼容旧设置：`HAOCLI_TUI=true` 自动映射为 `HAOCLI_RENDERER=lanterna`（已 deprecated）
 - `HAOCLI_NO_STATUSBAR=true` 在 inline 模式下禁用 JLine 底部状态栏（不适合 ANSI 光标控制的终端）
 - `NO_COLOR=1` 禁用所有 ANSI 颜色，保留布局
@@ -439,9 +440,12 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - `DurableTaskManager` 使用 SQLite 持久化后台任务队列，默认位置 `~/.haocli/tasks/tasks.db`
 - 任务生命周期：`enqueued -> running -> completed / failed / canceled`
 - `/task`、`/task add <任务内容>`、`/task cancel <task_id>`、`/task log <task_id>` 这几个命令，在 CLI 里就能完整管理后台任务
+- 在相同项目和权限配置下重启时，后台任务会从已保存的对话位置续跑。模型瞬时错误和纯只读任务的工具超时会按退避重试。最多执行 3 次，其中两次重试分别等待 500 毫秒和 1 秒。
+- `/task log <task_id>` 显示最近的模型、工具、任务和上下文记录。写操作结果待核实时任务停止。可以用 `/audit pending` 查看留有待核实记录的操作，核实实际结果再决定后续步骤。
 - Worker Pool 默认 2 个后台 worker，可通过 `HAOCLI_TASK_WORKERS` 调整
 - `java -jar target/haocli-1.0-SNAPSHOT.jar serve --http --port 8080` 启动 localhost Runtime API
 - Runtime API 端点：`POST /v1/threads`、`POST /v1/threads/{id}/turns`、`GET /v1/threads/{id}/events`
+- 客户端提交超时后，可以用原来的 `Idempotency-Key` 和输入重发，取得同一轮次的 ID 和状态。用相同项目与权限配置重启服务时，轮次会从安全检查点继续，或直接补发已有结果。写操作结果待核实时，轮次会标记为中断。
 - 事件流里除了整段回答，还有 Agent 执行过程的 `agent.*` 事件（思考、正文增量、工具调用和结果、用量、本轮结束状态），格式和 `-p --output-format stream-json` 的每一行相同
 - Runtime API 强制要求 `HAOCLI_RUNTIME_API_KEY` 或 `-Dhaocli.runtime.api.key`
 - Runtime API 和后台任务没人确认，工具按和 `-p` 相同的白名单放行：默认只读、不执行命令。`serve` 可加 `--permission-mode edit` 允许写文件、`--allow-command "精确命令"`（可重复）放行命令；后台任务用 `HAOCLI_TASK_PERMISSION_MODE=edit` 允许写文件（后台任务不执行命令）。2026-11-26 之前这两条路径没有任何审批和白名单
@@ -482,6 +486,10 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - `AuditLog` 结构化审计：危险工具调用按天写 JSONL 到 `~/.haocli/audit/`，含 `outcome (allow|deny|error)` 与 `approver (hitl|policy|none)`；`revert_turn` 也按危险工具记录
 - `write_file` / `edit_file` 写入后单文件 5MB 上限
 - CLI 命令：`/policy` 查看安全策略状态、`/audit [N]` 看最近 N 条审计
+
+工具有可能修改文件、运行命令或改变外部状态时，Hao CLI 会在派发前登记操作。命令启动后超时或取消、MCP 调用失去连接、进程异常退出，都可能留下待核实记录。下一次提交相同操作时，Hao CLI 会跳过执行并给出操作 ID。记录默认在审计目录的 `tool-recovery/` 下，按项目和操作参数匹配，重启后仍有效。审计目录无法写入时，有副作用的工具会报错并停止派发。
+
+用 `/audit pending` 查看当前项目的待核实操作。先读取文件或查询外部系统确认结果，再用 `/audit resolve <操作 ID> --confirm` 解除限制。后续重试需要重新发起操作，并通过原来的权限和安全检查。仍在执行的操作无法解除。上次得到明确结果后，可以有意提交相同操作。
 
 **为什么不叫沙箱**：`com.haocli.policy` 这一层只做校验和审计，不提供进程隔离。进程隔离由可选的命令沙箱负责：`HAOCLI_COMMAND_SANDBOX=auto` 时，`execute_command` 在 macOS 上用 Seatbelt（`sandbox-exec`），在 Linux 上用 bubblewrap（`bwrap`），两者共用一套策略：系统目录只读、用户 HOME 不可见、只有工作区可写、没有网络；检测不到沙箱或检测失败时，启动页给出提示，并改为直接执行。`HAOCLI_COMMAND_SANDBOX=required` 时，沙箱不可用就拒绝执行命令。默认仍是 `off`：Claude Code 和 Codex 默认开沙箱、关网络，但 Hao CLI 的沙箱把 HOME 重定向到工作区内，`mvn test`（依赖 `~/.m2`）、`npm install`、`git push` 等常用命令会直接失败，所以目前需要手动开启。
 
@@ -671,6 +679,10 @@ export AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
 写入时另有冲突检测：同域内“只有数字/版本号不同”或字符二元组相似度 ≥ `HAOCLI_MEMORY_CONFLICT_THRESHOLD`（默认 0.8）但又不是重复的条目，视为同一事实的新旧版本，新内容不会写入，`/save` 或 `save_memory` 的结果会同时列出两条，由用户选择：保留旧的（无需操作）、`/memory replace <id> <新事实>` 改用新的，或 `/save --force <事实>` 两条都保留。冲突检测基于字面相似度，不理解同义改写或语义矛盾。
 每条记忆记录写入时间和最后核实时间；自动提取条目额外标注“待核实”，在用户确认前不把写入时间表述成用户核实时间。超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30 天）未核实的记忆在检索注入和 `/memory list` 中标注“可能已过时”。`/memory verify <id>` 表示用户确认仍然成立并刷新核实时间。system prompt 要求模型把记忆当线索：行动前用当前文件核实，不一致时以文件为准并提示用户更新记忆。
 可用 `/memory list` 查看长期记忆，`/memory search <关键词>` 搜索当前项目可见记忆，`/memory delete <id>` 删除单条记忆。
+
+`/memory consolidate [N]` 从当前项目以前的会话提炼可复用经验，默认为每次尝试 10 个待处理会话，可设 1–100。运行命令时，Hao CLI 把有长度上限的会话摘录交给当前模型，识别到的敏感值和外部工具内容会先移除。每个待提炼会话提交一次模型请求，失败也计入本次上限。请求失败或回复格式无效时，下次可以继续尝试。已经处理且原始记录大小未变的会话会跳过。
+
+提炼结果先存为候选。用户明确表述的偏好可直接整合，其他经验需要至少两个会话支持。记录包含来源会话、摘录行号和支持会话数，合并证据不会刷新核实时间。新增条目标为待核实。冲突会列出来，由你用 `/memory replace` 决定是否替换。至少三个会话支持的做法会生成 Skill 草稿，默认放在记忆目录的 `experience/skill-drafts/` 下。审核后，把草稿所在目录移入项目的 `.haocli/skills/`，执行 `/skill reload` 和 `/skill trust <name>` 即可加载并信任。
 
 项目级记忆使用 Markdown 文件维护，和 `/save` 的长期记忆分工不同：
 
@@ -1003,6 +1015,8 @@ I
 - `/mcp prompts <name>` - 查看 MCP server 暴露的 prompts（只查看，不注入对话）
 - `/policy` - 查看安全策略状态（路径围栏 / 命令黑名单 / 资源上限 / 审计目录）
 - `/audit [N]` - 查看今日最近 N 条危险工具审计记录（默认 10）
+- `/audit pending` - 查看当前项目正在执行或待核实的工具操作
+- `/audit resolve <操作 ID> --confirm` - 核实实际结果后解除该操作的重复执行限制
 - `/snapshot` - 查看最近 Side-Git 快照
 - `/snapshot status` - 查看 Side-Git 快照状态
 - `/snapshot clean` - 清理当前项目 Side-Git 快照目录
@@ -1013,12 +1027,15 @@ I
 - `/memory delete <id>` - 删除单条长期记忆
 - `/memory verify <id>` - 确认记忆仍然成立，刷新最后核实时间
 - `/memory replace <id> <新事实>` - 用新内容替换冲突或过时的记忆（新条目沿用旧条目作用域）
+- `/memory consolidate [N]` - 手动提炼当前项目历史会话中的经验，最多尝试 N 个待处理会话
 - `/memory clear` - 清空长期记忆
 - `/save <事实>` - 手动保存项目级关键事实到长期记忆；`/save --global <事实>` 保存跨项目通用偏好；`/save --force <事实>` 与已有记忆冲突时两条都保留
 - `save_memory` - Agent 内置工具，仅在用户明确要求保存长期偏好或稳定事实时调用；默认 `scope=project`，跨项目通用偏好才用 `scope=global`
 - `/init` - 生成精简项目级记忆 `HAO.md`；已存在时不覆盖，`/init --force` 可重写
 - `/export` - 导出当前 ReAct 会话对话记录为 Markdown（包含完整 system prompt），写入 `~/.haocli/exports/session-*.md`
 - `/resume` - 列出当前项目可以恢复的历史会话（最近 10 个，按最后使用时间排序）；`/resume <序号>` 恢复其中一个，接着那次对话继续提问。恢复的是普通对话（ReAct）的内容，会替换当前对话；最后一轮没跑完的部分不恢复，system prompt 按当前项目重新生成。只支持默认的 inline 命令行界面，只能恢复支持该命令的版本之后开始的会话
+- `/resume graph` - 在默认 CLI 或 TUI 中列出当前项目尚未结束的 Plan 和 Team 执行图。运行时会显示对应 ID。
+- `/resume graph <ID>` - 使用原有依赖关系继续。已完成的节点提供之前保存的结果。中断时结果待核实的节点及其下游会被跳过，独立分支仍可继续。恢复时沿用当前的工具审批，原会话发现的链接如需继续使用，应重新取得来源。输入已结束的执行图 ID 可以查看已保存的汇总。
 - `/better-harness [quick|normal] [--inline]` - 审查当前项目的 AI 编码工作流；默认在 `.haocli/better-harness/` 生成 Markdown、HTML 和 findings JSON
 - `/index [路径]` - 索引代码库（默认当前目录）；增量进行，只重新处理内容变了的文件，删掉的文件自动清出索引
 - `/search <查询>` - 语义检索代码（RAG 辅助路径）

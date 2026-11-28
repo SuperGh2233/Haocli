@@ -328,12 +328,18 @@ class TeamExecutionObservationTest {
                 """.trim();
         var events = new CopyOnWriteArrayList<Event>();
         var summaryEventCursors = new ArrayList<Integer>();
-        var script = new ScriptClient(text(singlePlan()), tools(
+        String twoSteps = """
+                {"steps":[
+                  {"id":"work","description":"WORK_PRIVATE_DESCRIPTION_丁","type":"ANALYSIS","dependencies":[]},
+                  {"id":"follow-up","description":"Review final evidence","type":"ANALYSIS","dependencies":["work"]}
+                ]}
+                """;
+        var script = new ScriptClient(text(twoSteps), tools(
                 // 参数互不相同：三次相同调用会被重复检测判定为同一动作重复，额外注入提醒
                 call("image-one", "read_file", "{\"path\":\"input.txt\",\"limit\":1}"),
                 call("image-two", "read_file", "{\"path\":\"input.txt\",\"limit\":2}"),
                 call("image-three", "read_file", "{\"path\":\"input.txt\",\"limit\":3}")),
-                text(summary), text("compacted-worker-result"), review(true));
+                text(summary), text("compacted-worker-result"), review(true), text("follow-up-result"), review(true));
         var client = new BaseClient() {
             @Override public ChatResponse chat(List<Message> messages, List<Tool> tools, StreamListener listener) throws IOException {
                 if (messages.get(0).content().equals("你是一个对话摘要助手，只输出摘要本身，不输出元描述。")) {
@@ -355,7 +361,7 @@ class TeamExecutionObservationTest {
         var orchestrator = observed(client, registry, events::add);
         registry.setContextProfile(ContextProfile.custom(8_000));
         assertTrue(orchestrator.runExplicitTask(GOAL, GOAL).contains("compacted-worker-result"));
-        assertEquals(5, script.requests.size()); assertEquals(1, summaryEventCursors.size());
+        assertEquals(7, script.requests.size()); assertEquals(1, summaryEventCursors.size());
         var compacted = only(events, HistoryCompacted.class);
         assertEquals(AgentRole.WORKER, compacted.activation().role()); assertEquals(2, compacted.iteration());
         assertFalse(compacted.userMessageIndexValid()); assertTrue(compacted.afterMessages() < compacted.beforeMessages());
@@ -372,7 +378,10 @@ class TeamExecutionObservationTest {
         assertEquals(TextFingerprint.of(script.requests.get(1).get(1).content()), input.userText());
         assertTrue(script.requests.get(2).get(1).content().contains(toolText));
         assertTrue(script.exposedTools.get(2).isEmpty(), "native full-summary call does not expose tools");
-        assertEquals("[已压缩的历史对话摘要]\n" + summary, script.requests.get(3).get(1).content());
+        String recovered = script.requests.get(3).get(1).content();
+        assertTrue(recovered.startsWith("[已压缩的历史对话摘要]\n" + summary));
+        assertTrue(recovered.contains("\"currentTask\":\"step_1 WORK_PRIVATE_DESCRIPTION_丁\""), recovered);
+        assertTrue(recovered.contains("\"queuedPlanSteps\":[\"step_2 Review final evidence\"]"), recovered);
         assertNotEquals(input.userText(), TextFingerprint.of(script.requests.get(3).get(1).content()));
         // 2026-11-28 起 Team 子 Agent 和 ReAct 走同一套五层上下文处理：第 2 层历史裁剪只保留最近 1 条带图片的消息
         // （HistoryTrimmer.KEEP_RECENT_IMAGE_MESSAGES）。以前 Team 只有清理和摘要两层，这里是 3。

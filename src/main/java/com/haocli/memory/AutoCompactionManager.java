@@ -31,9 +31,17 @@ public class AutoCompactionManager {
         this(llmClient, sessionMemoryEnabledByConfiguration());
     }
 
+    public AutoCompactionManager(LlmClient llmClient, ContextRecovery.Scope recovery) {
+        this(llmClient, sessionMemoryEnabledByConfiguration(), recovery);
+    }
+
     AutoCompactionManager(LlmClient llmClient, boolean sessionMemoryEnabled) {
-        this(new ConversationHistoryCompactor(llmClient),
-                new SessionMemoryCompactor(llmClient, sessionMemoryEnabled),
+        this(llmClient, sessionMemoryEnabled, ContextRecovery.Scope.EMPTY);
+    }
+
+    private AutoCompactionManager(LlmClient llmClient, boolean sessionMemoryEnabled, ContextRecovery.Scope recovery) {
+        this(new ConversationHistoryCompactor(llmClient, recovery),
+                new SessionMemoryCompactor(llmClient, sessionMemoryEnabled, recovery),
                 ToolResultClearer.fromConfiguration());
     }
 

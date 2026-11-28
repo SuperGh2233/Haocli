@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * Agent 循环的内核：调模型 → 执行工具 → 写回对话，直到模型不再调用工具。
@@ -38,9 +39,11 @@ import java.util.function.IntSupplier;
  * 记录 Token、自动提取记忆）和一个问题：回答是不是已经流式显示过。第 5 阶段 Plan 和子 Agent 也改为调用这个内核。
  */
 final class AgentLoop {
-
     private static final Logger log = LoggerFactory.getLogger(AgentLoop.class);
     static final String CANCELLED_MESSAGE = "⏹️ 已取消当前任务。";
+    private static final String UNEXECUTED_TOOL_CALL_NOTICE =
+            "  ⚠ 上面有一段工具调用格式的文本没有被执行（本轮没有开放对应工具，或格式无法解析）；"
+                    + "如果它是你要求展示的示例，可以忽略这条提示";
     private static final java.util.regex.Pattern ANSI_ESCAPE = java.util.regex.Pattern.compile("\u001B\\[[0-9;?]*[A-Za-z]");
     /** 工具调用参数被长度截断时，代替工具结果还给模型的说明。 */
     static final String TRUNCATED_TOOL_CALL_RESULT =
@@ -52,23 +55,33 @@ final class AgentLoop {
 
     /** 调用方提供的收尾动作（显示全部走事件，不在这里）。 */
     interface Host {
+        Host STREAMED = new Host() {};
+
         /**
          * 前端是否已经把这轮的输出流式显示给用户了。是的话返回值里不再重复回答，
          * 回答末尾的提示也改成单独的 {@link AgentEvent.Notice}；否则提示拼进返回文字。
          */
-        boolean answerStreamed();
+        default boolean answerStreamed() {
+            return true;
+        }
 
         /** 没有流式输出时，把思考过程和回答拼成给用户看的文字。 */
-        String formatAnswer(String reasoningTranscript, String answer);
+        default String formatAnswer(String reasoningTranscript, String answer) {
+            return answer;
+        }
 
         /** 已经流式显示过回答时，是否仍把回答作为返回值交给调用方。 */
-        boolean returnFinalResponseWhenStreamed();
+        default boolean returnFinalResponseWhenStreamed() {
+            return true;
+        }
 
         /** 本轮结束（正常或超预算收尾）时记录累计 Token。 */
-        void recordTokenUsage(AgentBudget budget);
+        default void recordTokenUsage(AgentBudget budget) {
+        }
 
         /** 模型正常给出最终回复之后、显示收尾之前调用，比如自动提取记忆。 */
-        void afterFinalAnswer();
+        default void afterFinalAnswer() {
+        }
     }
 
     enum Status {
@@ -99,23 +112,33 @@ final class AgentLoop {
     private record ModelReply(LlmClient.ChatResponse response, StopReason stopReason) {
     }
 
-    /**
-     * 一轮用户输入需要的东西。steering 为 null 表示没开执行中动态指令；limits 为 null 表示不设上限
-     * （系统属性 {@code haocli.react.*} 仍然生效）。
-     */
+    /** 持久化失败会停止本轮。这些回调与容许失败的扩展模块和显示事件分开。 */
+    record Checkpoints(Runnable beforeModel, Runnable beforeFinalization, Runnable beforeTools, Runnable afterTools) {
+        private static final Runnable NOOP = () -> {};
+        static final Checkpoints NONE = new Checkpoints(NOOP, NOOP, NOOP, NOOP);
+    }
+
+    /** 执行本轮需要的输入与回调。toolsEnabled=false 时全部请求均不带工具定义。 */
     record Turn(LlmClient llm, TurnToolPolicy toolPolicy, ReActSteeringSafePoint steering,
                 Host host, IntSupplier compressionTriggerTokens, AgentEventListener events, RunLimits limits,
-                boolean toolsEnabled) {
+                boolean toolsEnabled, Checkpoints checkpoints) {
         Turn {
             Objects.requireNonNull(llm, "llm");
             Objects.requireNonNull(toolPolicy, "toolPolicy");
             Objects.requireNonNull(host, "host");
             Objects.requireNonNull(compressionTriggerTokens, "compressionTriggerTokens");
+            Objects.requireNonNull(checkpoints, "checkpoints");
             events = events == null ? AgentEventListener.NONE : events;
             limits = limits == null ? RunLimits.UNLIMITED : limits;
         }
 
-        /** toolsEnabled=false：这一轮的请求一律不带工具定义（Team 的 planner / reviewer，评测审计要求）。 */
+        Turn(LlmClient llm, TurnToolPolicy toolPolicy, ReActSteeringSafePoint steering,
+             Host host, IntSupplier compressionTriggerTokens, AgentEventListener events, RunLimits limits,
+             boolean toolsEnabled) {
+            this(llm, toolPolicy, steering, host, compressionTriggerTokens, events, limits, toolsEnabled,
+                    Checkpoints.NONE);
+        }
+
         Turn(LlmClient llm, TurnToolPolicy toolPolicy, ReActSteeringSafePoint steering,
              Host host, IntSupplier compressionTriggerTokens, AgentEventListener events, RunLimits limits) {
             this(llm, toolPolicy, steering, host, compressionTriggerTokens, events, limits, true);
@@ -125,44 +148,21 @@ final class AgentLoop {
              Host host, IntSupplier compressionTriggerTokens, AgentEventListener events) {
             this(llm, toolPolicy, steering, host, compressionTriggerTokens, events, RunLimits.UNLIMITED);
         }
-
-        Turn(LlmClient llm, TurnToolPolicy toolPolicy, ReActSteeringSafePoint steering,
-             Host host, IntSupplier compressionTriggerTokens) {
-            this(llm, toolPolicy, steering, host, compressionTriggerTokens, AgentEventListener.NONE, RunLimits.UNLIMITED);
-        }
     }
 
     private final ToolRegistry toolRegistry;
     private final ConversationContext conversation;
-    private final HarnessFeatures features;
     /** 每次运行新建一组模块（组装方决定有哪些、什么顺序）；内核不 new 任何具体模块。 */
-    private final java.util.function.Supplier<List<TurnHook>> hookFactory;
-    /** 本轮发出的模型请求数（含超预算收尾请求）。同一个 Agent 不会并发跑两轮。 */
-    private int modelRequests;
+    private final Supplier<List<TurnHook>> hookFactory;
 
-    AgentLoop(ToolRegistry toolRegistry, ConversationContext conversation) {
-        this(toolRegistry, conversation, HarnessFeatures.fromSystem());
-    }
-
-    AgentLoop(ToolRegistry toolRegistry, ConversationContext conversation, HarnessFeatures features) {
-        this(toolRegistry, conversation, features,
-                DefaultTurnHooks.supplier(features == null ? HarnessFeatures.ALL_ON : features, toolRegistry));
-    }
-
-    AgentLoop(ToolRegistry toolRegistry, ConversationContext conversation, HarnessFeatures features,
-              java.util.function.Supplier<List<TurnHook>> hookFactory) {
+    AgentLoop(ToolRegistry toolRegistry, ConversationContext conversation, Supplier<List<TurnHook>> hookFactory) {
         this.toolRegistry = Objects.requireNonNull(toolRegistry, "toolRegistry");
         this.conversation = Objects.requireNonNull(conversation, "conversation");
-        this.features = features == null ? HarnessFeatures.ALL_ON : features;
         this.hookFactory = Objects.requireNonNull(hookFactory, "hookFactory");
     }
 
-    HarnessFeatures features() {
-        return features;
-    }
-
     /** 本次运行挂在内核上的模块，按调用顺序（由组装方提供）。 */
-    List<TurnHook> createHooks() {
+    private List<TurnHook> createHooks() {
         List<TurnHook> hooks = hookFactory.get();
         return hooks == null ? List.of() : List.copyOf(hooks);
     }
@@ -196,14 +196,13 @@ final class AgentLoop {
         String turnId = UUID.randomUUID().toString();
         long startNanos = System.nanoTime();
         AgentBudget budget = AgentBudget.fromSystemProperties(turn.limits());
-        modelRequests = 0;
         emit(turn, new AgentEvent.TurnStarted(turnId));
         Result result = runLoop(turn, budget);
         emit(turn, new AgentEvent.TurnFinished(
                 turnId,
                 AgentEvent.TurnStatus.valueOf(result.status().name()),
                 result.answer(),
-                modelRequests,
+                budget.modelRequests(),
                 (System.nanoTime() - startNanos) / 1_000_000L,
                 budget.totalInputTokens(),
                 budget.totalOutputTokens(),
@@ -251,8 +250,9 @@ final class AgentLoop {
                 TurnToolPolicy.ToolExposure toolExposure = turn.toolPolicy().expose(toolDefinitions);
                 RequestContextLogger.log(log, "react iteration=" + iteration,
                         conversation.messages(), toolExposure.definitions());
+                turn.checkpoints().beforeModel().run();
                 emit(turn, new AgentEvent.ModelRequestStarted());
-                Optional<ModelReply> requested = chatWithSteering(turn, toolExposure.definitions());
+                Optional<ModelReply> requested = chatWithSteering(turn, toolExposure.definitions(), budget);
                 if (requested.isEmpty()) {
                     return cancelled();
                 }
@@ -304,6 +304,7 @@ final class AgentLoop {
                     emitToolCallsStarted(turn, response.toolCalls(),
                             turn.toolPolicy().visibleToolCalls(response.toolCalls(), toolExposure));
 
+                    turn.checkpoints().beforeTools().run();
                     List<ToolExecutionResult> executedResults =
                             executeToolCalls(turn, response.toolCalls(), iteration, toolExposure);
                     for (ToolExecutionResult executed : executedResults) {
@@ -327,6 +328,7 @@ final class AgentLoop {
                             log.warn("TurnHook {} failed after tool results", hook.getClass().getSimpleName(), e);
                         }
                     }
+                    turn.checkpoints().afterTools().run();
                     continue;
                 }
 
@@ -367,7 +369,7 @@ final class AgentLoop {
                 if (host.answerStreamed()) {
                     // 回答已经流式显示：提示单独发出，终端收到时先收尾流式显示再打印。
                     if (unexecutedToolCall) {
-                        notice(turn, AnsiStyle.subtle(Agent.UNEXECUTED_TOOL_CALL_NOTICE));
+                        notice(turn, AnsiStyle.subtle(UNEXECUTED_TOOL_CALL_NOTICE));
                     }
                     if (truncatedAnswer) {
                         notice(turn, AnsiStyle.subtle(TRUNCATED_ANSWER_NOTICE));
@@ -377,14 +379,14 @@ final class AgentLoop {
                 }
                 // 没有流式输出时提示拼在返回文字里，事件标成 attachedToAnswer，终端不再单独打印。
                 if (unexecutedToolCall) {
-                    emitAttachedNotice(turn, Agent.UNEXECUTED_TOOL_CALL_NOTICE);
+                    emitAttachedNotice(turn, UNEXECUTED_TOOL_CALL_NOTICE);
                 }
                 if (truncatedAnswer) {
                     emitAttachedNotice(turn, TRUNCATED_ANSWER_NOTICE);
                 }
                 String answer = host.formatAnswer(reasoningTranscript.toString(), response.content());
                 if (unexecutedToolCall) {
-                    answer = answer + "\n\n" + Agent.UNEXECUTED_TOOL_CALL_NOTICE;
+                    answer = answer + "\n\n" + UNEXECUTED_TOOL_CALL_NOTICE;
                 }
                 if (truncatedAnswer) {
                     answer = answer + "\n\n" + TRUNCATED_ANSWER_NOTICE;
@@ -425,7 +427,7 @@ final class AgentLoop {
     }
 
     /** 常规请求和超预算收尾请求共用：经过 Steering 安全点再调模型。空结果表示安全点不允许继续请求。 */
-    private Optional<ModelReply> chatWithSteering(Turn turn, List<LlmClient.Tool> tools)
+    private Optional<ModelReply> chatWithSteering(Turn turn, List<LlmClient.Tool> tools, AgentBudget budget)
             throws IOException {
         ReActSteeringSafePoint activeSteering = turn.steering();
         ReActSteeringSafePoint.Prepared prepared = activeSteering == null
@@ -439,6 +441,7 @@ final class AgentLoop {
         ModelReply reply;
         try {
             // 新输入只进入本次请求的快照；工具权限仍由原来的 TurnToolPolicy 决定。
+            budget.recordModelRequest();
             reply = requestModel(turn, prepared == null ? conversation.messages() : prepared.requestMessages(), tools);
         } catch (IOException | RuntimeException callError) {
             if (hasDelivery) activeSteering.uncertain(prepared);
@@ -459,7 +462,6 @@ final class AgentLoop {
      */
     private ModelReply requestModel(Turn turn, List<LlmClient.Message> messages, List<LlmClient.Tool> tools)
             throws IOException {
-        modelRequests++;
         LegacyModelClient.Exchange exchange = new LegacyModelClient(turn.llm()).exchange(messages, tools, event -> {
             if (event instanceof StreamEvent.ReasoningDelta reasoning) {
                 emit(turn, new AgentEvent.ReasoningDelta(reasoning.text()));
@@ -490,8 +492,9 @@ final class AgentLoop {
 
         try {
             while (true) {
+                turn.checkpoints().beforeFinalization().run();
                 emit(turn, new AgentEvent.ModelRequestStarted());
-                Optional<ModelReply> requested = chatWithSteering(turn, List.of());
+                Optional<ModelReply> requested = chatWithSteering(turn, List.of(), budget);
                 if (requested.isEmpty()) {
                     return cancelled();
                 }

@@ -9,6 +9,7 @@ import com.haocli.plan.PlanExecutionObserver;
 import com.haocli.plan.Planner;
 import com.haocli.plan.Task;
 import com.haocli.tool.ToolRegistry;
+import com.haocli.tool.ToolOutput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -165,6 +166,66 @@ class PlanExecutionObservationTest {
         assertEquals(0, agent.getExecutionObservationFailures());
         assertEquals(7, client.calls);
         assertTrue(client.mergeConsumedBoth);
+    }
+
+    @Test
+    void summaryRecoversTheAssignedAndQueuedPlanStepsFromTheScheduler() throws Exception {
+        String summary = """
+                ## 当前目标与成功条件
+                继续任务。
+                ## 用户要求与已确认决定
+                保留验证结果。
+                ## 已完成工作及证据
+                读过本地文件。
+                ## 未解决问题与下一步
+                继续核实。
+                """;
+        AtomicInteger calls = new AtomicInteger();
+        BaseClient client = new BaseClient() {
+            @Override public ChatResponse chat(List<Message> messages, List<Tool> tools, StreamListener listener) {
+                return switch (calls.incrementAndGet()) {
+                    case 1 -> text("""
+                            {"tasks":[
+                              {"id":"review","description":"Inspect local evidence","type":"ANALYSIS","dependencies":[]},
+                              {"id":"report","description":"Review the finished report","type":"VERIFICATION","dependencies":["review"]}
+                            ]}
+                            """);
+                    case 2 -> new ChatResponse("assistant", "", List.of(
+                            read("a", 1), read("b", 2), read("c", 3)), 1, 1);
+                    case 3 -> {
+                        assertTrue(tools == null || tools.isEmpty());
+                        yield text(summary);
+                    }
+                    case 4 -> {
+                        String recovery = input(messages);
+                        assertTrue(recovery.contains("\"currentTask\":\"task_1 Inspect local evidence\""), recovery);
+                        assertTrue(recovery.contains("\"queuedPlanSteps\":[\"task_2 Review the finished report\"]"), recovery);
+                        yield text("Inspected");
+                    }
+                    case 5 -> text("Verified");
+                    default -> throw new AssertionError("unexpected model request");
+                };
+            }
+
+            private ToolCall read(String id, int limit) {
+                return new ToolCall(id, new ToolCall.Function("read_file",
+                        "{\"path\":\"left.txt\",\"limit\":" + limit + "}"));
+            }
+        };
+        ToolRegistry registry = new ToolRegistry() {
+            @Override public ToolOutput executeToolOutput(String name, String argumentsJson) {
+                if (!"read_file".equals(name)) return super.executeToolOutput(name, argumentsJson);
+                return new ToolOutput("旧工具结果" + "界".repeat(6_000), List.of(
+                        LlmClient.ContentPart.imageBase64("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jG3sAAAAASUVORK5CYII=", "image/png")));
+            }
+        };
+        registry.setProjectPath(tempDir.toString());
+        MemoryManager memory = new MemoryManager(client, 4096, 8_000,
+                new LongTermMemory(tempDir.resolve("memory").toFile()));
+        PlanExecuteAgent agent = new PlanExecuteAgent(client, registry, memory,
+                (goal, plan) -> PlanExecuteAgent.PlanReviewDecision.execute(), quiet());
+        assertTrue(agent.runExplicitTask(GOAL, GOAL).contains("计划执行完成"));
+        assertEquals(5, calls.get());
     }
 
     @Test

@@ -3,7 +3,7 @@ package com.haocli.memory;
 import java.util.Locale;
 
 /**
- * {@code /save} 和 {@code /memory replace} 的参数解析，CLI 与 TUI 共用。
+ * 记忆命令的参数解析，CLI 与 TUI 共用。
  */
 public final class MemoryCommandArgs {
 
@@ -50,6 +50,19 @@ public final class MemoryCommandArgs {
             return new ReplaceRequest(value, "");
         }
         return new ReplaceRequest(value.substring(0, space), value.substring(space).trim());
+    }
+
+    /** 空参数使用默认上限，非法参数返回 null。 */
+    public static Integer parseConsolidateLimit(String payload) {
+        if (payload == null || payload.isBlank()) {
+            return ExperienceMemory.DEFAULT_MAX_NEW_SESSIONS;
+        }
+        try {
+            int value = Integer.parseInt(payload.strip());
+            return value >= 1 && value <= 100 ? value : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static int firstWhitespace(String value) {

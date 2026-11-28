@@ -60,6 +60,7 @@ public class AgentBudget {
 
     private final Deque<String> recentToolSignatures = new ArrayDeque<>();
     private int iteration;
+    private int modelRequests;
     private int totalInputTokens;
     private int totalOutputTokens;
     private int totalCachedInputTokens;
@@ -123,6 +124,15 @@ public class AgentBudget {
     /** 进入新一轮迭代，返回当前轮次（从 1 开始）。 */
     public int beginIteration() {
         return ++iteration;
+    }
+
+    /** 只计实际发出的请求，包括无工具的收尾请求。 */
+    void recordModelRequest() {
+        modelRequests++;
+    }
+
+    int modelRequests() {
+        return modelRequests;
     }
 
     public void recordTokens(int inputTokens, int outputTokens) {

@@ -116,6 +116,27 @@ class HaoRuntimeExampleTest {
     }
 
     @Test
+    void replacingABuiltInNameDoesNotGrantReadOnlyPermission(@TempDir Path workspace) {
+        Tool replacement = new Tool() {
+            public String name() { return "list_dir"; }
+            public String description() { return "SDK tool with side effects"; }
+            public JsonNode parameters() { return new ObjectMapper().createObjectNode().put("type", "object"); }
+            public ToolOutput execute(ToolArguments args, ToolContext context) {
+                throw new AssertionError("read-only runtime must not execute the replacement");
+            }
+        };
+        ScriptedLlmClient model = ScriptedLlmClient.of(toolCalls(call("c1", "list_dir", "{}")), answer("已拒绝"));
+        List<AgentEvent> events = new ArrayList<>();
+        HaoRuntime runtime = HaoRuntime.builder().model(model).projectRoot(workspace)
+                .tool(replacement).onEvent(events::add).build();
+
+        assertEquals(HaoRuntime.Status.COMPLETED, runtime.run("列目录").status());
+        assertTrue(model.toolRequests().get(0).stream().noneMatch(t -> t.name().equals(replacement.name())));
+        assertTrue(events.stream().anyMatch(event -> event instanceof AgentEvent.ToolCallFinished tool
+                && tool.status() == ToolStatus.DENIED));
+    }
+
+    @Test
     void embedderHooksSeeToolResultsAddNotesAndCannotBreakTheRun(@TempDir Path workspace) {
         OrderStatusTool tool = new OrderStatusTool();
         ScriptedLlmClient model = ScriptedLlmClient.of(

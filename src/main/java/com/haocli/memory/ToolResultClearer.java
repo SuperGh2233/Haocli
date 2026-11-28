@@ -123,7 +123,7 @@ public final class ToolResultClearer {
         StringBuilder sb = new StringBuilder(PLACEHOLDER_PREFIX)
                 .append(" 工具 ").append(toolName)
                 .append(" 的这次输出（约 ").append(originalContent.length())
-                .append(" 字符）已从上下文清理以节省空间。需要时重新调用该工具获取最新结果");
+                .append(" 字符）已从上下文清理以节省空间。需要时重新调用只读工具核实");
         String offloadFile = offloadFile(originalContent);
         if (offloadFile != null) {
             sb.append("；完整输出仍保存在 ").append(offloadFile)
@@ -132,7 +132,7 @@ public final class ToolResultClearer {
         return sb.append("。").toString();
     }
 
-    private static String offloadFile(String content) {
+    static String offloadFile(String content) {
         Matcher matcher = OFFLOAD_FILE.matcher(content == null ? "" : content);
         return matcher.find() ? matcher.group(1) : null;
     }

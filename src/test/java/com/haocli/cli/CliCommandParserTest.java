@@ -220,6 +220,10 @@ class CliCommandParserTest {
         assertNull(list.payload());
         assertEquals(CliCommandParser.CommandType.RESUME, pick.type());
         assertEquals("2", pick.payload());
+        assertNull(GraphResumeCommand.graphId(pick.payload()));
+        assertEquals("", GraphResumeCommand.graphId(CliCommandParser.parse("/resume graph").payload()));
+        assertEquals("graph_123",
+                GraphResumeCommand.graphId(CliCommandParser.parse("/resume graph graph_123").payload()));
     }
 
     @Test
@@ -547,6 +551,11 @@ class CliCommandParserTest {
         assertEquals("", bareVerify.payload());
         assertEquals(CliCommandParser.CommandType.UNKNOWN_COMMAND,
                 CliCommandParser.parse("/memory verifyall").type());
+        assertEquals(CliCommandParser.CommandType.MEMORY_CONSOLIDATE,
+                CliCommandParser.parse("/memory consolidate").type());
+        assertEquals("5", CliCommandParser.parse("/memory consolidate 5").payload());
+        assertEquals(CliCommandParser.CommandType.UNKNOWN_COMMAND,
+                CliCommandParser.parse("/memory consolidated").type());
     }
 
     @Test

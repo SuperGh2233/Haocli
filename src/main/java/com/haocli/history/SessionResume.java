@@ -65,6 +65,18 @@ public final class SessionResume {
     /** 按最后活动时间倒序列出当前项目可以恢复的会话，排除正在使用的会话。 */
     public static List<SessionSummary> listSessions(Path directory, String projectPath,
                                                     String excludeSessionId, int limit) throws IOException {
+        return listSessions(directory, projectPath, excludeSessionId, limit, false);
+    }
+
+    /** 经验提炼也能处理只运行过 Plan 或 Team 的历史会话。 */
+    public static List<SessionSummary> listExperienceSessions(Path directory, String projectPath,
+                                                              String excludeSessionId, int limit) throws IOException {
+        return listSessions(directory, projectPath, excludeSessionId, limit, true);
+    }
+
+    private static List<SessionSummary> listSessions(Path directory, String projectPath,
+                                                     String excludeSessionId, int limit,
+                                                     boolean includePlanAndTeam) throws IOException {
         if (directory == null || !Files.isDirectory(directory) || limit <= 0) {
             return List.of();
         }
@@ -77,7 +89,8 @@ public final class SessionResume {
             }
             List<ConversationLedger.Entry> entries = ConversationLedger.readEntriesSkippingBrokenLines(file);
             RestoredConversation restored = rebuild(sessionId, entries);
-            if (restored.isEmpty()) {
+            if (restored.isEmpty() && (!includePlanAndTeam
+                    || entries.stream().noneMatch(SessionResume::isPlanOrTeamResult))) {
                 continue;
             }
             result.add(new SessionSummary(
@@ -91,6 +104,12 @@ public final class SessionResume {
             }
         }
         return result;
+    }
+
+    private static boolean isPlanOrTeamResult(ConversationLedger.Entry entry) {
+        return "run_result".equals(entry.source()) && entry.message() != null
+                && (("plan".equals(entry.mode()) && "plan-agent".equals(entry.actor()))
+                || ("team".equals(entry.mode()) && "orchestrator".equals(entry.actor())));
     }
 
     /**

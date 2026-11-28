@@ -1,8 +1,12 @@
 package com.haocli.headless;
 
 import com.haocli.agent.Agent;
+import com.haocli.agent.event.AgentEvent;
+import com.haocli.llm.LlmClient.Message;
+import com.haocli.runtime.task.TaskExecution;
 import com.haocli.testing.ScriptedLlmClient;
 import com.haocli.tool.ToolRegistry;
+import com.haocli.tool.ToolStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -10,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import static com.haocli.testing.ScriptedLlmClient.answer;
 import static com.haocli.testing.ScriptedLlmClient.call;
@@ -93,5 +98,36 @@ class UnattendedTaskRunnerTest {
         assertEquals(UnattendedPermissions.READ_ONLY, UnattendedPermissions.fromModeValue("read-only"));
         assertEquals(HeadlessOptions.PermissionMode.EDIT, UnattendedPermissions.fromModeValue(" edit ").mode());
         assertThrows(IllegalArgumentException.class, () -> UnattendedPermissions.fromModeValue("yolo"));
+    }
+
+    @Test
+    void onlyAnEntirelyReadOnlyTaskCanRequeueFromAToolTimeout() {
+        for (boolean readOnly : List.of(true, false)) {
+            var mode = readOnly ? HeadlessOptions.PermissionMode.READ_ONLY : HeadlessOptions.PermissionMode.EDIT;
+            var registry = new HeadlessToolRegistry(mode, List.of());
+            var agent = new Agent(ScriptedLlmClient.of(), registry);
+            var history = List.of(Message.user("列出文件"));
+            agent.resumeConversation("original", history);
+            var execution = new TaskExecution() {
+                Checkpoint saved = new Checkpoint(Phase.READY, history, Set.of(), 1, 0, null);
+                List<Event> log = List.of();
+                @Override public Checkpoint checkpoint() { return saved; }
+                @Override public void save(Checkpoint checkpoint, List<Event> events) {
+                    saved = checkpoint;
+                    log = events;
+                }
+            };
+            var attempt = new UnattendedTaskRunner.Attempt(execution, execution.checkpoint(), agent, registry, readOnly);
+            attempt.checkpoint(Agent.CheckpointPoint.BEFORE_TOOLS);
+            attempt.observe(new AgentEvent.ToolCallFinished("call-1", "list_dir", false, "", ToolStatus.TIMEOUT));
+            if (readOnly) {
+                assertThrows(TaskExecution.Failure.class, () -> attempt.checkpoint(Agent.CheckpointPoint.AFTER_TOOLS));
+            } else {
+                attempt.checkpoint(Agent.CheckpointPoint.AFTER_TOOLS);
+            }
+            assertEquals(history, execution.checkpoint().messages());
+            assertEquals(TaskExecution.Phase.READY, execution.checkpoint().phase());
+            assertTrue(execution.log.stream().anyMatch(e -> e.kind() == TaskExecution.Kind.TOOL && "timeout".equals(e.state())));
+        }
     }
 }

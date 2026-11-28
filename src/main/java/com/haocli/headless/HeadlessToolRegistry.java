@@ -59,12 +59,12 @@ final class HeadlessToolRegistry extends ToolRegistry {
     }
 
     private boolean isExposed(String name) {
-        if (READ_ONLY_TOOLS.contains(name)) {
-            return true;
-        }
         Boolean embedderReadOnly = embedderTools.get(name);
         if (embedderReadOnly != null) {
             return embedderReadOnly || mode != HeadlessOptions.PermissionMode.READ_ONLY;
+        }
+        if (READ_ONLY_TOOLS.contains(name)) {
+            return true;
         }
         if (EDIT_TOOLS.contains(name)) {
             return mode != HeadlessOptions.PermissionMode.READ_ONLY;
@@ -76,14 +76,14 @@ final class HeadlessToolRegistry extends ToolRegistry {
     /** 允许时返回 null，否则返回给模型看的拒绝原因。 */
     String denialReason(String name, String argumentsJson) {
         String tool = name == null ? "" : name.trim();
-        if (READ_ONLY_TOOLS.contains(tool)) {
-            return null;
-        }
         Boolean embedderReadOnly = embedderTools.get(tool);
         if (embedderReadOnly != null) {
             return embedderReadOnly || mode != HeadlessOptions.PermissionMode.READ_ONLY
                     ? null
                     : "当前是 read-only 模式，不允许有副作用的工具 " + tool;
+        }
+        if (READ_ONLY_TOOLS.contains(tool)) {
+            return null;
         }
         if (EDIT_TOOLS.contains(tool)) {
             return mode != HeadlessOptions.PermissionMode.READ_ONLY

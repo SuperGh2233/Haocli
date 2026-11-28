@@ -6,6 +6,7 @@ import com.haocli.memory.AutoCompactionManager;
 import com.haocli.memory.TokenBudget;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,13 +15,13 @@ import java.util.function.LongSupplier;
 /**
  * 一个 Agent 实际发给模型的对话（短期上下文）和它的会话记录。
  *
- * <p>只有这一份消息列表，不另存副本。所有“往对话里加消息”都经过 {@link #append}，同时写进只追加的会话记录；
- * 原地改写对话的操作（压缩、清理旧工具结果、恢复会话）之后必须调用 {@link #recordViewCheckpoint}，
- * 否则 /resume 还原出来的对话和模型当时看到的不一样。压缩已经在这里自动写检查点。
+ * <p>读取方共享一份只读视图。追加消息同时写入会话记录，压缩、恢复和移除历史图片则记录新的视图位置，
+ * 便于 /resume 重建模型看到的消息。清空视图也只追加事件，原始会话记录可继续查看。
  */
 final class ConversationContext {
 
     private final List<LlmClient.Message> messages = new ArrayList<>();
+    private final List<LlmClient.Message> view = Collections.unmodifiableList(messages);
     private final String mode;
     private final String actor;
     private final AutoCompactionManager compaction;
@@ -40,9 +41,9 @@ final class ConversationContext {
         this.extraRequestTokens = extraRequestTokens;
     }
 
-    /** 实际发给模型的消息列表本身（不是副本）。 */
+    /** 实际发给模型的消息列表的只读视图。 */
     List<LlmClient.Message> messages() {
-        return messages;
+        return view;
     }
 
     ConversationLedger ledger() {
@@ -87,6 +88,43 @@ final class ConversationContext {
         ledger.appendMessage(mode, actor, source, systemMessage);
     }
 
+    void clearHistory(String source) {
+        compaction.clear(messages);
+        int retained = Math.min(1, messages.size());
+        ledger.appendEvent(ConversationLedger.HISTORY_CLEAR_EVENT, mode, actor, source,
+                Map.of("discardedViewMessages", messages.size() - retained));
+        messages.subList(retained, messages.size()).clear();
+    }
+
+    void restoreHistory(LlmClient.Message systemMessage, List<LlmClient.Message> history, String fromSessionId) {
+        List<LlmClient.Message> restored = history == null ? List.of() : history.stream()
+                .filter(message -> message != null && !"system".equals(message.role()))
+                .toList();
+        compaction.clear(messages);
+        messages.clear();
+        append(systemMessage, "history_reset");
+        messages.addAll(restored);
+        recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId));
+    }
+
+    void pruneHistoricalImages(String source) {
+        int changed = 0;
+        int images = 0;
+        for (int i = 0; i < messages.size(); i++) {
+            LlmClient.Message message = messages.get(i);
+            int count = message.imagePartCount();
+            if (count > 0) {
+                messages.set(i, message.withoutImageContent());
+                changed++;
+                images += count;
+            }
+        }
+        if (changed > 0) {
+            ledger.appendEvent("view_image_prune", mode, actor, source, Map.of("messages", changed, "images", images));
+            recordViewCheckpoint("historical_image_prune", Map.of());
+        }
+    }
+
     /** 下一次请求大约要占多少 Token：消息 + 工具定义。 */
     long estimateRequestTokens() {
         long messageTokens = TokenBudget.estimateMessagesTokens(messages);
@@ -96,7 +134,7 @@ final class ConversationContext {
     /**
      * 把原地改写后的完整对话记一份。图片在下一轮本来就会被省略，这里不保存图片数据。
      */
-    void recordViewCheckpoint(String source, Map<String, Object> extra) {
+    private void recordViewCheckpoint(String source, Map<String, Object> extra) {
         if (!ledger.isEnabled()) {
             return;
         }
@@ -107,18 +145,6 @@ final class ConversationContext {
         Map<String, Object> metadata = new LinkedHashMap<>(extra);
         metadata.put("messages", snapshot);
         ledger.appendEvent(ConversationLedger.VIEW_CHECKPOINT_EVENT, mode, actor, source, metadata);
-    }
-
-    /**
-     * 达到触发线才压缩；有改动就写压缩记录和检查点。异常交给调用方（压缩失败不能打断任务）。
-     */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens) {
-        return compactIfNeeded(triggerTokens, true, true);
-    }
-
-    /** clearing / summary 分别控制“清理旧工具结果”和“摘要压缩”两层（消融实验用）。 */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens, boolean clearing, boolean summary) {
-        return compactIfNeeded(triggerTokens, new AutoCompactionManager.Layers(false, false, clearing, summary));
     }
 
     /** 按层压缩（五层里的第 2–5 层）；任何一层改动了对话就写压缩记录和检查点。 */

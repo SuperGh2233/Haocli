@@ -25,6 +25,7 @@ import static com.haocli.testing.ScriptedLlmClient.truncated;
 import static com.haocli.testing.ToolProtocolAssertions.assertToolCallsPaired;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -82,13 +83,15 @@ class AgentLoopTest {
         registry.setProjectPath(projectDir.toString());
         ConversationContext conversation = new ConversationContext(
                 "react", "agent", new AutoCompactionManager(llm), () -> 0L);
-        conversation.messages().add(LlmClient.Message.system("system"));
+        conversation.append(LlmClient.Message.system("system"), "system_prompt");
         conversation.append(LlmClient.Message.user(userInput), "user_input");
         RecordingHost host = new RecordingHost();
         List<AgentEvent> events = new ArrayList<>();
         AgentLoop.Turn turn = new AgentLoop.Turn(llm, TurnToolPolicy.fromUserInput(userInput), null,
                 host, () -> Integer.MAX_VALUE, events::add);
-        return new Fixture(new AgentLoop(registry, conversation), conversation, host, events, turn);
+        AgentLoop loop = new AgentLoop(registry, conversation,
+                DefaultTurnHooks.supplier(HarnessFeatures.fromSystem(), registry));
+        return new Fixture(loop, conversation, host, events, turn);
     }
 
     @Test
@@ -107,7 +110,26 @@ class AgentLoopTest {
         assertEquals(2, f.eventsOf(AgentEvent.ModelRequestStarted.class).size(), "每次模型请求前一条");
         List<LlmClient.Message> messages = f.conversation().messages();
         assertEquals("assistant", messages.get(messages.size() - 1).role());
+        assertThrows(UnsupportedOperationException.class, messages::clear);
         assertToolCallsPaired(messages);
+    }
+
+    @Test
+    void aCheckpointFailureIsScopedToItsTurn(@TempDir Path projectDir) {
+        ScriptedLlmClient llm = ScriptedLlmClient.of(answer("first"), answer("second"));
+        Fixture f = fixture(llm, projectDir, "你好");
+        Runnable noop = () -> {};
+        AgentLoop.Checkpoints checkpoints = new AgentLoop.Checkpoints(
+                () -> { throw new IllegalStateException("cannot save checkpoint"); }, noop, noop, noop);
+        AgentLoop.Turn checkpointed = new AgentLoop.Turn(llm, f.turn().toolPolicy(), null, f.host(),
+                f.turn().compressionTriggerTokens(), f.events()::add, RunLimits.UNLIMITED, true, checkpoints);
+
+        assertThrows(IllegalStateException.class, () -> f.loop().run(checkpointed));
+        assertTrue(llm.requests().isEmpty());
+        assertEquals("first", f.loop().run(f.turn()).answer());
+        assertEquals("second", f.loop().run(f.turn()).answer());
+        assertEquals(List.of(1, 1), f.eventsOf(AgentEvent.TurnFinished.class).stream()
+                .map(AgentEvent.TurnFinished::modelRequests).toList());
     }
 
     @Test

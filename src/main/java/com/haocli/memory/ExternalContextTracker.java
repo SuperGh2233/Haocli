@@ -4,6 +4,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 记录当前会话是否已经把外部不可信内容带进上下文（参考 Codex 的
@@ -23,6 +24,8 @@ public final class ExternalContextTracker {
     public static final String METADATA_FLAG = "external_context";
     public static final String METADATA_SOURCES = "external_context_sources";
     private static final int MAX_RECORDED_SOURCES = 8;
+    private static final Pattern RECORDED_WEB_COMMAND = Pattern.compile(
+            "(?i)(?:^|[;&|\\s\"])(?:curl|wget|httpie|lynx)(?:$|[\\s\"])");
 
     private final boolean guardEnabled;
     private final Set<String> sources = new LinkedHashSet<>();
@@ -83,6 +86,12 @@ public final class ExternalContextTracker {
                 || name.startsWith("browser_")
                 || "web_search".equals(name)
                 || "web_fetch".equals(name);
+    }
+
+    /** 识别历史工具调用中通过 shell 读取的常见外部内容。 */
+    public static boolean isRecordedWebCommand(String toolName, String argumentsJson) {
+        return "execute_command".equals(toolName) && argumentsJson != null
+                && RECORDED_WEB_COMMAND.matcher(argumentsJson).find();
     }
 
     public static boolean guardEnabledByConfiguration() {

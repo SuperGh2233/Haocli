@@ -31,6 +31,8 @@ public record ToolOutput(String text,
      */
     public enum FailureCode {
         NONE, EDIT_SOURCE_NOT_FOUND, INVALID_ARGUMENT, NOT_FOUND,
+        TOOL_EFFECT_UNCONFIRMED, TOOL_RECOVERY_UNAVAILABLE,
+        TOOL_ALREADY_COMPLETED,
         /** PathGuard：路径越界、符号链接逃逸、无法解析。 */
         DENY_PATH,
         /** CommandGuard 黑名单，或要求沙箱但沙箱不可用。 */

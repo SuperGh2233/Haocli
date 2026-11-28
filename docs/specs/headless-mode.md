@@ -108,6 +108,8 @@ Terminal-Bench 评测脚本（`benchmarks/harbor/run.sh`）把时间上限单独
 | `context_compacted` | `trigger`、`trimmed`、`folded`、`cleared_tool_results`、`summarized`、`before_tokens`、`after_tokens` | 上下文处理第 2–5 层改动了对话（2026-11-28 新增）；`trigger` 是 `automatic`（请求前按阈值）或 `emergency`（模型报上下文超长）；前后 Token 是估算值 |
 | `turn_finished` | `turn_id`、`status`、`answer`、`model_requests`、`duration_ms`、`input_tokens`、`output_tokens`、`cached_input_tokens`，可选 `reason` | 一轮结束，Token 是本轮累计；`reason` 只在失败和部分完成时出现，取值同 `result.reason` |
 
+`tool_call_finished` 也可能返回 `reason=tool_effect_unconfirmed`。首次结果不确定时为 `unknown`，相同操作被拦下时为 `skipped`，两种结果都包含操作 ID。登记无法写入时返回 `failed` 和 `reason=tool_recovery_unavailable`，工具未执行。
+
 顺序：`turn_started` → 每次模型请求（一条 `model_request_started`，若干 `reasoning_delta` / `text_delta`，然后一条 `usage`）→ 模型要调工具时每个调用一条 `tool_call_started`，整批执行完后每个调用一条 `tool_call_finished`（截断时改为 `tool_call_skipped`）→ 过程中可能穿插 `notice` → `turn_finished` → `result`。
 
 事件文字不含终端颜色代码。字段名是对外约定，改动要同步这份文档并保留旧字段至少一个版本；新增事件种类不算破坏约定，解析方遇到不认识的 `type` 应该跳过。

@@ -27,6 +27,7 @@ public class MemoryManager {
     private final LongTermMemory longTermMemory;
     private final MemoryRetriever retriever;
     private final AutoFactExtractor autoFactExtractor;
+    private final ExperienceMemory experienceMemory;
     private boolean autoFactExtractionEnabled;
     private TokenBudget tokenBudget;
     private ContextProfile contextProfile;
@@ -53,6 +54,7 @@ public class MemoryManager {
         this.longTermMemory = longTermMemory != null ? longTermMemory : new LongTermMemory();
         this.retriever = new MemoryRetriever(this.longTermMemory);
         this.autoFactExtractor = new AutoFactExtractor(llmClient);
+        this.experienceMemory = new ExperienceMemory(llmClient);
         this.tokenBudget = new TokenBudget(contextProfile.maxContextWindow());
         this.currentProject = defaultProjectKey();
     }
@@ -60,6 +62,17 @@ public class MemoryManager {
     public void setLlmClient(LlmClient llmClient) {
         applyContextProfile(ContextProfile.from(llmClient));
         autoFactExtractor.setLlmClient(llmClient);
+        experienceMemory.setLlmClient(llmClient);
+    }
+
+    /**
+     * 把当前项目过去的会话沉淀成长期记忆（/memory consolidate）：新会话各调一次模型提炼，
+     * 再不调模型地整合进长期记忆。见 {@link ExperienceMemory}。
+     */
+    public ExperienceMemory.Run consolidateExperience(java.nio.file.Path sessionDirectory, String projectPath,
+                                                      String currentSessionId, int maxNewSessions) {
+        return experienceMemory.run(sessionDirectory, projectPath, currentSessionId, currentProject,
+                longTermMemory, maxNewSessions);
     }
 
     public void setAutoFactExtractionEnabled(boolean enabled) {

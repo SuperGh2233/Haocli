@@ -50,20 +50,14 @@ class HarnessFeaturesTest {
     }
 
     @Test
-    void loopOnlyCreatesHooksForEnabledModules() {
-        AgentLoop all = new AgentLoop(new com.haocli.tool.ToolRegistry(), conversation(), HarnessFeatures.ALL_ON);
+    void assemblyOnlyCreatesHooksForEnabledModules() {
+        var registry = new com.haocli.tool.ToolRegistry();
         assertEquals(List.of(LspDiagnosticsHook.class, ContextCompactionHook.class, ResourceFailureHook.class,
                         SkillInjectionHook.class, RunawayReminderHook.class),
-                all.createHooks().stream().map(Object::getClass).toList());
+                DefaultTurnHooks.create(HarnessFeatures.ALL_ON, registry).stream().map(Object::getClass).toList());
 
-        AgentLoop none = new AgentLoop(new com.haocli.tool.ToolRegistry(), conversation(),
-                HarnessFeatures.parse("context,lsp"));
+        var none = DefaultTurnHooks.create(HarnessFeatures.parse("context,lsp"), registry);
         assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class),
-                none.createHooks().stream().map(Object::getClass).toList(), "能力类模块不参与消融");
-    }
-
-    private static ConversationContext conversation() {
-        return new ConversationContext("react", "agent",
-                new com.haocli.memory.AutoCompactionManager(null), () -> 0L);
+                none.stream().map(Object::getClass).toList(), "能力类模块不参与消融");
     }
 }

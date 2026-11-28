@@ -109,6 +109,10 @@ public class MemoryRetriever {
 
     private String formatEntry(MemoryEntry entry) {
         StringBuilder line = new StringBuilder("- [").append(entry.getType()).append("]");
+        if ("experience".equals(entry.getMetadata().get("source"))) {
+            line.append("[经验·").append(entry.getMetadata().getOrDefault("kind", "?"))
+                    .append("，").append(entry.getMetadata().getOrDefault("support", "1")).append(" 个会话]");
+        }
         if ("true".equals(entry.getMetadata().get("verification_pending"))) {
             line.append("[自动提取，待核实]");
         }
