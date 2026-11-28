@@ -90,3 +90,38 @@ Plan 和 Team 的评测审计依赖执行过程中的观察事件。迁移到内
 
 - Team 子 Agent 现在也做第 2 层历史裁剪，只保留最近 1 条带图片的消息（以前保留全部）
 - 子 Agent 被取消时返回错误消息（以前没有取消检查，会继续跑）
+
+## 7. 工具安全执行管道（2026-11-28）
+
+所有入口（ReAct、Plan 任务节点、Team 子 Agent、SDK、`-p` / Runtime API / 后台任务）最终都调 `ToolRegistry` 的两个公开入口之一，而两个入口都只走一条管道，顺序固定在 `ToolRegistry.executeThroughPipeline`：
+
+```mermaid
+flowchart TB
+  CALL[模型的工具调用] --> TP[TurnToolPolicy 本轮工具策略<br/>只暴露本轮提供的工具 · 网址来源 · 浏览器租约<br/>拒绝：DENY_TURN_POLICY]
+  TP --> GATE[ToolGate 检查链（非交互）<br/>无人值守白名单 等<br/>拒绝：DENY_UNATTENDED …，统一审计一次]
+  GATE --> APPROVAL[ApprovalStage 审批阶段（只在交互入口装配）<br/>参数预检 → MCP 信任/配置变化使会话授权失效 → 权限规则 DENY/ASK/ALLOW<br/>→ auto 审查 / 人工确认<br/>结果：执行 · DENY_PERMISSION / DENY_AUTO_REVIEW / DENY_HUMAN · SKIPPED]
+  APPROVAL -->|批准：带 MCP 注册快照执行| DISPATCH[调度层（不可绕过）<br/>参数校验 → 浏览器检查 → 启动闸门<br/>→ PathGuard / CommandGuard / 资源上限 / 沙箱<br/>拒绝：DENY_PATH / DENY_COMMAND / DENY_LIMIT / DENY_POLICY]
+  DISPATCH --> EXEC[工具执行（工具自己报告状态）]
+  EXEC --> WRAP[审计 · 大结果落盘 · 不可信包装 · 调用和结果配对]
+```
+
+- **ALLOW / DENY / REQUIRE_APPROVAL**：检查链只有放行和拒绝；“需要审批”在审批阶段内解决（弹确认框或 auto 审查），结果是执行、拒绝（`DENY_HUMAN` / `DENY_AUTO_REVIEW` / `DENY_PERMISSION`）或跳过（`SKIPPED`），不会被当成普通拒绝。无人值守入口没有审批阶段，需要审批的工具由白名单直接拒绝（ADR-0003：无人值守永不升级）
+- **审批后硬检查照样生效**：人批准了也越不过 PathGuard（`ToolPipelineTest.approvalNeverOverridesTheHardGuards`）
+- **防止“批准”和“执行”之间换工具**：HITL 批准后用 `doExecuteMcpToolBound(…, 审批时的注册快照, …)` 执行；MCP 配置、信任或运行状态变化时拒绝并清掉会话授权（`HitlPermissionRuleIntegrationTest` 的 5 个 MCP 用例）
+- **审计**：检查链拒绝由 `ToolRegistry` 统一记一次；审批阶段的决定由 HITL 记（带审批人：policy / user / auto）；执行和调度层拒绝由调度层记
+- **不可绕过**：以前 `ToolRegistry.executeTool(String)` 直接调 `doExecuteTool`，会跳过检查链，已修；`ArchitectureBoundaryTest` 禁止产品代码重写公开执行入口（评测包的 `BenchmarkToolRegistry` 单独列出）
+
+修改前：
+
+```mermaid
+flowchart TB
+  CALL2[工具调用] --> TP2[TurnToolPolicy]
+  TP2 --> SUB{哪个子类？}
+  SUB -->|HitlToolRegistry 重写 executeToolOutput| H[权限规则 / HITL / auto 审查]
+  SUB -->|HeadlessToolRegistry 重写 executeToolOutput| U[无界面白名单]
+  SUB -->|ToolRegistry.executeTool String| D2[直接 doExecuteTool<br/>（跳过上面所有检查）]
+  H --> D[调度层]
+  U --> D
+```
+
+还没做：交互模式默认 `auto` 沙箱（ADR-0003，涉及交互和默认权限，需要先和用户确认）；`BenchmarkToolRegistry` 的工具裁剪仍以普通失败返回（评测审计依赖，不改）。
