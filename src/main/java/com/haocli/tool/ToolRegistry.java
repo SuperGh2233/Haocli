@@ -1310,19 +1310,51 @@ public class ToolRegistry {
      * - 普通异常 → error
      * - 其他情况 → allow（仅表示工具调用真的发生过，工具内部的业务错误仍以返回字符串呈现给 LLM）
      */
-    public String executeTool(String name, String argumentsJson) {
-        return doExecuteTool(name, argumentsJson).text();
+    /**
+     * 审批阶段：需要权限规则或人工审批的调用在这里裁决，批准后由阶段自己调用受保护的执行方法
+     * （{@link #doExecuteTool}、{@link #doExecuteToolWithBeforeInvoke}、{@link #doExecuteMcpToolBound}），
+     * 这样“审批时看到的 MCP 注册”和“实际执行的”保持一致。默认不审批，直接执行（无人值守入口、SDK、测试）。
+     */
+    @FunctionalInterface
+    public interface ApprovalStage {
+        ToolOutput approveAndExecute(String name, String argumentsJson);
     }
 
-    public ToolOutput executeToolOutput(String name, String argumentsJson) {
+    private volatile ApprovalStage approvalStage = this::doExecuteTool;
+
+    /** 交互入口（HITL）在构造时装上自己的审批阶段；只能装一个，执行顺序由 {@link #executeThroughPipeline} 固定。 */
+    protected final void setApprovalStage(ApprovalStage stage) {
+        this.approvalStage = Objects.requireNonNull(stage, "stage");
+    }
+
+    /**
+     * 唯一的工具执行管道，两个公开入口都走这里：
+     * 1. 检查链（{@link ToolGate}：无人值守白名单等非交互检查，拒绝统一审计）
+     * 2. 审批阶段（{@link ApprovalStage}：权限规则、auto 审查、人工确认；只在交互入口装配）
+     * 3. 调度层（参数校验 → 浏览器检查 → 启动闸门 → PathGuard / CommandGuard / 沙箱 → 执行 → 审计 → 结果包装）
+     * 子类不应再重写公开入口来插入检查，而是加 gate 或装审批阶段。
+     */
+    private ToolOutput executeThroughPipeline(String name, String argumentsJson) {
         ToolOutput gateDenial = checkGates(name, argumentsJson);
         if (gateDenial != null) {
             return gateDenial;
         }
+        ToolOutput output = approvalStage.approveAndExecute(name, argumentsJson);
+        return output == null ? ToolOutput.text("") : output;
+    }
+
+    public String executeTool(String name, String argumentsJson) {
+        // 以前这里直接调 doExecuteTool，会绕过检查链和审批阶段
+        return executeThroughPipeline(name, argumentsJson).text();
+    }
+
+    public ToolOutput executeToolOutput(String name, String argumentsJson) {
         if (isLegacyExecuteToolOverride()) {
-            return classifyTextOutput(executeTool(name, argumentsJson));
+            // 兼容只重写旧 String 接口的子类（测试替身）：先过检查链，再交给子类
+            ToolOutput gateDenial = checkGates(name, argumentsJson);
+            return gateDenial != null ? gateDenial : classifyTextOutput(executeTool(name, argumentsJson));
         }
-        return doExecuteTool(name, argumentsJson);
+        return executeThroughPipeline(name, argumentsJson);
     }
 
     protected ToolOutput doExecuteTool(String name, String argumentsJson) {

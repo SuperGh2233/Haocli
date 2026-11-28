@@ -39,6 +39,7 @@ public class HitlToolRegistry extends ToolRegistry {
     public HitlToolRegistry(HitlHandler hitlHandler) {
         super();
         this.hitlHandler = hitlHandler;
+        setApprovalStage(this::approveAndExecute);
     }
 
     // MCP 工具集变化前，撤销该 server 及其各个工具的旧会话授权。
@@ -139,13 +140,12 @@ public class HitlToolRegistry extends ToolRegistry {
         consecutiveAutoDenials.set(0);
     }
 
-    @Override
-    public String executeTool(String name, String argumentsJson) {
-        return executeToolOutput(name, argumentsJson).text();
-    }
-
-    @Override
-    public ToolOutput executeToolOutput(String name, String argumentsJson) {
+    /**
+     * 审批阶段（由 {@link ToolRegistry} 的执行管道在检查链之后调用，不再重写公开入口）：
+     * 参数预检 → MCP 信任 / 配置变化使会话授权失效 → 权限规则（DENY / ASK / ALLOW）→ HITL 或 auto 审查 → 执行。
+     * 批准后用带 MCP 注册快照的执行方法执行，审批和执行看到的是同一个工具注册。
+     */
+    private ToolOutput approveAndExecute(String name, String argumentsJson) {
         McpRegisteredTool mcpToolSnapshot = ApprovalPolicy.isMcpTool(name) ? mcpToolSnapshot(name) : null;
         // 参数验证始终先于规则裁决；包括未知/非法工具，不受用户保存的规则影响。
         if (argumentError(name, argumentsJson) != null) {

@@ -66,6 +66,31 @@ class ArchitectureBoundaryTest {
         assertTrue(violations.isEmpty(), "产品代码依赖了评测包：\n" + String.join("\n", violations));
     }
 
+    /**
+     * 统一执行管道：产品代码不准重写公开执行入口来插入检查（要加检查就加 ToolGate 或装审批阶段），
+     * 否则顺序和审计会被绕开。评测包里的 BenchmarkToolRegistry 是评测专用的工具裁剪，单独列出。
+     */
+    @Test
+    void productCodeDoesNotOverrideThePublicToolEntryPoints() throws IOException {
+        Pattern override = Pattern.compile("public\\s+(ToolOutput\\s+executeToolOutput|String\\s+executeTool)\\s*\\(String");
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                String rel = MAIN.relativize(file).toString().replace('\\', '/');
+                if (rel.equals("tool/ToolRegistry.java") || rel.equals("eval/benchmark/BenchmarkToolRegistry.java")) {
+                    continue;
+                }
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (override.matcher(lines.get(i)).find()) {
+                        violations.add(rel + ":" + (i + 1));
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), "这些类重写了公开执行入口，会绕开统一管道：\n" + String.join("\n", violations));
+    }
+
     private static List<String> violations(Path file, List<String> forbidden) throws IOException {
         assertTrue(Files.isRegularFile(file), "规则里的文件不存在（改名后要同步这里）: " + file);
         List<String> found = new ArrayList<>();
