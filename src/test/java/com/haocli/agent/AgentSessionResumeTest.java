@@ -37,7 +37,7 @@ class AgentSessionResumeTest {
         Path project = tempDir.resolve("project");
         LlmClient.ToolCall toolCall = new LlmClient.ToolCall(
                 "call-1",
-                new LlmClient.ToolCall.Function("read_file", "{\"path\":\"README.md\"}"));
+                new LlmClient.ToolCall.Function("read_file", "{\"path\":\"references/important.md\"}"));
         QueueClient firstLlm = new QueueClient(List.of(
                 new LlmClient.ChatResponse("assistant", "先读文件", "tool reasoning", List.of(toolCall), 10, 2),
                 new LlmClient.ChatResponse("assistant", "answer-1", "final reasoning", null, 10, 2),
@@ -48,7 +48,7 @@ class AgentSessionResumeTest {
         ConversationLedger first = ConversationLedger.open(history, "first-session");
         Agent original = newAgent(firstLlm, project, first);
 
-        original.run("turn one " + "x".repeat(2_000));
+        original.run("turn one " + "x".repeat(2_000) + "\n- [ ] check the schema migration");
         original.run("turn two");
         assertTrue(original.compactHistoryNow().compacted());
         original.run("turn three");
@@ -66,18 +66,25 @@ class AgentSessionResumeTest {
         assertEquals(expected, restored.messages());
         assertEquals(0, restored.droppedTrailingMessages());
         assertTrue(restored.messages().get(0).content().contains(SUMMARY.trim()));
+        assertTrue(restored.messages().get(0).content().contains("references/important.md"));
+        assertTrue(restored.messages().get(0).content().contains("check the schema migration"));
 
         QueueClient secondLlm = new QueueClient(List.of(
+                new LlmClient.ChatResponse("assistant", "按需读回", null, List.of(toolCall), 10, 2),
                 new LlmClient.ChatResponse("assistant", "answer-4", null, null, 10, 2)));
         ConversationLedger second = ConversationLedger.open(history, "second-session");
         Agent resumed = newAgent(secondLlm, project, second);
         resumed.resumeConversation(restored.sessionId(), restored.messages());
+        StubToolRegistry resumedTools = (StubToolRegistry) resumed.getToolRegistry();
+        assertEquals(0, resumedTools.executions);
         resumed.run("turn four");
 
         List<LlmClient.Message> request = secondLlm.requests.get(0);
         assertEquals("system", request.get(0).role());
         assertEquals(expected, request.subList(1, request.size() - 1));
         assertEquals("turn four", request.get(request.size() - 1).content());
+        assertEquals(1, resumedTools.executions);
+        assertTrue(secondLlm.requests.get(1).stream().anyMatch(message -> "tool".equals(message.role())));
 
         // 恢复出来的会话自己也能再被恢复，并包含恢复之后的新问答
         SessionResume.RestoredConversation again =
@@ -149,8 +156,11 @@ class AgentSessionResumeTest {
     }
 
     private static final class StubToolRegistry extends ToolRegistry {
+        private int executions;
+
         @Override
         public List<ToolExecutionResult> executeTools(List<ToolInvocation> invocations) {
+            executions++;
             ToolInvocation invocation = invocations.get(0);
             return List.of(new ToolExecutionResult(
                     invocation.id(),

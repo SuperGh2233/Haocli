@@ -95,14 +95,24 @@ public class ConversationHistoryCompactor {
 
     private LlmClient llmClient;
     private final int retainRecentRounds;
+    private final ContextRecovery.Scope recovery;
 
     public ConversationHistoryCompactor(LlmClient llmClient) {
         this(llmClient, DEFAULT_RETAIN_RECENT_ROUNDS);
     }
 
     public ConversationHistoryCompactor(LlmClient llmClient, int retainRecentRounds) {
+        this(llmClient, retainRecentRounds, ContextRecovery.Scope.EMPTY);
+    }
+
+    ConversationHistoryCompactor(LlmClient llmClient, ContextRecovery.Scope recovery) {
+        this(llmClient, DEFAULT_RETAIN_RECENT_ROUNDS, recovery);
+    }
+
+    private ConversationHistoryCompactor(LlmClient llmClient, int retainRecentRounds, ContextRecovery.Scope recovery) {
         this.llmClient = llmClient;
         this.retainRecentRounds = Math.max(1, retainRecentRounds);
+        this.recovery = recovery;
     }
 
     public void setLlmClient(LlmClient llmClient) {
@@ -167,7 +177,8 @@ public class ConversationHistoryCompactor {
         List<LlmClient.Message> rebuilt = rebuildWithSummary(
                 history,
                 splitIdx,
-                "[已压缩的历史对话摘要]\n" + summary.trim());
+                ContextRecovery.FULL_SUMMARY + "\n" + summary.trim(), recovery,
+                force ? currentTokens : Math.min(currentTokens, triggerTokens));
 
         int afterTokens = TokenBudget.estimateMessagesTokens(rebuilt);
         if (afterTokens >= currentTokens) {
@@ -274,7 +285,9 @@ public class ConversationHistoryCompactor {
             }
             appendSummaryText(chunks, current, ": ");
             if (message.content() != null) {
-                appendSummaryText(chunks, current, message.content());
+                String content = message.content();
+                appendSummaryText(chunks, current, "user".equals(message.role()) && ContextRecovery.isSummary(content)
+                        ? ContextRecovery.stripAppendix(content) : content);
             }
             if (message.contentParts() != null) {
                 for (LlmClient.ContentPart part : message.contentParts()) {
@@ -333,7 +346,9 @@ public class ConversationHistoryCompactor {
     static List<LlmClient.Message> rebuildWithSummary(
             List<LlmClient.Message> history,
             int splitIdx,
-            String summaryMessage) {
+            String summaryMessage,
+            ContextRecovery.Scope recovery,
+            int tokenLimit) {
         int systemEnd = systemEnd(history);
         List<LlmClient.Message> rebuilt = new ArrayList<>();
         for (int i = 0; i < systemEnd; i++) {
@@ -342,12 +357,20 @@ public class ConversationHistoryCompactor {
         Set<String> removedSkills = new LinkedHashSet<>();
         history.subList(systemEnd, splitIdx)
                 .forEach(message -> removedSkills.addAll(InternalUserMessages.skillNames(message)));
-        String summary = removedSkills.isEmpty() ? summaryMessage : summaryMessage
+        String plainSummary = ContextRecovery.stripAppendix(summaryMessage);
+        String summary = removedSkills.isEmpty() ? plainSummary : plainSummary
                 + "\n\n[Skill 正文已随压缩移出上下文：" + String.join("、", removedSkills)
                 + "。还需要按这些 Skill 操作时，重新调用 load_skill 加载。]";
         rebuilt.add(LlmClient.Message.user(summary));
         rebuilt.add(LlmClient.Message.assistant("好的，我已了解之前的上下文，请继续。"));
         rebuilt.addAll(history.subList(splitIdx, history.size()));
+        String appendix = ContextRecovery.appendix(history, systemEnd, splitIdx, recovery);
+        if (!appendix.isEmpty()) {
+            LlmClient.Message original = rebuilt.set(systemEnd, LlmClient.Message.user(summary + appendix));
+            if (TokenBudget.estimateMessagesTokens(rebuilt) >= tokenLimit) {
+                rebuilt.set(systemEnd, original);
+            }
+        }
         return rebuilt;
     }
 }

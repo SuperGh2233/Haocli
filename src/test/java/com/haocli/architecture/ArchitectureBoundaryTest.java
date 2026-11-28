@@ -40,6 +40,21 @@ class ArchitectureBoundaryTest {
     private static final List<String> SDK_FORBIDDEN = List.of("cli", "tui", "render", "mcp", "eval");
 
     @Test
+    void loopDoesNotWireEntryPointsPersistenceOrConcreteHooks() throws IOException {
+        Pattern wiring = Pattern.compile("\\b(?:Agent|PlanExecuteAgent|SubAgent|AgentOrchestrator|HaoRuntime"
+                + "|DefaultTurnHooks|HarnessFeatures|ContextCompactionHook|LspDiagnosticsHook|SkillInjectionHook"
+                + "|ResourceFailureHook|RunawayReminderHook|com\\.haocli\\.runtime\\.task)\\b");
+        Pattern literal = Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"");
+        List<String> violations = Files.readAllLines(MAIN.resolve("agent/AgentLoop.java")).stream()
+                .map(String::stripLeading)
+                .filter(ArchitectureBoundaryTest::isCode)
+                .map(line -> literal.matcher(line).replaceAll(""))
+                .filter(wiring.asPredicate())
+                .toList();
+        assertTrue(violations.isEmpty(), "循环直接依赖了入口、持久化或具体模块：\n" + String.join("\n", violations));
+    }
+
+    @Test
     void kernelDoesNotDependOnPeripheralModules() throws IOException {
         List<String> violations = new ArrayList<>();
         for (String file : KERNEL_FILES) {
@@ -97,7 +112,7 @@ class ArchitectureBoundaryTest {
         List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i).trim();
-            if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*")) {
+            if (!isCode(line)) {
                 continue;
             }
             Matcher m = REFERENCE.matcher(line);
@@ -108,5 +123,9 @@ class ArchitectureBoundaryTest {
             }
         }
         return found;
+    }
+
+    private static boolean isCode(String line) {
+        return !line.startsWith("//") && !line.startsWith("*") && !line.startsWith("/*");
     }
 }

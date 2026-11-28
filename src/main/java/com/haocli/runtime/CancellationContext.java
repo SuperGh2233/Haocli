@@ -16,6 +16,12 @@ public final class CancellationContext {
         return token;
     }
 
+    public static CancellationToken startIsolatedRun() {
+        CancellationToken token = new CancellationToken();
+        LOCAL.set(token);
+        return token;
+    }
+
     public static CancellationToken current() {
         CancellationToken token = LOCAL.get();
         return token == null ? CURRENT.get() : token;

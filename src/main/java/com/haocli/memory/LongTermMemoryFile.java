@@ -84,6 +84,15 @@ final class LongTermMemoryFile {
 
     /** 写临时文件后原子改名；失败只记日志，不抛给对话主流程。 */
     void write(List<Map<String, Object>> data) {
+        try {
+            writeOrThrow(data);
+        } catch (IOException e) {
+            log.warn("长期记忆持久化失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /** 需要确认写入成功的调用使用此入口。 */
+    void writeOrThrow(List<Map<String, Object>> data) throws IOException {
         Path target = storageFile.toPath();
         Path temp = null;
         try {
@@ -96,8 +105,6 @@ final class LongTermMemoryFile {
             }
             temp = null;
             rememberSync();
-        } catch (IOException e) {
-            log.warn("长期记忆持久化失败: {}", e.getMessage(), e);
         } finally {
             deleteQuietly(temp);
         }

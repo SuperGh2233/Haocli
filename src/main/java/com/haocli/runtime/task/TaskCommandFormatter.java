@@ -25,7 +25,7 @@ public final class TaskCommandFormatter {
         }
         if (normalized.regionMatches(true, 0, "log ", 0, 4)) {
             return manager.find(normalized.substring(4).trim())
-                    .map(TaskCommandFormatter::formatLog)
+                    .map(task -> formatLog(task, manager.attemptLog(task.id())))
                     .orElse("❌ 未找到后台任务: " + normalized.substring(4).trim());
         }
         return """
@@ -59,6 +59,10 @@ public final class TaskCommandFormatter {
     }
 
     public static String formatLog(DurableTask task) {
+        return formatLog(task, List.of());
+    }
+
+    private static String formatLog(DurableTask task, List<DurableTaskManager.AttemptEvent> events) {
         StringBuilder sb = new StringBuilder();
         sb.append("📋 后台任务 ").append(task.id()).append('\n');
         sb.append("状态: ").append(task.status().value()).append('\n');
@@ -75,6 +79,16 @@ public final class TaskCommandFormatter {
         }
         if (task.result() != null && !task.result().isBlank()) {
             sb.append("\n结果:\n").append(task.result()).append('\n');
+        }
+        if (!events.isEmpty()) {
+            sb.append("\n最近的执行记录\n");
+            for (var event : events) {
+                sb.append("  #").append(event.attempt()).append(' ').append(event.kind())
+                        .append(' ').append(event.state());
+                if (event.reason() != null) sb.append(" (").append(event.reason()).append(')');
+                if (event.delayMs() > 0) sb.append(" 等待 ").append(event.delayMs()).append("ms");
+                sb.append("  ").append(event.time()).append('\n');
+            }
         }
         return sb.toString().trim();
     }

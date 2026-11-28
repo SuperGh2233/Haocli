@@ -40,8 +40,10 @@ class RuntimeApiServerTest {
             assertEquals(200, created.statusCode());
             String threadId = extract(created.body(), "thread_");
 
-            HttpResponse<String> turn = client.send(request(base + "/v1/threads/" + threadId + "/turns", "POST",
-                            "{\"input\":\"hello\"}").build(),
+            String turns = base + "/v1/threads/" + threadId + "/turns";
+            HttpRequest submission = request(turns, "POST", "{\"input\":\"hello\"}")
+                    .header("Idempotency-Key", "client-turn-1").build();
+            HttpResponse<String> turn = client.send(submission,
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(202, turn.statusCode());
 
@@ -51,6 +53,14 @@ class RuntimeApiServerTest {
             assertTrue(events.contains("reply:hello"));
             assertTrue(events.contains("event: turn.completed"));
             assertTrue(events.contains("\"agent_status\":\"completed\""), "runner 不发事件时按 completed 处理: " + events);
+
+            HttpResponse<String> repeated = client.send(submission, HttpResponse.BodyHandlers.ofString());
+            assertEquals(202, repeated.statusCode());
+            assertEquals(extract(turn.body(), "turn_"), extract(repeated.body(), "turn_"));
+            assertEquals("completed", new ObjectMapper().readTree(repeated.body()).path("status").asText());
+            HttpResponse<String> conflict = client.send(request(turns, "POST", "{\"input\":\"changed\"}")
+                    .header("Idempotency-Key", "client-turn-1").build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(409, conflict.statusCode());
         }
     }
 
@@ -131,7 +141,7 @@ class RuntimeApiServerTest {
     void consecutiveDeltasAreMergedBeforeTheyAreStored(@TempDir Path tempDir) throws Exception {
         try (RuntimeThreadStore store = new RuntimeThreadStore(tempDir.resolve("runtime.db"))) {
             String threadId = store.createThread();
-            RuntimeApiServer.TurnEventWriter writer = new RuntimeApiServer.TurnEventWriter(store, threadId, "turn_x");
+            RuntimeTurns.TurnEventWriter writer = new RuntimeTurns.TurnEventWriter(store, threadId, "turn_x");
 
             writer.onEvent(new AgentEvent.TurnStarted("t1"));
             for (int i = 0; i < 600; i++) {
@@ -146,8 +156,8 @@ class RuntimeApiServerTest {
             List<String> stored = agentEvents(store, threadId);
             assertEquals(List.of(
                     "agent.turn_started:",
-                    "agent.text_delta:" + "a".repeat(RuntimeApiServer.TurnEventWriter.MERGE_LIMIT),
-                    "agent.text_delta:" + "a".repeat(600 - RuntimeApiServer.TurnEventWriter.MERGE_LIMIT),
+                    "agent.text_delta:" + "a".repeat(RuntimeTurns.TurnEventWriter.MERGE_LIMIT),
+                    "agent.text_delta:" + "a".repeat(600 - RuntimeTurns.TurnEventWriter.MERGE_LIMIT),
                     "agent.reasoning_delta:想一想",
                     "agent.text_delta:尾巴"), stored);
             assertEquals(stored.subList(0, 4), beforeFlush, "最后一段增量要等 flush 才写入");

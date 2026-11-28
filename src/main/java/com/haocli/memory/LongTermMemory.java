@@ -36,6 +36,7 @@ public class LongTermMemory implements Memory {
     private final ObjectMapper mapper;
     private final LongTermMemoryFile storage;
     private final MemoryConflictDetector conflictDetector;
+    private final File storageDir;
 
     public LongTermMemory() {
         this(resolveStorageDir());
@@ -54,6 +55,7 @@ public class LongTermMemory implements Memory {
 
         // 确保存储目录存在
         File dir = storageDir;
+        this.storageDir = storageDir;
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -152,6 +154,99 @@ public class LongTermMemory implements Memory {
             saveToDisk();
             return true;
         });
+    }
+
+    /** 记忆文件所在目录；经验记忆的暂存区放在它下面。 */
+    public File storageDirectory() {
+        return storageDir;
+    }
+
+    public enum ExperienceWriteStatus { STORED, MERGED, UNCHANGED, CONFLICT }
+
+    public record ExperienceWrite(ExperienceWriteStatus status, MemoryEntry entry, List<MemoryEntry> conflicts) {
+    }
+
+    /**
+     * 经验整合（{@link ExperienceConsolidator}）的写入入口，整体原子执行。
+     *
+     * <p>已有等价条目时只合并证据和支持会话数：不改内容、不刷新核实时间（用户自己保存的事实也一样，
+     * 只是多了经验佐证）；和已有条目冲突时不写入，交给用户决定；否则写入。同一批候选重复整合结果不变。</p>
+     */
+    public synchronized ExperienceWrite writeExperience(MemoryEntry entry) {
+        return withStorageLock(() -> {
+            MemoryEntry same = entries.get(entry.getId());
+            if (same == null) {
+                same = entries.values().stream()
+                        .filter(existing -> MemoryDeduplicator.isDuplicate(existing, entry)
+                                || sameExperienceEntry(existing, entry))
+                        .findFirst()
+                        .orElse(null);
+            }
+            if (same != null) {
+                MemoryEntry merged = mergeEvidence(same, entry);
+                if (merged.getMetadata().equals(same.getMetadata())) {
+                    return new ExperienceWrite(ExperienceWriteStatus.UNCHANGED, same, List.of());
+                }
+                persistExperience(merged);
+                return new ExperienceWrite(ExperienceWriteStatus.MERGED, merged, List.of());
+            }
+            List<MemoryEntry> conflicts = entries.values().stream()
+                    .filter(existing -> conflictDetector.isConflict(existing, entry)
+                            || ExperienceConsolidator.versionConflict(existing, entry))
+                    .sorted(Comparator.comparing(MemoryEntry::getTimestamp))
+                    .toList();
+            if (!conflicts.isEmpty()) {
+                return new ExperienceWrite(ExperienceWriteStatus.CONFLICT, entry, conflicts);
+            }
+            persistExperience(entry);
+            return new ExperienceWrite(ExperienceWriteStatus.STORED, entry, List.of());
+        });
+    }
+
+    private void persistExperience(MemoryEntry entry) {
+        Map<String, MemoryEntry> next = new LinkedHashMap<>(entries);
+        next.put(entry.getId(), entry);
+        try {
+            storage.writeOrThrow(next.values().stream().map(this::entryToMap).toList());
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException("写入长期经验失败", e);
+        }
+        putEntry(entry);
+    }
+
+    private static boolean sameExperienceEntry(MemoryEntry existing, MemoryEntry incoming) {
+        return "experience".equals(existing.getMetadata().get("source"))
+                && java.util.Objects.equals(existing.getMetadata().get("kind"), incoming.getMetadata().get("kind"))
+                && MemoryDeduplicator.sameDomain(existing, incoming)
+                && !ExperienceConsolidator.versionConflict(existing, incoming)
+                && ExperienceConsolidator.sameExperience(existing.getContent(), incoming.getContent());
+    }
+
+    private static MemoryEntry mergeEvidence(MemoryEntry existing, MemoryEntry incoming) {
+        Map<String, String> metadata = new LinkedHashMap<>(existing.getMetadata());
+        java.util.Set<String> sessions = union(existing.getMetadata().get("sessions"),
+                incoming.getMetadata().get("sessions"));
+        metadata.put("sessions", String.join(",", sessions));
+        metadata.put("evidence", String.join(",", union(existing.getMetadata().get("evidence"),
+                incoming.getMetadata().get("evidence"))));
+        metadata.put("support", String.valueOf(sessions.size()));
+        return new MemoryEntry(existing.getId(), existing.getContent(), existing.getType(),
+                existing.getTimestamp(), existing.getLastVerifiedAt(), metadata, existing.getTokenCount());
+    }
+
+    private static java.util.Set<String> union(String left, String right) {
+        java.util.Set<String> values = new java.util.LinkedHashSet<>();
+        for (String raw : new String[]{left, right}) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            for (String value : raw.split(",")) {
+                if (!value.isBlank()) {
+                    values.add(value.trim());
+                }
+            }
+        }
+        return values;
     }
 
     /** 用户确认某条记忆仍然成立：刷新最后核实时间。 */

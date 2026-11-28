@@ -9,6 +9,7 @@ import com.haocli.llm.LlmClient;
 import com.haocli.llm.LlmTraceLogger;
 import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.memory.AutoCompactionManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.context.ContextProfile;
 import com.haocli.prompt.PromptAssembler;
 import com.haocli.prompt.PromptContext;
@@ -55,7 +56,7 @@ public class SubAgent {
     private final ToolRegistry toolRegistry;
     /** 子 Agent 自己的对话（独立于父 Agent 和其他子 Agent），经同一个 {@link AgentLoop} 内核执行。 */
     private final ConversationContext conversation;
-    private final List<LlmClient.Message> conversationHistory;
+    private Supplier<ContextRecovery.Plan> recoveryPlan = () -> null;
     private final HarnessFeatures features;
     private Supplier<String> externalContextSupplier = () -> "";
     private SkillRegistry skillRegistry;
@@ -80,12 +81,12 @@ public class SubAgent {
         this.llmClient = llmClient;
         this.toolRegistry = toolRegistry;
         this.toolRegistry.setCurrentModel(llmClient.getProviderName(), llmClient.getModelName());
-        this.autoCompactionManager = new AutoCompactionManager(llmClient);
+        this.autoCompactionManager = new AutoCompactionManager(llmClient,
+                new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()), () -> recoveryPlan.get()));
         // 估算上下文只算消息（和迁移前一致），工具定义不计入。
         this.conversation = new ConversationContext("team", name, autoCompactionManager, () -> 0L);
-        this.conversationHistory = conversation.messages();
         this.features = HarnessFeatures.fromSystem();
-        this.conversationHistory.add(LlmClient.Message.system(getSystemPrompt()));
+        conversation.append(LlmClient.Message.system(getSystemPrompt()), "system_prompt");
     }
 
     public void setExternalContextSupplier(Supplier<String> externalContextSupplier) {
@@ -100,6 +101,10 @@ public class SubAgent {
 
     public void setConversationLedger(ConversationLedger conversationLedger) {
         conversation.attachLedger(conversationLedger);
+    }
+
+    void setRecoveryPlan(Supplier<ContextRecovery.Plan> plan) {
+        recoveryPlan = plan == null ? () -> null : plan;
     }
 
     /** 当前挂的会话记录（测试用：Team 的所有子 Agent 应共用同一份）。 */
@@ -144,12 +149,12 @@ public class SubAgent {
     /** load_skill 成功后，同一任务的下一次 LLM 请求前就把 Skill 正文追加进历史。 */
     private void appendLoadedSkillMessage(String skills) {
         if (!skills.isEmpty()) {
-            appendConversationMessage(LlmClient.Message.user(skills), "skill_injection");
+            conversation.append(LlmClient.Message.user(skills), "skill_injection");
         }
     }
 
     private void refreshSystemPrompt() {
-        if (!conversationHistory.isEmpty()) {
+        if (!conversation.messages().isEmpty()) {
             conversation.replaceSystemPrompt(LlmClient.Message.system(getSystemPrompt()), "system_prompt_refresh");
         }
     }
@@ -215,7 +220,7 @@ public class SubAgent {
     private AgentMessage executeWithPolicy(AgentMessage task, PrintStream out,
                                            TurnToolPolicy activeToolPolicy,
                                            AgentOrchestrator.ActivationObservation observation) {
-        if (observation != null) observation.entered(conversationHistory.size());
+        if (observation != null) observation.entered(conversation.messages().size());
         AgentMessage result = null;
         Throwable failure = null;
         try {
@@ -234,24 +239,23 @@ public class SubAgent {
                                           AgentOrchestrator.ActivationObservation observation) {
         log.info("[{}] executing task from {}: type={}", name, task.fromAgent(), task.type());
         Objects.requireNonNull(activeToolPolicy, "activeToolPolicy");
-        pruneHistoricalImagePayloads();
+        conversation.pruneHistoricalImages("before_next_task");
         refreshSystemPrompt();
         String taskContent = task.content();
 
         // 将任务注入对话
-        appendConversationMessage(ImageReferenceParser.userMessage(
-                taskContent,
-                Path.of(toolRegistry.getProjectPath())), "task_input");
+        LlmClient.Message input = ImageReferenceParser.userMessage(taskContent, Path.of(toolRegistry.getProjectPath()));
+        conversation.append(input, "task_input");
         if (observation != null) observation.inputPrepared(
-                conversationHistory.size() - 1, conversationHistory.get(conversationHistory.size() - 1));
+                conversation.messages().size() - 1, input);
 
         // 模型请求、工具执行、截断保护、预算、取消、上下文压缩都走统一内核 AgentLoop；
         // 这里只负责子 Agent 自己的事：独立对话、终端显示、Team 观察事件和结果格式。
         SubAgentStreamRenderer streamRenderer = new SubAgentStreamRenderer(name, role, out);
         RunEvents events = new RunEvents(streamRenderer, out, observation);
-        AgentLoop loop = new AgentLoop(toolRegistry, conversation, features,
+        AgentLoop loop = new AgentLoop(toolRegistry, conversation,
                 DefaultTurnHooks.withLeading(() -> List.of(events.hook()), features, toolRegistry));
-        AgentLoop.Turn turn = new AgentLoop.Turn(llmClient, activeToolPolicy, null, STREAMED_HOST,
+        AgentLoop.Turn turn = new AgentLoop.Turn(llmClient, activeToolPolicy, null, AgentLoop.Host.STREAMED,
                 this::compressionTriggerTokens, events, RunLimits.UNLIMITED, shouldUseTools());
         AgentLoop.Result result;
         try {
@@ -277,32 +281,6 @@ public class SubAgent {
         ContextProfile profile = toolRegistry == null ? null : toolRegistry.getContextProfile();
         return profile == null ? Integer.MAX_VALUE : profile.compressionTriggerTokens();
     }
-
-    /** 子 Agent 的输出已经由自己的渲染器流式显示；结果只要原始回答。 */
-    private static final AgentLoop.Host STREAMED_HOST = new AgentLoop.Host() {
-        @Override
-        public boolean answerStreamed() {
-            return true;
-        }
-
-        @Override
-        public String formatAnswer(String reasoningTranscript, String answer) {
-            return answer;
-        }
-
-        @Override
-        public boolean returnFinalResponseWhenStreamed() {
-            return true;
-        }
-
-        @Override
-        public void recordTokenUsage(AgentBudget budget) {
-        }
-
-        @Override
-        public void afterFinalAnswer() {
-        }
-    };
 
     /**
      * 把内核事件转成子 Agent 的终端显示和 Team 观察事件（评测审计用）。一次执行一个实例，不跨执行共享状态。
@@ -368,7 +346,7 @@ public class SubAgent {
                 out.println(AnsiStyle.subtle("  [" + name + "] " + notice.text()));
             } else if (event instanceof AgentEvent.ContextCompacted compacted && compacted.summarized()) {
                 if (observation != null) observation.compacted(iterations, messagesBeforeCompaction,
-                        conversationHistory.size());
+                        conversation.messages().size());
             } else if (event instanceof AgentEvent.TurnFinished finished
                     && finished.status() == AgentEvent.TurnStatus.PARTIAL && observation != null) {
                 String reason = finished.reason() == null ? "PARTIAL" : finished.reason().toUpperCase(java.util.Locale.ROOT);
@@ -439,42 +417,8 @@ public class SubAgent {
      * 清空对话历史（保留系统提示词），用于处理下一个独立任务
      */
     public void clearHistory() {
-        autoCompactionManager.clear(conversationHistory);
-        LlmClient.Message systemMsg = conversationHistory.get(0);
-        conversation.ledger().appendEvent(
-                "history_clear",
-                "team",
-                name,
-                "task_boundary",
-                Map.of("discardedViewMessages", Math.max(0, conversationHistory.size() - 1)));
-        conversationHistory.clear();
-        conversationHistory.add(systemMsg);
+        conversation.clearHistory("task_boundary");
         observationHistoryGeneration++;
-    }
-
-    private void pruneHistoricalImagePayloads() {
-        int messageCount = 0;
-        int imageCount = 0;
-        for (int i = 0; i < conversationHistory.size(); i++) {
-            LlmClient.Message message = conversationHistory.get(i);
-            int images = message.imagePartCount();
-            if (images <= 0) {
-                continue;
-            }
-            conversationHistory.set(i, message.withoutImageContent());
-            messageCount++;
-            imageCount += images;
-        }
-        if (imageCount > 0) {
-            conversation.ledger().appendEvent(
-                    "view_image_prune",
-                    "team",
-                    name,
-                    "before_next_task",
-                    Map.of("messages", messageCount, "images", imageCount));
-            log.info("[{}] pruned historical image payloads before sub-agent turn: messages={}, images={}",
-                    name, messageCount, imageCount);
-        }
     }
 
     /**
@@ -482,10 +426,6 @@ public class SubAgent {
      */
     private boolean shouldUseTools() {
         return role == AgentRole.WORKER;
-    }
-
-    private void appendConversationMessage(LlmClient.Message message, String source) {
-        conversation.append(message, source);
     }
 
     private static void printToolCalls(PrintStream out, List<LlmClient.ToolCall> toolCalls) {

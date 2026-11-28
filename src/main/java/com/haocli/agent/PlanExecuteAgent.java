@@ -7,6 +7,7 @@ import com.haocli.llm.LlmClient;
 import com.haocli.llm.LlmTraceLogger;
 import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.memory.AutoCompactionManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.memory.MemoryManager;
 import com.haocli.plan.*;
 import com.haocli.prompt.PromptAssembler;
@@ -14,6 +15,9 @@ import com.haocli.prompt.PromptContext;
 import com.haocli.prompt.PromptMode;
 import com.haocli.prompt.ProjectMemoryLoader;
 import com.haocli.runtime.CancellationContext;
+import com.haocli.runtime.graph.GraphRunStore;
+import com.haocli.runtime.graph.GraphRunStore.Definition;
+import com.haocli.runtime.graph.GraphRunStore.Status;
 import com.haocli.runtime.input.TurnInputManager;
 import com.haocli.skill.SkillIndexFormatter;
 import com.haocli.skill.SkillRegistry;
@@ -120,13 +124,15 @@ public class PlanExecuteAgent {
     private final Planner planner;
     private final PlanReviewHandler reviewHandler;
     private final MemoryManager memoryManager;
-    private final AutoCompactionManager autoCompactionManager;
     private final PrintStream out;
     private ConversationLedger conversationLedger = ConversationLedger.disabled();
     private Supplier<String> externalContextSupplier = () -> "";
     private SkillRegistry skillRegistry;
     private TurnToolPolicy turnToolPolicy = TurnToolPolicy.forExplicitTask("");
     private String submittedPolicyInput = "";
+    private String policyRestrictions = "";
+    private GraphRunStore graphStore;
+    private GraphRunStore.Run graphRun;
     private PlanSteeringSafePoint planSteeringSafePoint;
     private volatile PlanExecutionObserver executionObserver;
     private final AtomicLong executionObservationFailures = new AtomicLong();
@@ -164,7 +170,6 @@ public class PlanExecuteAgent {
         this.planner = planner != null ? planner : new Planner(llmClient, this.out);
         this.reviewHandler = reviewHandler == null ? (goal, plan) -> PlanReviewDecision.execute() : reviewHandler;
         this.memoryManager = memoryManager != null ? memoryManager : new MemoryManager(llmClient);
-        this.autoCompactionManager = new AutoCompactionManager(llmClient);
         this.toolRegistry.setContextProfile(this.memoryManager.getContextProfile());
         this.toolRegistry.setCurrentModel(llmClient.getProviderName(), llmClient.getModelName());
         this.memoryManager.setProjectPath(this.toolRegistry.getProjectPath());
@@ -295,12 +300,32 @@ public class PlanExecuteAgent {
         return runInternal(userInput, submittedUserInput, true);
     }
 
+    public void setGraphRunStore(GraphRunStore store) {
+        graphStore = store;
+    }
+
+    public String resumeGraph(GraphRunStore.Run run) {
+        var snapshot = run.snapshot();
+        if (snapshot.mode() != GraphRunStore.Mode.PLAN) throw new IllegalArgumentException("执行图不是 Plan 模式");
+        if (snapshot.finished()) return snapshot.result();
+        Definition saved = snapshot.definition();
+        graphRun = run;
+        return runInternal(saved.goal(), saved.submittedInput(), saved.explicitTask(), saved);
+    }
+
     private String runInternal(String userInput,
                                String submittedUserInput,
                                boolean explicitTaskEnvelope) {
+        return runInternal(userInput, submittedUserInput, explicitTaskEnvelope, null);
+    }
+
+    private String runInternal(String userInput, String submittedUserInput, boolean explicitTaskEnvelope,
+                               Definition restored) {
         log.info("Plan run started: inputLength={}", userInput == null ? 0 : userInput.length());
         submittedPolicyInput = submittedUserInput == null ? "" : submittedUserInput;
         turnToolPolicy = policyFor(submittedUserInput, explicitTaskEnvelope);
+        policyRestrictions = restored == null || restored.policyRestrictions() == null ? "" : restored.policyRestrictions();
+        turnToolPolicy.tightenWithUserInput(policyRestrictions);
         conversationLedger.appendMessage(
                 "plan", "plan-agent", "user_input", LlmClient.Message.user(userInput));
         StreamState streamState = new StreamState();
@@ -310,7 +335,17 @@ public class PlanExecuteAgent {
                         "run_cancelled", "plan", "plan-agent", "before_planning", Map.of());
                 return CANCELLED_PLAN_MESSAGE;
             }
-            PlanRunOutcome outcome = runWithPlan(userInput, streamState, explicitTaskEnvelope);
+            PlanRunOutcome outcome;
+            if (restored == null) {
+                outcome = runWithPlan(userInput, streamState, explicitTaskEnvelope);
+            } else {
+                ExecutionPlan plan = restorePlan(restored);
+                outcome = PlanRunOutcome.executed(executePlan(plan, streamState, explicitTaskEnvelope, restored.replans(), true));
+            }
+            if (graphRun != null && outcome.persistAssistantMessage() && !CancellationContext.isCancelled()
+                    && outcome.result() != null && !outcome.result().startsWith("⏹️")) {
+                graphRun.finish(outcome.result());
+            }
             if (outcome.persistAssistantMessage() && outcome.result() != null && !outcome.result().isBlank()) {
                 conversationLedger.appendMessage(
                         "plan",
@@ -318,7 +353,7 @@ public class PlanExecuteAgent {
                         "run_result",
                         LlmClient.Message.assistant(outcome.result()));
             }
-            if (outcome.autoExtractEligible() && !CancellationContext.isCancelled()) {
+            if (restored == null && outcome.autoExtractEligible() && !CancellationContext.isCancelled()) {
                 int saved = memoryManager.extractFactsFromUserTurn(submittedUserInput).size();
                 if (saved > 0) {
                     out.println("💾 自动提取并保存 " + saved
@@ -339,7 +374,60 @@ public class PlanExecuteAgent {
                     LlmClient.Message.assistant(errorMessage));
             return errorMessage;
         } finally {
-            if (planSteeringSafePoint != null) planSteeringSafePoint.stopIfActive();
+            try {
+                if (planSteeringSafePoint != null) planSteeringSafePoint.stopIfActive();
+            } finally {
+                if (graphRun != null) {
+                    var run = graphRun;
+                    graphRun = null;
+                    run.close();
+                }
+            }
+        }
+    }
+
+    private ExecutionPlan restorePlan(Definition saved) {
+        var plan = new ExecutionPlan(saved.graphId(), saved.goal());
+        plan.setSummary(saved.summary());
+        for (var node : saved.nodes()) {
+            var task = new Task(node.id(), node.description(), Task.TaskType.valueOf(node.type()), node.dependencies());
+            switch (node.status()) {
+                case COMPLETED -> task.markCompleted(node.result());
+                case FAILED, INTERRUPTED -> task.markFailed(node.result());
+                case SKIPPED -> task.markSkipped();
+                case PENDING -> {}
+                case RUNNING -> throw new IllegalStateException("执行图仍包含运行中的节点");
+            }
+            plan.addTask(task);
+        }
+        for (Task task : plan.getAllTasks()) {
+            task.getDependencies().forEach(dep -> plan.getTask(dep).addDependent(task.getId()));
+        }
+        for (Task task : plan.getAllTasks()) {
+            if (task.getStatus() == Task.TaskStatus.FAILED || task.getStatus() == Task.TaskStatus.SKIPPED) {
+                plan.skipDependentsOf(task.getId());
+            }
+        }
+        return plan;
+    }
+
+    private void checkpointPlan(ExecutionPlan plan, boolean explicit, int replans) {
+        if (graphStore == null && graphRun == null) return;
+        Set<String> interrupted = graphRun == null ? Set.of() : graphRun.snapshot().definition().nodes().stream()
+                .filter(node -> node.status() == Status.INTERRUPTED).map(GraphRunStore.Node::id).collect(Collectors.toSet());
+        List<GraphRunStore.Node> nodes = plan.getAllTasks().stream()
+                .map(task -> new GraphRunStore.Node(task.getId(), task.getDescription(), task.getType().name(),
+                        task.getDependencies(), interrupted.contains(task.getId()) ? Status.INTERRUPTED
+                        : Status.valueOf(task.getStatus().name()),
+                        task.getStatus() == Task.TaskStatus.FAILED ? task.getError() : task.getResult()))
+                .toList();
+        Definition definition = new Definition(plan.getId(), plan.getGoal(), plan.getSummary(),
+                submittedPolicyInput, policyRestrictions, explicit, replans, nodes);
+        if (graphRun == null) {
+            graphRun = graphStore.create(GraphRunStore.Mode.PLAN, definition);
+            out.println("执行图 " + graphRun.snapshot().id() + " · 可用 /resume graph 恢复");
+        } else {
+            graphRun.replace(definition);
         }
     }
 
@@ -362,7 +450,7 @@ public class PlanExecuteAgent {
             PlanReviewDecision decision = reviewHandler.review(plan.getGoal(), plan);
             if (planCancelled()) return PlanRunOutcome.canceled(CANCELLED_PLAN_MESSAGE);
             if (decision == null || decision.action() == PlanReviewAction.EXECUTE) {
-                return PlanRunOutcome.executed(executePlan(plan, streamState, explicitTaskEnvelope, replansUsed));
+                return PlanRunOutcome.executed(executePlan(plan, streamState, explicitTaskEnvelope, replansUsed, false));
             }
 
             if (decision.action() == PlanReviewAction.CANCEL) {
@@ -371,7 +459,7 @@ public class PlanExecuteAgent {
 
             String feedback = decision.feedback() == null ? "" : decision.feedback().trim();
             if (feedback.isEmpty()) {
-                return PlanRunOutcome.executed(executePlan(plan, streamState, explicitTaskEnvelope, replansUsed));
+                return PlanRunOutcome.executed(executePlan(plan, streamState, explicitTaskEnvelope, replansUsed, false));
             }
 
             out.println("📝 已收到补充要求，正在修改计划...\n");
@@ -399,11 +487,12 @@ public class PlanExecuteAgent {
     private String executePlan(ExecutionPlan plan,
                                StreamState streamState,
                                boolean explicitTaskEnvelope,
-                               int replansUsed) throws IOException {
+                               int replansUsed, boolean resumed) throws IOException {
         log.info("Executing plan: goal='{}', taskCount={}", plan.getGoal(), plan.getAllTasks().size());
         out.println("🚀 开始执行计划...\n");
 
         plan.markStarted();
+        checkpointPlan(plan, explicitTaskEnvelope, replansUsed);
         PlanObservation observation = new PlanObservation(executionObserver);
         long planStart = observation.now();
         observation.emit(() -> new PlanExecutionObserver.PlanStarted(
@@ -414,6 +503,15 @@ public class PlanExecuteAgent {
                         PlanExecutionObserver.TextFingerprint.of(task.getDescription()),
                         task.getDependencies())).toList(), plan.getExecutionOrder()));
         List<String> failureLines = new ArrayList<>();
+        if (resumed) {
+            for (Task task : plan.getAllTasks()) {
+                if (task.getStatus() == Task.TaskStatus.FAILED) {
+                    failureLines.add("任务 " + task.getId() + "：" + task.getError());
+                } else if (task.getStatus() == Task.TaskStatus.SKIPPED) {
+                    failureLines.add("任务 " + task.getId() + " 已跳过");
+                }
+            }
+        }
         Map<String, Boolean> streamedTaskOutputs = new HashMap<>();
         Map<String, TurnToolPolicy.TrustedUrlContext> taskTrustedUrls = new HashMap<>();
         boolean stopAfterBatch = false;
@@ -425,7 +523,7 @@ public class PlanExecuteAgent {
             }
             List<Task> executableTasks = getExecutableTasksInOrder(plan);
             if (stopAfterBatch || executableTasks.isEmpty()) {
-                String steeringStop = processPlanSteering(plan);
+                String steeringStop = processPlanSteering(plan, explicitTaskEnvelope, replansUsed);
                 if (steeringStop != null) return steeringStop;
                 if (!stopAfterBatch && !getExecutableTasksInOrder(plan).isEmpty()) continue;
                 if (planSteeringSafePoint != null) {
@@ -475,7 +573,7 @@ public class PlanExecuteAgent {
                 failureLines.add("任务 " + task.getId() + " 失败: " + errorMessage);
                 failedTasks.add(task);
 
-                if (!stopAfterBatch && replanReason == null && plan.getProgress() < 0.5) {
+                if (!resumed && !stopAfterBatch && replanReason == null && plan.getProgress() < 0.5) {
                     int maxReplans = maxReplans();
                     if (replansUsed < maxReplans) {
                         // 保留原来触发重规划的时机，但必须先写回整批结果。
@@ -501,7 +599,8 @@ public class PlanExecuteAgent {
                     }
                 }
             }
-            String steeringStop = processPlanSteering(plan);
+            checkpointPlan(plan, explicitTaskEnvelope, replansUsed);
+            String steeringStop = processPlanSteering(plan, explicitTaskEnvelope, replansUsed);
             if (steeringStop != null) return steeringStop;
             if (replanReason != null) {
                 out.println("🔄 尝试重新规划（第 " + (replansUsed + 1) + "/" + maxReplans() + " 次）...\n");
@@ -539,7 +638,7 @@ public class PlanExecuteAgent {
     }
 
     /** 只在所有批次结果写回后或最终收尾前调用；返回非空表示不得再启动任务。 */
-    private String processPlanSteering(ExecutionPlan plan) {
+    private String processPlanSteering(ExecutionPlan plan, boolean explicit, int replans) {
         if (planSteeringSafePoint == null) return null;
         while (true) {
             var prepared = planSteeringSafePoint.reserve();
@@ -555,6 +654,8 @@ public class PlanExecuteAgent {
                 return CANCELLED_PLAN_MESSAGE;
             }
             turnToolPolicy.tightenWithUserInput(prepared.feedback());
+            policyRestrictions = policyRestrictions + "\n" + prepared.feedback();
+            checkpointPlan(plan, explicit, replans);
             List<ExecutionPlan.PendingTaskRevision> revisions;
             try {
                 revisions = planner.revisePendingTasks(plan, prepared.feedback());
@@ -582,6 +683,7 @@ public class PlanExecuteAgent {
                 return "⚠️ 计划修订未应用，已保留原 DAG 并停止后续任务：" + failureMessage(e);
             }
             planSteeringSafePoint.commit(prepared, conversationLedger);
+            checkpointPlan(plan, explicit, replans);
         }
     }
 
@@ -600,6 +702,7 @@ public class PlanExecuteAgent {
                                                        StreamState streamState,
                                                        Map<String, TurnToolPolicy.TrustedUrlContext> taskTrustedUrls,
                                                        PlanObservation observation) {
+        var run = graphRun;
         if (executableTasks.size() == 1) {
             Task task = executableTasks.get(0);
             log.info("Executing single task: {} type={}", task.getId(), task.getType());
@@ -608,7 +711,9 @@ public class PlanExecuteAgent {
 
             try {
                 return List.of(TaskExecutionResult.success(task, executeTask(
-                        plan.getGoal(), plan, task, streamState, out, taskTrustedUrls, observation)));
+                        plan.getGoal(), plan, task, streamState, out, taskTrustedUrls, observation, run)));
+            } catch (GraphRunStore.Failure e) {
+                throw e;
             } catch (Exception e) {
                 return List.of(TaskExecutionResult.failure(task, e));
             }
@@ -637,7 +742,9 @@ public class PlanExecuteAgent {
                 futures.add(executor.submit(() -> {
                     try {
                         return TaskExecutionResult.success(task, executeTask(
-                                plan.getGoal(), plan, task, streamState, taskOut, taskTrustedUrls, observation));
+                                plan.getGoal(), plan, task, streamState, taskOut, taskTrustedUrls, observation, run));
+                    } catch (GraphRunStore.Failure e) {
+                        throw e;
                     } catch (Exception e) {
                         return TaskExecutionResult.failure(task, e);
                     }
@@ -653,6 +760,8 @@ public class PlanExecuteAgent {
                     results.add(TaskExecutionResult.failure(executableTasks.get(results.size()), e));
                 } catch (ExecutionException e) {
                     Throwable cause = e.getCause();
+                    if (cause instanceof GraphRunStore.Failure failure) throw failure;
+                    if (run != null && cause instanceof Error error) throw error;
                     Exception error = cause instanceof Exception exception
                             ? exception
                             : new RuntimeException(cause);
@@ -681,19 +790,24 @@ public class PlanExecuteAgent {
     private TaskRunResult executeTask(String goal, ExecutionPlan plan, Task task,
                                       StreamState streamState, PrintStream out,
                                       Map<String, TurnToolPolicy.TrustedUrlContext> taskTrustedUrls,
-                                      PlanObservation observation) throws IOException {
+                                      PlanObservation observation, GraphRunStore.Run run) throws IOException {
+        if (run != null) run.startNode(task.getId());
         long entered = observation.now();
         observation.emit(() -> new PlanExecutionObserver.TaskEntered(
                 observation.executionId, entered, task.getId(), Thread.currentThread().getId()));
         try {
             TaskRunResult result = executeObservedTask(
                     goal, plan, task, streamState, out, taskTrustedUrls, observation);
+            if (run != null && !planCancelled()) run.settleNode(task.getId(), Status.COMPLETED, result.result());
             long exited = observation.now();
             observation.emit(() -> new PlanExecutionObserver.TaskExited(
                     observation.executionId, exited, task.getId(), PlanExecutionObserver.ExitKind.RETURNED,
                     PlanExecutionObserver.TextFingerprint.of(result.result()), null));
             return result;
         } catch (IOException | RuntimeException | Error e) {
+            if (run != null && e instanceof Exception error && !(e instanceof GraphRunStore.Failure) && !planCancelled()) {
+                run.settleNode(task.getId(), Status.FAILED, failureMessage(error));
+            }
             long exited = observation.now();
             observation.emit(() -> new PlanExecutionObserver.TaskExited(
                     observation.executionId, exited, task.getId(), PlanExecutionObserver.ExitKind.THREW,
@@ -743,7 +857,10 @@ public class PlanExecuteAgent {
 
         String actor = "task:" + task.getId();
         // 每个任务节点一份独立对话，经统一内核 AgentLoop 执行（压缩、截断保护、预算、取消和 ReAct 同一套）。
-        ConversationContext conversation = new ConversationContext("plan", actor, autoCompactionManager, () -> 0L);
+        ContextRecovery.Scope recovery = new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()),
+                () -> recoveryPlan(plan, task));
+        ConversationContext conversation =
+                new ConversationContext("plan", actor, new AutoCompactionManager(llmClient, recovery), () -> 0L);
         conversation.attachLedger(conversationLedger);
         conversation.append(LlmClient.Message.system(prompt), "system_prompt");
         LlmClient.Message inputMessage = ImageReferenceParser.userMessage(
@@ -760,7 +877,7 @@ public class PlanExecuteAgent {
         TaskStreamRenderer streamRenderer = new TaskStreamRenderer(task.getId(), streamState, out);
         TaskRunEvents events = new TaskRunEvents(task.getId(), streamRenderer, out, observation);
         HarnessFeatures features = HarnessFeatures.fromSystem();
-        AgentLoop loop = new AgentLoop(toolRegistry, conversation, features,
+        AgentLoop loop = new AgentLoop(toolRegistry, conversation,
                 DefaultTurnHooks.withLeading(() -> List.of(events.hook()), features, toolRegistry));
         AgentLoop.Turn turn = new AgentLoop.Turn(llmClient, taskToolPolicy, null, new TaskHost(),
                 () -> memoryManager.getContextProfile().compressionTriggerTokens(), events, RunLimits.UNLIMITED);
@@ -792,33 +909,23 @@ public class PlanExecuteAgent {
         return TaskRunResult.of(text, streamRenderer.hasStreamedOutput(), taskToolPolicy);
     }
 
+    private static ContextRecovery.Plan recoveryPlan(ExecutionPlan plan, Task current) {
+        List<String> queued = plan.getAllTasks().stream()
+                .filter(task -> task != current && task.getStatus() == Task.TaskStatus.PENDING)
+                .limit(3)
+                .map(task -> task.getId() + " " + task.getDescription())
+                .toList();
+        return new ContextRecovery.Plan(current.getId() + " " + current.getDescription(), queued);
+    }
+
     /** Plan 任务的流式输出由 TaskStreamRenderer 显示；结束时记录 Token。 */
     private final class TaskHost implements AgentLoop.Host {
-        @Override
-        public boolean answerStreamed() {
-            return true;
-        }
-
-        @Override
-        public String formatAnswer(String reasoningTranscript, String answer) {
-            return answer;
-        }
-
-        @Override
-        public boolean returnFinalResponseWhenStreamed() {
-            return true;
-        }
-
         @Override
         public void recordTokenUsage(AgentBudget budget) {
             memoryManager.recordTokenUsage(
                     budget.totalInputTokens(),
                     budget.totalOutputTokens(),
                     budget.totalCachedInputTokens());
-        }
-
-        @Override
-        public void afterFinalAnswer() {
         }
     }
 

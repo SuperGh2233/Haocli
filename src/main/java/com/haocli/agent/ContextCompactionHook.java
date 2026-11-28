@@ -64,7 +64,7 @@ final class ContextCompactionHook implements TurnHook {
         }
         if (result.clearedToolResults() > 0) {
             context.notice("🧹 上下文增长，已清理 " + result.clearedToolResults()
-                    + " 条较早的工具结果（保留最近几条；需要时可重新调用工具或读回卸载文件）。");
+                    + " 条较早的工具结果（保留最近几条；需要时可用只读工具核实或读回卸载文件）。");
         }
         if (result.compacted()) {
             String strategy = result.strategy() == AutoCompactionManager.Strategy.SESSION_MEMORY

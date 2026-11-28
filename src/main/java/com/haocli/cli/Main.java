@@ -25,6 +25,7 @@ import com.haocli.llm.ModelCatalog;
 import com.haocli.llm.LlmClientFactory;
 import com.haocli.memory.LongTermMemory;
 import com.haocli.memory.MemoryCommandArgs;
+import com.haocli.memory.ExperienceMemory;
 import com.haocli.memory.MemoryEntry;
 import com.haocli.memory.ExternalContextTracker;
 import com.haocli.memory.MemoryManager;
@@ -47,6 +48,7 @@ import com.haocli.rag.CodeRelation;
 import com.haocli.rag.SearchResultFormatter;
 import com.haocli.runtime.CancellationContext;
 import com.haocli.runtime.CancellationToken;
+import com.haocli.runtime.graph.GraphRunStore;
 import com.haocli.runtime.input.TurnInputManager;
 import com.haocli.runtime.api.RuntimeApiServer;
 import com.haocli.runtime.api.RuntimeThreadStore;
@@ -685,6 +687,7 @@ public class Main {
                         ui.println("   /memory delete <id> - 删除单条长期记忆");
                         ui.println("   /memory verify <id> - 确认记忆仍然成立，刷新最后核实时间");
                         ui.println("   /memory replace <id> <新事实> - 用新内容替换冲突/过时的记忆");
+                        ui.println("   /memory consolidate [N] - 从过去的会话提炼经验（最多尝试 N 个历史会话，默认 10）");
                         ui.println("   /memory clear - 清空长期记忆");
                         ui.println("   /save <事实> - 保存项目级长期记忆；/save --global <事实> 保存全局记忆");
                         ui.println("   /save --force <事实> - 与已有记忆冲突时仍保留两条");
@@ -745,6 +748,24 @@ public class Main {
                             ui.println(reactAgent.getMemoryManager().verifyLongTerm(id)
                                     .map(entry -> "✅ 已刷新核实时间: " + entry.getId() + " " + entry.getContent())
                                     .orElse("📭 未找到长期记忆: " + id) + "\n");
+                        }
+                        continue;
+                    }
+                    case MEMORY_CONSOLIDATE -> {
+                        Integer limit = MemoryCommandArgs.parseConsolidateLimit(command.payload());
+                        if (limit == null) {
+                            ui.println("❌ 用法: /memory consolidate [最多尝试的历史会话数，1-100]\n");
+                        } else {
+                            ui.println("🧠 正在整理过去的会话（每个待提炼会话提交一次模型请求）…");
+                            try {
+                                ui.println(reactAgent.getMemoryManager().consolidateExperience(
+                                        ExperienceMemory.sessionDirectory(reactAgent.getConversationLedger()),
+                                        reactAgent.getToolRegistry().getProjectPath(),
+                                        reactAgent.getConversationLedger().sessionId(),
+                                        limit).describe() + "\n");
+                            } catch (java.io.UncheckedIOException e) {
+                                ui.println("❌ 经验整合中断，读写记录失败。请检查记忆和会话目录后重试。\n");
+                            }
                         }
                         continue;
                     }
@@ -1038,6 +1059,45 @@ public class Main {
                         continue;
                     }
                     case RESUME -> {
+                        String graphId = GraphResumeCommand.graphId(command.payload());
+                        if (graphId != null) {
+                            try {
+                                var store = GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath());
+                                if (graphId.isEmpty()) {
+                                    ui.println(GraphResumeCommand.list(store));
+                                } else {
+                                    try (var graph = store.resume(graphId)) {
+                                        var saved = graph.snapshot();
+                                        String mode = saved.mode().name().toLowerCase(java.util.Locale.ROOT);
+                                        hitlHandler.clearApprovedAll();
+                                        approvalClassifier.setCurrentUserRequest(saved.definition().submittedInput());
+                                        hitlToolRegistry.startAutoReviewTurn();
+                                        renderer.updateStatus(statusInfo(reactAgent, mcpServerManager, skillRegistry, mode));
+                                        LlmClient activeClient = llmClient;
+                                        String result = runWithCancelSupport(terminal, ui, () ->
+                                                reactAgent.getToolRegistry().getSnapshotService().runTurn(
+                                                        mode, saved.definition().goal(), () -> {
+                                                    if (saved.mode() == GraphRunStore.Mode.PLAN) {
+                                                        var agent = createPlanAgent(activeClient, reactAgent, terminal, lineReader, ui);
+                                                        agent.setExternalContextSupplier(mcpServerManager::resourceIndexForPrompt);
+                                                        agent.setSkillRegistry(skillRegistry);
+                                                        return agent.resumeGraph(graph);
+                                                    }
+                                                    var agent = createTeamAgent(activeClient, reactAgent, ui);
+                                                    agent.setExternalContextSupplier(mcpServerManager::resourceIndexForPrompt);
+                                                    agent.setSkillSystem(skillRegistry);
+                                                    return agent.resumeGraph(graph);
+                                                }));
+                                        if (result != null && !result.isBlank()) ui.println(result);
+                                    }
+                                }
+                            } catch (GraphRunStore.Failure e) {
+                                ui.println("❌ " + e.getMessage());
+                            } finally {
+                                renderer.updateStatus(statusInfo(reactAgent, mcpServerManager, skillRegistry, "idle"));
+                            }
+                            continue;
+                        }
                         ResumeCommandHandler.Result result =
                                 ResumeCommandHandler.handle(reactAgent, command.payload());
                         ui.println(result.output());
@@ -1313,6 +1373,7 @@ public class Main {
                 out
         );
         planAgent.setConversationLedger(reactAgent.getConversationLedger());
+        planAgent.setGraphRunStore(GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath()));
         return planAgent;
     }
 
@@ -1321,6 +1382,7 @@ public class Main {
         AgentOrchestrator orchestrator =
                 new AgentOrchestrator(llmClient, reactAgent.getToolRegistry(), reactAgent.getMemoryManager(), out);
         orchestrator.setConversationLedger(reactAgent.getConversationLedger());
+        orchestrator.setGraphRunStore(GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath()));
         return orchestrator;
     }
 
@@ -1870,6 +1932,8 @@ public class Main {
                 new SlashCommandHint("/config", "/config", "打开配置 palette（只读视图 + 切换提示）"),
                 new SlashCommandHint("/audit", "/audit", "查看今日最近 10 条危险工具审计"),
                 new SlashCommandHint("/audit ", "/audit [N]", "查看今日最近 N 条危险工具审计"),
+                new SlashCommandHint("/audit pending", "/audit pending", "查看待核实的工具操作"),
+                new SlashCommandHint("/audit resolve ", "/audit resolve <操作 ID> --confirm", "核实后解除重复执行限制"),
                 new SlashCommandHint("/snapshot", "/snapshot", "查看最近 Side-Git 快照"),
                 new SlashCommandHint("/snapshot status", "/snapshot status", "查看 Side-Git 快照状态"),
                 new SlashCommandHint("/snapshot clean", "/snapshot clean", "清理当前项目 Side-Git 快照"),
@@ -1890,6 +1954,7 @@ public class Main {
                 new SlashCommandHint("/memory delete ", "/memory delete <id>", "删除单条长期记忆"),
                 new SlashCommandHint("/memory verify ", "/memory verify <id>", "确认记忆仍然成立，刷新核实时间"),
                 new SlashCommandHint("/memory replace ", "/memory replace <id> <新事实>", "用新内容替换冲突或过时的记忆"),
+                new SlashCommandHint("/memory consolidate", "/memory consolidate [N]", "从过去的会话提炼经验"),
                 new SlashCommandHint("/memory clear", "/memory clear", "清空长期记忆"),
                 new SlashCommandHint("/save ", "/save [--global] [--force] <事实内容>", "手动保存项目级或全局长期记忆"),
                 new SlashCommandHint("/skill", "/skill", "查看 skill 列表"),
@@ -1906,6 +1971,7 @@ public class Main {
                 new SlashCommandHint("/export", "/export", "导出当前会话对话记录为 Markdown"),
                 new SlashCommandHint("/resume", "/resume", "列出当前项目可以恢复的历史会话"),
                 new SlashCommandHint("/resume ", "/resume <序号>", "恢复一次历史会话，接着之前的对话继续"),
+                new SlashCommandHint("/resume graph", "/resume graph", "列出待恢复的 Plan 和 Team 执行图"),
                 new SlashCommandHint("/exit", "/exit", "退出 Hao CLI"),
                 new SlashCommandHint("/quit", "/quit", "退出 Hao CLI")
         );
@@ -2689,6 +2755,11 @@ public class Main {
     }
 
     private static void printAuditTail(PrintStream out, Agent reactAgent, String payload) {
+        if (payload != null && payload.matches("(?i)(pending|resolve)(\\s+.*)?")) {
+            out.println(reactAgent.getToolRegistry().toolRecoveryCommand(payload));
+            out.println();
+            return;
+        }
         int requested = parseAuditCount(payload, 10);
         List<AuditLog.AuditEntry> entries = reactAgent.getToolRegistry().getAuditLog().readRecent(requested);
         if (entries.isEmpty()) {

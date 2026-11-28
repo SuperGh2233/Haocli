@@ -37,10 +37,10 @@ flowchart TB
 
 | 模块 | 负责 | 不负责 |
 |---|---|---|
-| `AgentLoop`（690 行） | 一轮“调模型 → 执行工具 → 写回对话”；取消和 Steering 安全点；预算检查和超预算收尾；截断的工具调用不执行；上下文超长时调模块紧急压缩后重试；发事件；返回 `COMPLETED / PARTIAL / FAILED / CANCELLED` 和机器可读原因 | 压缩算法、Skill 加载、项目记忆、LSP、长期记忆、规划、团队管理；也不 new 任何具体模块 |
+| `AgentLoop` | 一轮“调模型 → 执行工具 → 写回对话”，处理取消、Steering 安全点、预算、截断、上下文重试与事件。模型请求计数和持久化回调只属于当前轮次 | 压缩算法、Skill 加载、记忆、LSP、规划、团队管理、可选模块与持久化的组装 |
 | `TurnHook` | 四个挂点：请求前、工具结果追加前（可改写，不能改条数和顺序）、追加后、上下文超长 | 跳过内核的取消、预算、策略检查 |
 | `DefaultTurnHooks` | 组装点：按 `HarnessFeatures` 生成默认模块列表（LSP 诊断 → 五层压缩 → 资源失败观察 → Skill 注入 → 重复调用提醒），可在前面加调用方自己的模块；每次运行新建实例 | 运行逻辑 |
-| `ConversationContext` | 一个 Agent 自己的对话 + 会话记录；压缩后写检查点 | 跨 Agent 共享 |
+| `ConversationContext` | 管理一个 Agent 发给模型的消息，并向读取方提供只读视图。压缩、恢复和移除历史图片时追加视图检查点，清空时追加事件，会话记录继续保留 | 跨 Agent 共享 |
 | `PlanExecuteAgent` | 规划、计划审阅、DAG 依赖和并行批次、失败重规划、结果汇总；每个任务节点建独立对话交给内核 | 模型—工具循环（已删除） |
 | `AgentOrchestrator` / `SubAgent` | Team 的规划、分派、审查和重试；每个子 Agent 一份独立对话，经内核执行，planner / reviewer 的轮次不带工具 | 模型—工具循环（已删除） |
 | `HaoRuntime` | 进程内入口：显式注册模型、工具、上下文、权限、上限、事件；每次 `run` 是独立任务；`cancel()` | CLI、TUI、MCP、会话恢复 |
@@ -56,6 +56,10 @@ flowchart TB
 | 所有执行方式一个循环 | 已做到：ReAct、Plan 任务节点、Team 子 Agent、SDK 都用 `AgentLoop`；Plan 和 SubAgent 的私有循环删除（SubAgent 823 → 718 行，PlanExecuteAgent 1416 → 1281 行） | `dc73943` |
 | 扩展机制对外开放 | 已做到（SDK 范围）：嵌入方用公开的 `HaoRuntime.Hook`（请求前 / 工具结果后，只读对话视图、追加备注、发提示），内部适配成 `TurnHook`；内部的 `TurnHook` 本身不公开 | `HaoRuntimeExampleTest.embedderHooksSeeToolResultsAddNotesAndCannotBreakTheRun` |
 | 依赖方向有测试守着 | 已做到：内核不准依赖界面、入口、MCP、评测和具体可选能力；SDK 不准依赖 CLI / TUI / MCP / 评测；产品代码不准依赖评测包 | `ArchitectureBoundaryTest` |
+
+后台任务在当前轮次注入必须成功的检查点回调。检查点写入失败会中止执行，避免工具先执行、进度后丢失。可选的 `TurnHook` 和显示事件仍沿用各自的容错行为。
+
+交互式 Plan 和 Team 在调度层用 `GraphRunStore` 保存依赖关系、节点状态和结果，并通过 `/resume graph` 恢复。已完成的节点结果用于原有的依赖输入，未确认结果的节点暂停供人工核实。有安全依赖的待执行节点继续交给各自的调度器。
 
 统一后 Plan 和 Team 新得到的保护：截断的工具调用不执行、上下文超长紧急压缩、取消检查、五层压缩全部生效并服从消融开关（以前只有清理 + 摘要两层，消融开关对它们无效）。
 
@@ -101,7 +105,7 @@ flowchart TB
   TP --> GATE[ToolGate 检查链（非交互）<br/>无人值守白名单 等<br/>拒绝：DENY_UNATTENDED …，统一审计一次]
   GATE --> APPROVAL[ApprovalStage 审批阶段（只在交互入口装配）<br/>参数预检 → MCP 信任/配置变化使会话授权失效 → 权限规则 DENY/ASK/ALLOW<br/>→ auto 审查 / 人工确认<br/>结果：执行 · DENY_PERMISSION / DENY_AUTO_REVIEW / DENY_HUMAN · SKIPPED]
   APPROVAL -->|批准：带 MCP 注册快照执行| DISPATCH[调度层（不可绕过）<br/>参数校验 → 浏览器检查 → 启动闸门<br/>→ PathGuard / CommandGuard / 资源上限 / 沙箱<br/>拒绝：DENY_PATH / DENY_COMMAND / DENY_LIMIT / DENY_POLICY]
-  DISPATCH --> EXEC[工具执行（工具自己报告状态）]
+  DISPATCH --> EXEC[登记有副作用的操作 · 执行 · 报告状态]
   EXEC --> WRAP[审计 · 大结果落盘 · 不可信包装 · 调用和结果配对]
 ```
 
@@ -110,6 +114,7 @@ flowchart TB
 - **防止“批准”和“执行”之间换工具**：HITL 批准后用 `doExecuteMcpToolBound(…, 审批时的注册快照, …)` 执行；MCP 配置、信任或运行状态变化时拒绝并清掉会话授权（`HitlPermissionRuleIntegrationTest` 的 5 个 MCP 用例）
 - **审计**：检查链拒绝由 `ToolRegistry` 统一记一次；审批阶段的决定由 HITL 记（带审批人：policy / user / auto）；执行和调度层拒绝由调度层记
 - **不可绕过**：以前 `ToolRegistry.executeTool(String)` 直接调 `doExecuteTool`，会跳过检查链，已修；`ArchitectureBoundaryTest` 禁止产品代码重写公开执行入口（评测包的 `BenchmarkToolRegistry` 单独列出）
+- 有副作用的操作在调用实现前由 `ToolEffectGuard` 登记。命令启动后超时或取消、MCP 结果丢失以及运行进程退出时保留记录。相同项目中重提同一工具和参数会被跳过，正在执行的记录有文件锁保护。完成后的明确结果允许用户再次提交。读写权限、命令沙箱、文件范围和 MCP 绑定检查继续随每次派发执行。
 
 修改前：
 

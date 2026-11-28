@@ -37,6 +37,8 @@ import com.haocli.web.SearchProvider;
 import com.haocli.web.SearchProviderFactory;
 import com.haocli.web.SearchResult;
 import com.haocli.web.WebFetcher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.InputStreamReader;
@@ -58,6 +60,7 @@ import java.util.regex.PatternSyntaxException;
  * 工具注册表 - 管理所有可用工具
  */
 public class ToolRegistry {
+    private static final Logger log = LoggerFactory.getLogger(ToolRegistry.class);
     private static final ObjectMapper mapper = new ObjectMapper();
     private final ToolArgumentValidator argumentValidator = new ToolArgumentValidator(mapper);
     private static final int DEFAULT_COMMAND_TIMEOUT_SECONDS = 60;
@@ -104,6 +107,20 @@ public class ToolRegistry {
     private String projectPath = System.getProperty("user.dir");
     private PathGuard pathGuard = new PathGuard(projectPath);
     private final AuditLog auditLog = new AuditLog();
+    private final ToolEffectGuard effectGuard = new ToolEffectGuard(auditLog.getAuditDir());
+    private Set<String> recoveredEffects = Set.of();
+    private Set<String> completedEffects;
+
+    /** Called only by a fresh registry before dispatching a recovered background task. */
+    public void trackTaskEffects(Set<String> recovered) {
+        recoveredEffects = Set.copyOf(recovered);
+        completedEffects = ConcurrentHashMap.newKeySet();
+        completedEffects.addAll(recoveredEffects);
+    }
+
+    public Set<String> completedTaskEffects() {
+        return completedEffects == null ? Set.of() : Set.copyOf(completedEffects);
+    }
     private SearchProvider searchProvider;
     private WebFetcher webFetcher;
     private HtmlExtractor htmlExtractor;
@@ -394,8 +411,8 @@ public class ToolRegistry {
                         }
                         runPostEditLspHook(path, safe);
                         return ToolOutput.text("文件已写入: " + path);
-                    } catch (Exception e) {
-                        return ToolOutput.failure("写入文件失败: " + e.getMessage());
+                    } catch (IOException e) {
+                        return ToolOutput.unknown("无法确认文件是否完整写入: " + path);
                     }
                 }
         ));
@@ -411,7 +428,7 @@ public class ToolRegistry {
                         new Param("new_text", "string", "替换后的文本；空字符串表示删除原文片段", true),
                         new Param("replace_all", "boolean", "为 true 时替换 old_text 的所有匹配，默认 false", false)
                 ),
-                args -> ToolOutput.text(editFile(args))
+                this::editFile
         ));
 
         // list_dir 工具
@@ -439,7 +456,7 @@ public class ToolRegistry {
                 )));
     }
 
-    private String editFile(Map<String, String> args) {
+    private ToolOutput editFile(Map<String, String> args) throws Exception {
         String path = args.get("path");
         String oldText = args.get("old_text");
         String newText = args.get("new_text");
@@ -463,14 +480,24 @@ public class ToolRegistry {
                 throw new PolicyException("编辑后文件 " + contentBytes + " 字节超过 "
                         + (MAX_WRITE_FILE_BYTES / 1024 / 1024) + "MB 上限", PolicyException.Kind.LIMIT);
             }
-            Files.writeString(safe, after, StandardCharsets.UTF_8);
-            try {
-                writeFileObserver.accept(path, new String[]{before, after});
-            } catch (Exception ignored) {
-                // diff 展示失败不影响已完成的文件编辑
-            }
-            runPostEditLspHook(path, safe);
-            return replaceAll ? "文件已编辑: " + path + "（替换 " + edit.replacements() + " 处）" : "文件已编辑: " + path;
+            // 确认有内容可编辑后，才登记真正的写入。
+            ObjectNode write = mapper.createObjectNode().put("path", safe.toString())
+                    .put("old_text", oldText).put("new_text", newText).put("replace_all", replaceAll);
+            return invokeTool("edit_file", write, true, null, () -> {
+                try {
+                    Files.writeString(safe, after, StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    return ToolOutput.unknown("无法确认文件是否完整写入: " + path);
+                }
+                try {
+                    writeFileObserver.accept(path, new String[]{before, after});
+                } catch (Exception ignored) {
+                    // diff 展示失败不影响已完成的文件编辑
+                }
+                runPostEditLspHook(path, safe);
+                return ToolOutput.text(replaceAll ? "文件已编辑: " + path + "（替换 "
+                        + edit.replacements() + " 处）" : "文件已编辑: " + path);
+            });
         } catch (IOException e) {
             throw new IllegalStateException("编辑文件失败: " + e.getMessage(), e);
         }
@@ -1408,13 +1435,10 @@ public class ToolRegistry {
                 }
                 String rejection = claimPendingToolStart();
                 if (rejection != null) return ToolOutput.skipped(rejection);
-                if (beforeInvoke != null) beforeInvoke.run();
-                ToolOutput output = mcpTool.invoker().apply(argumentsJson);
-                if (output == null) {
-                    output = ToolOutput.text("");
-                }
+                ToolOutput output = invokeTool(name, checked.arguments(), true, beforeInvoke,
+                        () -> mcpTool.invoker().apply(argumentsJson));
                 // MCP 结果的成败由客户端按协议的 isError 给出（McpClient / McpCallToolResult），不再按文字猜
-                if (browserGuard != null) {
+                if (browserGuard != null && !isRecoveryOutcome(output)) {
                     String rawText = output.text();
                     browserGuard.applyAfterExecution(
                             name, argumentsJson, rawText, output.successful());
@@ -1425,7 +1449,7 @@ public class ToolRegistry {
                     }
                 }
                 if (shouldAudit) {
-                    auditLog.record(AuditLog.AuditEntry.allow(name, argumentsJson, elapsedMillis(start), auditMetadata));
+                    auditToolOutcome(name, argumentsJson, elapsedMillis(start), auditMetadata, output);
                 }
                 return output;
             }
@@ -1435,14 +1459,12 @@ public class ToolRegistry {
                     argMap.put(entry.getKey(), entry.getValue().asText()));
             String rejection = claimPendingToolStart();
             if (rejection != null) return ToolOutput.skipped(rejection);
-            if (beforeInvoke != null) beforeInvoke.run();
             // 每个内置工具自己报告状态（Tool 契约），调度层不再按文字猜
-            ToolOutput output = tool.execute(new ToolArguments(argMap), toolContext);
-            if (output == null) {
-                output = ToolOutput.text("");
-            }
+            boolean registersItsWrite = "edit_file".equals(name) && tool instanceof StatusTool;
+            ToolOutput output = invokeTool(name, checked.arguments(), !tool.readOnly() && !registersItsWrite, beforeInvoke,
+                    () -> tool.execute(new ToolArguments(argMap), toolContext));
             if (shouldAudit) {
-                auditLog.record(AuditLog.AuditEntry.allow(name, argumentsJson, elapsedMillis(start), auditMetadata));
+                auditToolOutcome(name, argumentsJson, elapsedMillis(start), auditMetadata, output);
             }
             return output;
         } catch (PolicyException e) {
@@ -1464,6 +1486,130 @@ public class ToolRegistry {
             return new ToolOutput("工具执行失败: " + e.getMessage(), List.of(), false, List.of(),
                     "edit_file".equals(name) && e instanceof TextEditMatcher.EditException edit
                             ? edit.failureCode() : ToolOutput.FailureCode.NONE);
+        }
+    }
+
+    @FunctionalInterface
+    private interface ToolAction {
+        ToolOutput run() throws Exception;
+    }
+
+    private ToolOutput invokeTool(String name, JsonNode arguments, boolean mayMutate, Runnable beforeInvoke,
+                                  ToolAction action) throws Exception {
+        if (Thread.currentThread().isInterrupted() || CancellationContext.isCancelled()) {
+            return ToolOutput.cancelled("用户取消了此次工具调用");
+        }
+        if (!mayMutate) {
+            return invokeWithApproval(beforeInvoke, action);
+        }
+
+        String id = effectGuard.operationId(name, arguments);
+        String taskEffect = completedEffects == null ? null : taskEffectId(name, arguments, id);
+        if (taskEffect != null && recoveredEffects.contains(taskEffect)) {
+            return new ToolOutput("该工具操作已在本任务的上一次尝试中成功执行。", List.of(),
+                    ToolStatus.SKIPPED, List.of(), ToolOutput.FailureCode.TOOL_ALREADY_COMPLETED, false);
+        }
+        ToolEffectGuard.Attempt attempt;
+        try {
+            attempt = effectGuard.begin(pathGuard.getRootPath(), id, name);
+        } catch (IOException e) {
+            if (Thread.currentThread().isInterrupted() || CancellationContext.isCancelled()) {
+                return ToolOutput.cancelled("用户取消了此次工具调用");
+            }
+            log.warn("无法记录工具 {} 的执行状态", name, e);
+            return ToolOutput.failure(ToolOutput.FailureCode.TOOL_RECOVERY_UNAVAILABLE,
+                    "工具执行记录不可写，本次未执行。请检查审计目录后重试。");
+        }
+        if (attempt == null) {
+            return effectUnconfirmed(ToolStatus.SKIPPED,
+                    "相同操作仍在执行，或上次结果待核实，本次未执行。", id);
+        }
+
+        try {
+            if (Thread.currentThread().isInterrupted() || CancellationContext.isCancelled()) {
+                attempt.complete();
+                return ToolOutput.cancelled("用户取消了此次工具调用");
+            }
+            ToolOutput output;
+            try {
+                output = invokeWithApproval(beforeInvoke, action);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return effectUnconfirmed(ToolStatus.UNKNOWN, "工具执行被中断，副作用待核实。", id);
+            } catch (TimeoutException | java.io.InterruptedIOException e) {
+                return effectUnconfirmed(ToolStatus.UNKNOWN, "工具未能确认执行结果。", id);
+            } catch (Exception e) {
+                attempt.complete();
+                throw e;
+            }
+            if (output.status() == ToolStatus.UNKNOWN || output.status() == ToolStatus.TIMEOUT
+                    || output.status() == ToolStatus.CANCELLED) {
+                String text = TurnToolPolicy.isBrowserToolName(name)
+                        ? "浏览器操作结果待核实。" : output.text();
+                return effectUnconfirmed(ToolStatus.UNKNOWN, text, id);
+            }
+            if (output.successful() && taskEffect != null) completedEffects.add(taskEffect);
+            attempt.complete();
+            return output;
+        } finally {
+            boolean interrupted = Thread.interrupted();
+            try {
+                attempt.close();
+            } catch (IOException e) {
+                log.warn("无法清理工具执行记录 {}", id, e);
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private String taskEffectId(String name, JsonNode arguments, String defaultId) {
+        if (!"write_file".equals(name)) return defaultId;
+        ObjectNode normalized = arguments.deepCopy();
+        normalized.put("path", pathGuard.resolveSafe(arguments.path("path").asText()).toString());
+        return effectGuard.operationId(name, normalized);
+    }
+
+    private static ToolOutput invokeWithApproval(Runnable beforeInvoke, ToolAction action) throws Exception {
+        if (beforeInvoke != null) beforeInvoke.run();
+        ToolOutput output = action.run();
+        return output == null ? ToolOutput.text("") : output;
+    }
+
+    private static ToolOutput effectUnconfirmed(ToolStatus status, String text, String id) {
+        return new ToolOutput(text + "\n操作 ID：" + id + "。先通过只读方式核实此前的实际结果，再由用户决定是否重试。",
+                List.of(), status, List.of(), ToolOutput.FailureCode.TOOL_EFFECT_UNCONFIRMED, false);
+    }
+
+    private void auditToolOutcome(String name, String arguments, long duration, BrowserAuditMetadata metadata,
+                                  ToolOutput output) {
+        auditLog.record(isRecoveryOutcome(output)
+                ? AuditLog.AuditEntry.error(name, arguments, output.text(), duration, metadata)
+                : AuditLog.AuditEntry.allow(name, arguments, duration, metadata));
+    }
+
+    private static boolean isRecoveryOutcome(ToolOutput output) {
+        return output.failureCode() == ToolOutput.FailureCode.TOOL_EFFECT_UNCONFIRMED
+                || output.failureCode() == ToolOutput.FailureCode.TOOL_RECOVERY_UNAVAILABLE
+                || output.failureCode() == ToolOutput.FailureCode.TOOL_ALREADY_COMPLETED;
+    }
+
+    /** 人工操作入口。不会执行或恢复工具。 */
+    public final String toolRecoveryCommand(String input) {
+        String[] args = input.trim().split("\\s+");
+        try {
+            if (args.length == 1 && "pending".equalsIgnoreCase(args[0])) {
+                return effectGuard.list(pathGuard.getRootPath());
+            }
+            if (args.length == 3 && "resolve".equalsIgnoreCase(args[0]) && "--confirm".equals(args[2])) {
+                return effectGuard.resolve(pathGuard.getRootPath(), args[1]);
+            }
+            return "用法 /audit pending 或 /audit resolve <操作 ID> --confirm。先核实原操作的实际结果。";
+        } catch (IOException e) {
+            log.warn("无法访问工具执行记录", e);
+            return "工具执行记录暂不可用，请检查审计目录。";
         }
     }
 
@@ -1596,14 +1742,14 @@ public class ToolRegistry {
                 || invocations.stream().anyMatch(invocation -> TurnToolPolicy.isBrowserToolName(invocation.name()))) {
             return executeSerially(invocations, startGate);
         }
-        if (invocations.stream().allMatch(invocation -> isParallelSafeTool(invocation.name()))) {
+        if (invocations.stream().allMatch(this::isParallelSafeInvocation)) {
             return executeInParallel(invocations, startGate);
         }
 
         List<ToolExecutionResult> results = new ArrayList<>(invocations.size());
         List<ToolInvocation> readOnlyRun = new ArrayList<>();
         for (ToolInvocation invocation : invocations) {
-            if (isParallelSafeTool(invocation.name())) {
+            if (isParallelSafeInvocation(invocation)) {
                 readOnlyRun.add(invocation);
                 continue;
             }
@@ -1621,6 +1767,14 @@ public class ToolRegistry {
 
     static boolean isParallelSafeTool(String toolName) {
         return toolName != null && PARALLEL_SAFE_TOOLS.contains(toolName);
+    }
+
+    private boolean isParallelSafeInvocation(ToolInvocation invocation) {
+        if (!isParallelSafeTool(invocation.name())) {
+            return false;
+        }
+        Tool tool = tools.get(invocation.name());
+        return tool != null && tool.readOnly();
     }
 
     /** 超时的状态：只读工具没有副作用记 TIMEOUT，其余记 UNKNOWN（不知道副作用发生没有）。 */
@@ -1819,17 +1973,19 @@ public class ToolRegistry {
             Process runningProcess = process;
             Future<String> outputFuture = outputReaderExecutor.submit(() -> readProcessOutput(runningProcess));
 
-            boolean finished = process.waitFor(commandTimeoutSeconds, TimeUnit.SECONDS);
+            boolean finished = waitForCommand(process);
             if (!finished) {
+                boolean cancelled = CancellationContext.isCancelled();
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
                 outputFuture.cancel(true);
-                // 命令已经跑了一段时间，副作用发生没有不确定：记 UNKNOWN，提醒先核实再重试。
                 ToolOutput result = ToolOutput.unknown(
-                        "命令执行超时（" + commandTimeoutSeconds + "秒），已强制终止");
+                        cancelled ? "命令启动后被取消，副作用待核实。"
+                                : "命令执行超时（" + commandTimeoutSeconds + "秒），已请求强制终止");
                 if (observation != null && !process.isAlive()) observation.exitCode = process.exitValue();
                 observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
-                        CommandExecutionObserver.Outcome.TIMED_OUT, result);
+                        cancelled ? CommandExecutionObserver.Outcome.INTERRUPTED
+                                : CommandExecutionObserver.Outcome.TIMED_OUT, result);
                 return result;
             }
 
@@ -1846,7 +2002,8 @@ public class ToolRegistry {
             if (process != null) {
                 process.destroyForcibly();
             }
-            ToolOutput result = ToolOutput.failure("用户取消了此次工具调用");
+            ToolOutput result = process == null ? ToolOutput.skipped("命令启动前被取消。")
+                    : ToolOutput.unknown("命令启动后被取消，副作用待核实。");
             observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
                     CommandExecutionObserver.Outcome.INTERRUPTED, result);
             return result;
@@ -1854,13 +2011,30 @@ public class ToolRegistry {
             if (process != null) {
                 process.destroyForcibly();
             }
-            ToolOutput result = ToolOutput.failure("执行命令失败: " + e.getMessage());
+            ToolOutput result = process == null ? ToolOutput.failure("执行命令失败: " + e.getMessage())
+                    : ToolOutput.unknown("命令已启动，但未能取得完整结果: " + e.getMessage());
             observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
                     CommandExecutionObserver.Outcome.FAILED, result);
             return result;
         } finally {
             outputReaderExecutor.shutdownNow();
         }
+    }
+
+    private boolean waitForCommand(Process process) throws InterruptedException {
+        long started = System.nanoTime();
+        long budget = TimeUnit.SECONDS.toNanos(commandTimeoutSeconds);
+        long poll = TimeUnit.MILLISECONDS.toNanos(100);
+        while (!CancellationContext.isCancelled()) {
+            long remaining = budget - (System.nanoTime() - started);
+            if (remaining <= 0) {
+                break;
+            }
+            if (process.waitFor(Math.min(remaining, poll), TimeUnit.NANOSECONDS)) {
+                return true;
+            }
+        }
+        return !process.isAlive();
     }
 
     private void observeCommand(CommandObservation observation, CommandExecutionObserver.Phase phase,
@@ -2017,7 +2191,7 @@ public class ToolRegistry {
 
     /**
      * 注册一个实现了 {@link Tool} 的工具（同名覆盖）。名字不能以 {@code mcp__} 开头，MCP 工具走
-     * {@link #registerMcpToolOutput}。并行仍按 {@link #PARALLEL_SAFE_TOOLS} 名单判断（甲阶段后续步骤改成看 readOnly）。
+     * {@link #registerMcpToolOutput}。并行要求工具在 {@link #PARALLEL_SAFE_TOOLS} 中且声明为只读。
      */
     public synchronized void registerTool(Tool tool) {
         Objects.requireNonNull(tool, "tool");

@@ -25,6 +25,7 @@ final class CliCommandParser {
         MEMORY_SAVE,
         MEMORY_VERIFY,
         MEMORY_REPLACE,
+        MEMORY_CONSOLIDATE,
         INDEX_CODE,
         SEARCH_CODE,
         GRAPH_QUERY,
@@ -181,6 +182,11 @@ final class CliCommandParser {
         if (trimmed.regionMatches(true, 0, "/memory verify", 0, 14)
                 && (trimmed.length() == 14 || Character.isWhitespace(trimmed.charAt(14)))) {
             return new ParsedCommand(CommandType.MEMORY_VERIFY, trimmed.substring(14).trim());
+        }
+
+        if (trimmed.regionMatches(true, 0, "/memory consolidate", 0, 19)
+                && (trimmed.length() == 19 || Character.isWhitespace(trimmed.charAt(19)))) {
+            return new ParsedCommand(CommandType.MEMORY_CONSOLIDATE, trimmed.substring(19).trim());
         }
 
         if (trimmed.regionMatches(true, 0, "/memory replace", 0, 15)
