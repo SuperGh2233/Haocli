@@ -30,6 +30,8 @@ java -jar haocli.jar -p "任务" [--output-format text|json|stream-json] [--perm
 | 总 Token | 2000000 | `--max-tokens` | `HAOCLI_UNATTENDED_MAX_TOKENS` |
 | 时间 | 30m | `--timeout`（纯数字按秒，可带 s / m / h） | `HAOCLI_UNATTENDED_TIMEOUT` |
 
+Terminal-Bench 评测脚本（`benchmarks/harbor/run.sh`）把时间上限单独设为 2h，让 Harbor 的每题超时说了算；产品默认不受影响。
+
 - 优先级：参数 > 环境变量 > 默认值；取值不合法直接报错（`-p` 退出码 2），不悄悄用默认值
 - 到达任一上限：停止调用工具，再发一次不带工具的请求让模型整理已完成的部分，状态 `partial`、退出码 3。所以实际请求数最多是上限加 1
 - 时间不是硬墙钟：在每次模型请求之前检查，正在进行的那次请求或那批工具不会被打断。工具自己有超时（单条命令默认 60 秒、一批工具 90 秒），所以最坏情况是上限再加一次模型请求和一批工具的时间

@@ -38,7 +38,8 @@ FINISHED_EXIT_CODES = (0, 3)
 # Forwarded from the host into the agent process when set. Provider keys are
 # only forwarded for the provider named in -m, so a run can never fall back to
 # (and bill) another provider.
-FORWARDED_ENV = ("HAOCLI_LOG_LEVEL", "HAOCLI_CONTEXT_BUDGET_TOKENS", "HAOCLI_HARNESS_DISABLE")
+FORWARDED_ENV = ("HAOCLI_LOG_LEVEL", "HAOCLI_CONTEXT_BUDGET_TOKENS", "HAOCLI_HARNESS_DISABLE",
+                 "HAOCLI_UNATTENDED_TIMEOUT")
 PROVIDER_ENV = {
     "deepseek": ("DEEPSEEK_API_KEY",),
     "glm": ("GLM_API_KEY", "ZHIPU_API_KEY"),
