@@ -12,7 +12,8 @@
 # bills the DeepSeek API key from .env instead), MAGPIE_BASE_URL (default
 # http://host.docker.internal:3425/v1), HAOCLI_EVAL_CONCURRENCY (per-mode default),
 # HAOCLI_EXTRA_ARGS (extra Hao CLI flags, counts as an experiment), HAOCLI_EVAL_LABEL
-# (added to the job name), HTTPS_PROXY for host downloads.
+# (added to the job name), HTTPS_PROXY for host downloads, HAOCLI_EVAL_TIMEOUT
+# (Hao CLI's own unattended time limit inside the task, default 2h; see below).
 # Ablation example: HAOCLI_EXTRA_ARGS="--harness-disable context" HAOCLI_EVAL_LABEL=no-context run.sh dev
 # Never pass timeout/resource overrides to dev, dev41 or full runs: results would
 # no longer be comparable with earlier rounds or the leaderboard.
@@ -40,6 +41,11 @@ case "$mode" in
   *) echo "unknown mode: $mode" >&2; exit 2 ;;
 esac
 CONCURRENCY="${HAOCLI_EVAL_CONCURRENCY:-$concurrency}"
+# Hao CLI stops itself after 30 minutes by default (product default, unchanged).
+# On a slow route that cut tasks short before Harbor's own per-task agent timeout
+# (often 3600s), so evals raise Hao CLI's limit and let the task timeout govern.
+# Since 2026-11-28; earlier rounds ran with 30m. Harbor timeouts are untouched.
+export HAOCLI_UNATTENDED_TIMEOUT="${HAOCLI_EVAL_TIMEOUT:-2h}"
 
 command -v harbor >/dev/null || { echo "harbor not found: uv tool install --python 3.12 harbor" >&2; exit 2; }
 command -v docker >/dev/null || { echo "docker not found: install and start OrbStack" >&2; exit 2; }
@@ -87,7 +93,7 @@ commit="$(git -C "$ROOT" rev-parse --short HEAD)"
 dirty="$(git -C "$ROOT" status --porcelain --untracked-files=no | grep -q . && echo "-dirty" || true)"
 label="${HAOCLI_EVAL_LABEL:+-$HAOCLI_EVAL_LABEL}"
 job="haocli-${commit}${dirty}-$mode$label-$(date +%Y%m%d-%H%M%S)"
-echo "commit=$commit$dirty model=$MODEL mode=$mode concurrency=$CONCURRENCY extra_args='${HAOCLI_EXTRA_ARGS:-}' job=$job"
+echo "commit=$commit$dirty model=$MODEL mode=$mode concurrency=$CONCURRENCY haocli_timeout=$HAOCLI_UNATTENDED_TIMEOUT extra_args='${HAOCLI_EXTRA_ARGS:-}' job=$job"
 
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 common=(-a haocli_agent:HaoCliAgent -m "$MODEL" -n "$CONCURRENCY" -o "$JOBS_DIR" --job-name "$job")

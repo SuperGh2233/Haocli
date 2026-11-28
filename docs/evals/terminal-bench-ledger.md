@@ -23,6 +23,12 @@
 |---|---|---|---|
 | `bffe18a` | regex-chess × 1（magpie） | 0（部分完成，`time_limit_exceeded`） | 验证单次请求不再限制总时长：最大单次输出 90,732 Token 正常完成，没有模型调用超时；66 次请求、输入 2.13M（缓存 2.02M）/ 输出 0.30M、约 31 分钟后撞上无人值守默认 30 分钟上限 |
 
+### 2026-11-28 评测口径变更：Hao CLI 自身时间上限 30m → 2h
+
+`benchmarks/harbor/run.sh` 起评测默认传 `HAOCLI_UNATTENDED_TIMEOUT=2h`（可用 `HAOCLI_EVAL_TIMEOUT` 改）。产品默认仍是 30 分钟，Harbor 的每题超时没动。原因：magpie 通道比 DeepSeek 直连慢，部分题（mteb-leaderboard、regex-chess 等）在 Harbor 给的 3600 秒之前就被 Hao CLI 自己的 30 分钟停掉。
+
+和之前轮次对比时注意：只有原来以 `time_limit_exceeded` 结束、且 Harbor 每题超时超过 30 分钟的题会受影响，其他题口径不变。之前的轮次（含 `38bdb3b` 阶段基线）都是 30m。
+
 ### 2026-11-28 上下文工程小规模对照（初步验证，不计入对比）
 
 | 提交 | 组 | 题目 | 结果 | Token | 说明 |

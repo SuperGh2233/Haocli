@@ -9,13 +9,15 @@
 #            budget have no switch and are identical in both arms.
 #
 # Same for both arms: model magpie/workbuddy/deepseek-v4.1-flash, context budget
-# 128k, --max-turns 150 --max-tokens 10000000, default unattended 30-minute limit,
+# 128k, --max-turns 150 --max-tokens 10000000, Hao CLI time limit 30m (what the
+# recorded run used; run.sh now defaults evals to 2h, so it is pinned here),
 # concurrency 2, task timeouts unchanged, no retries. Every attempt counts.
 # Run from a clean checkout of the commit under test.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export HAOCLI_EVAL_JOBS_DIR="${HAOCLI_EVAL_JOBS_DIR:-$HERE/jobs}"
 export HAOCLI_CONTEXT_BUDGET_TOKENS=128000
+export HAOCLI_EVAL_TIMEOUT=30m
 unset HTTPS_PROXY HTTP_PROXY https_proxy http_proxy
 
 TASKS=(openssl-selfsigned-cert git-leak-recovery build-pov-ray mteb-leaderboard db-wal-recovery)
