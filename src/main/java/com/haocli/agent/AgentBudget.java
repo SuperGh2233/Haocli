@@ -20,6 +20,9 @@ import java.util.function.LongSupplier;
  * 3. 可选硬轮数兜底：只有显式配置 hardMaxIterations 时才限制迭代轮数
  * 4. 可选时间上限：只有传入 {@link RunLimits#timeout()} 时才生效（无人值守入口默认 30 分钟）
  *
+ * 线程安全：并行的只读子 Agent 在各自线程上同时把用量计入同一个外层预算，所以更新和检查都加锁。
+ * 锁的顺序固定为 子预算 → 外层预算（外层从不回头调用子预算），不会死锁。
+ *
  * 这几个条件按"先到先触发"判定。命中后调用方关闭工具，再请求一次模型做部分完成收尾。
  * 停滞检测是兜底：重复达到 {@link RunawayGuard} 的提醒阈值时会先提醒模型换思路，
  * 默认窗口比提醒阈值大，提醒之后仍原样重复才会触发这里。
@@ -59,6 +62,9 @@ public class AgentBudget {
     private final long startNanos;
 
     private final Deque<String> recentToolSignatures = new ArrayDeque<>();
+    private static final ThreadLocal<AgentBudget> CURRENT = new ThreadLocal<>();
+    /** 外层预算：主 Agent 派出的子 Agent 的用量同时计入外层，外层的上限也约束子 Agent。 */
+    private AgentBudget parent;
     private int iteration;
     private int modelRequests;
     private int totalInputTokens;
@@ -121,17 +127,45 @@ public class AgentBudget {
         );
     }
 
+    /**
+     * {@link AgentLoop} 运行期间登记当前预算，返回之前登记的，调用方在 finally 里恢复。同一线程上嵌套运行的
+     * AgentLoop（主 Agent 通过 {@code agent} 工具派出的子 Agent）据此把自己的预算挂到外层预算上。
+     */
+    static AgentBudget bindCurrent(AgentBudget budget) {
+        AgentBudget previous = CURRENT.get();
+        if (budget == null) {
+            CURRENT.remove();
+        } else {
+            CURRENT.set(budget);
+        }
+        return previous;
+    }
+
+    static AgentBudget current() {
+        return CURRENT.get();
+    }
+
+    void attachParent(AgentBudget outer) {
+        this.parent = outer == this ? null : outer;
+    }
+
     /** 进入新一轮迭代，返回当前轮次（从 1 开始）。 */
-    public int beginIteration() {
+    public synchronized int beginIteration() {
+        if (parent != null) {
+            parent.beginIteration();
+        }
         return ++iteration;
     }
 
     /** 只计实际发出的请求，包括无工具的收尾请求。 */
-    void recordModelRequest() {
+    synchronized void recordModelRequest() {
+        if (parent != null) {
+            parent.recordModelRequest();
+        }
         modelRequests++;
     }
 
-    int modelRequests() {
+    synchronized int modelRequests() {
         return modelRequests;
     }
 
@@ -139,7 +173,10 @@ public class AgentBudget {
         recordTokens(inputTokens, outputTokens, 0);
     }
 
-    public void recordTokens(int inputTokens, int outputTokens, int cachedInputTokens) {
+    public synchronized void recordTokens(int inputTokens, int outputTokens, int cachedInputTokens) {
+        if (parent != null) {
+            parent.recordTokens(inputTokens, outputTokens, cachedInputTokens);
+        }
         this.totalInputTokens += Math.max(0, inputTokens);
         this.totalOutputTokens += Math.max(0, outputTokens);
         this.totalCachedInputTokens += Math.max(0, cachedInputTokens);
@@ -151,7 +188,7 @@ public class AgentBudget {
      * 停滞条件：最近 stagnationWindow 轮的"工具名 + 参数"完全相同；
      * 一旦判定为停滞，状态会保持，后续 {@link #check()} 会返回 STAGNATION_DETECTED。
      */
-    public void recordToolCalls(List<LlmClient.ToolCall> toolCalls) {
+    public synchronized void recordToolCalls(List<LlmClient.ToolCall> toolCalls) {
         if (toolCalls == null || toolCalls.isEmpty()) {
             recentToolSignatures.clear();
             return;
@@ -167,10 +204,15 @@ public class AgentBudget {
         }
     }
 
-    public ExitReason check() {
+    public synchronized ExitReason check() {
         if (stagnant) {
             return ExitReason.STAGNATION_DETECTED;
         }
+        return checkLimits();
+    }
+
+    /** Token、轮数、时间上限，包括外层预算的（外层的停滞检测不传给子 Agent）。 */
+    private synchronized ExitReason checkLimits() {
         if (totalInputTokens + totalOutputTokens >= tokenBudget) {
             return ExitReason.TOKEN_BUDGET_EXCEEDED;
         }
@@ -180,22 +222,25 @@ public class AgentBudget {
         if (timeout != null && nanoClock.getAsLong() - startNanos >= timeout.toNanos()) {
             return ExitReason.TIME_LIMIT_EXCEEDED;
         }
+        if (parent != null) {
+            return parent.checkLimits();
+        }
         return ExitReason.WITHIN_BUDGET;
     }
 
-    public int iteration() {
+    public synchronized int iteration() {
         return iteration;
     }
 
-    public int totalInputTokens() {
+    public synchronized int totalInputTokens() {
         return totalInputTokens;
     }
 
-    public int totalOutputTokens() {
+    public synchronized int totalOutputTokens() {
         return totalOutputTokens;
     }
 
-    public int totalCachedInputTokens() {
+    public synchronized int totalCachedInputTokens() {
         return totalCachedInputTokens;
     }
 

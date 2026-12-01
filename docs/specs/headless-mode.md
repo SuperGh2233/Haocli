@@ -106,6 +106,7 @@ Terminal-Bench 评测脚本（`benchmarks/harbor/run.sh`）把时间上限单独
 | `tool_call_skipped` | `id`、`name`、`reason` | 没有执行；目前只有 `output_truncated`（模型输出被长度截断，参数不完整） |
 | `notice` | `text` | 提示，比如上下文压缩、重复调用提醒、预算触发 |
 | `context_compacted` | `trigger`、`trimmed`、`folded`、`cleared_tool_results`、`summarized`、`before_tokens`、`after_tokens` | 上下文处理第 2–5 层改动了对话（2026-11-28 新增）；`trigger` 是 `automatic`（请求前按阈值）或 `emergency`（模型报上下文超长）；前后 Token 是估算值 |
+| `tools_deferred` | `deferred`、`loaded`、`before_tokens`、`after_tokens` | MCP 工具延迟加载生效后，已加载的工具数变化时发一次（2026-12-01 新增，默认关闭，需 `-Dhaocli.tools.defer=on`）；`deferred` 是可延迟的 MCP 工具总数，`loaded` 是其中已加载、随请求发送的个数，前后 Token 是工具定义的估算值 |
 | `turn_finished` | `turn_id`、`status`、`answer`、`model_requests`、`duration_ms`、`input_tokens`、`output_tokens`、`cached_input_tokens`，可选 `reason` | 一轮结束，Token 是本轮累计；`reason` 只在失败和部分完成时出现，取值同 `result.reason` |
 
 `tool_call_finished` 也可能返回 `reason=tool_effect_unconfirmed`。首次结果不确定时为 `unknown`，相同操作被拦下时为 `skipped`，两种结果都包含操作 ID。登记无法写入时返回 `failed` 和 `reason=tool_recovery_unavailable`，工具未执行。

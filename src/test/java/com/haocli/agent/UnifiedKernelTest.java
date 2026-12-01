@@ -124,7 +124,8 @@ class UnifiedKernelTest {
     void defaultHooksStillFollowHarnessFeatures(@TempDir Path dir) {
         List<Class<?>> none = DefaultTurnHooks.create(HarnessFeatures.parse("context,lsp"), registry(dir))
                 .stream().<Class<?>>map(Object::getClass).toList();
-        assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class), none, "消融开关仍然生效");
+        assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class, NestedMemoryHook.class), none,
+                "消融开关仍然生效；子目录规则是能力类模块，不参与消融");
     }
 
     private static String run(SubAgent agent, String task) {

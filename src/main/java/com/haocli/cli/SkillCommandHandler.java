@@ -72,9 +72,28 @@ final class SkillCommandHandler {
         if (skill.version() != null) sb.append("version: \"").append(skill.version()).append("\"\n");
         if (skill.author() != null) sb.append("author: ").append(skill.author()).append('\n');
         if (!skill.tags().isEmpty()) sb.append("tags: ").append(skill.tags()).append('\n');
+        if (skill.modelInvocationDisabled()) sb.append("disable-model-invocation: true\n");
         sb.append("---\n\n");
         sb.append(skill.body());
         return sb.toString();
+    }
+
+    /** /skill use：用户手动把某个 Skill 的正文加载进当前对话；loader 返回空串表示成功，否则是原因。 */
+    static String use(SkillRegistry registry, java.util.function.Function<Skill, String> loader, String name) {
+        if (name == null || name.isBlank()) {
+            return "❌ 请提供 skill 名称，例如 /skill use deploy-checklist";
+        }
+        Skill skill = registry.findSkill(name.trim());
+        if (skill == null) {
+            return registry.findAnySkill(name.trim()) == null
+                    ? "❌ Skill 未找到: " + name + "（用 /skill list 查看可用 skill）"
+                    : "❌ Skill 已被禁用: " + name + "（先 /skill on " + name + "）";
+        }
+        String reason = loader.apply(skill);
+        if (reason != null && !reason.isEmpty()) {
+            return "❌ " + reason;
+        }
+        return "📥 已把 skill 加载进当前对话: " + skill.name() + "（" + skill.body().length() + " 字符，下一轮起生效）";
     }
 
     static String enable(SkillRegistry registry, SkillStateStore stateStore, String name) {

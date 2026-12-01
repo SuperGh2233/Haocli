@@ -80,7 +80,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 代码都在 `src/main/java/com/haocli/` 下按功能分包（`agent/`、`tool/`、`hitl/`、`policy/`、`llm/`、`mcp/`、`render/`、`runtime/`、`eval/` 等），各模块从哪个类读起见“从哪里开始读”。
 
-- 内置工具 18 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_files`、`grep_code`、`execute_command`、`create_project`、`search_code`、`web_search`、`web_fetch`、`browser_connect`、`browser_disconnect`、`browser_status`、`save_memory`、`load_skill`、`save_skill_reference`、`revert_turn`。MCP 工具运行时注册，名字是 `mcp__{server}__{tool}`
+- 内置工具 18 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_files`、`grep_code`、`execute_command`、`create_project`、`search_code`、`web_search`、`web_fetch`、`browser_connect`、`browser_disconnect`、`browser_status`、`save_memory`、`load_skill`、`save_skill_reference`、`revert_turn`。MCP 工具运行时注册，名字是 `mcp__{server}__{tool}` 另有内部 Snip 工具，只有本次请求有可选的旧消息时才会暴露。
 - `edit_file` 默认只替换唯一一处匹配的 `old_text`，`replace_all=true` 时全部替换，新建文件用 `write_file`
 - 读代码默认顺序：`glob_files` → `grep_code` → `read_file`；`search_code`（RAG）只用来做模糊的语义查找
 - MCP 配置合并 `~/.haocli/mcp.json` 和项目 `.haocli/mcp.json`。项目级 server（包括覆盖用户级的同名 server）要 `/mcp trust` 确认后才启动，确认绑定配置内容指纹；stdio 子进程只继承 `McpChildEnvironment` 白名单里的环境变量，不要改回继承全部；后台线程不直接输出提示（重启和提示规则见 `docs/agents-reference.md`）
@@ -95,7 +95,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 - 短期上下文就是各个 Agent 实际发给模型的 `conversationHistory`，不要再额外维护一份消息副本
 - 会话记录（`~/.haocli/history/raw/`，由 `ConversationLedger` 写入）只追加、不改写，`/resume` 靠它还原 ReAct 对话（所以要写 `view_checkpoint`，见“最容易踩的坑”）
-- 上下文压缩按代价从小到大分三步：大工具结果写入文件 → 清理旧工具结果（只替换正文，保留 `tool_call_id`）→ 生成摘要（会话记忆摘要默认关）。摘要栏目不全或压缩后 Token 没减少，就保留原来的历史；触发线见 `docs/agents-reference.md`
+- 上下文按五层管理：大结果落盘 → 模型按消息 ID 选择 Snip → 空闲超过 60 分钟清理旧的可恢复工具输出 → API 请求时读取压缩投影 → 生成摘要。投影不改会话视图或原始记录。摘要失败或 Token 未减少时保留现有视图。触发线见 `docs/architecture/CONTEXT-ENGINEERING.md`
 - 长期记忆默认只对当前项目生效（project），跨项目都适用的偏好才存成 global；只存长期不变的事实。用户明确要求保存时，先去重，再检查冲突（数字、版本号不同，或 Dice 相似度 ≥ 0.8 时不写入，由用户选 replace 或 force），模型不能替用户选；超过 30 天没核实的记忆标“可能已过时”
 - 长期记忆文件会被多个进程同时读写：修改必须通过 `withStorageLock`（加锁后重新读取 → 修改 → 整体写回），不要绕过它直接写文件
 - 自动提取记忆只能从用户原话里逐字摘取，最多 3 条、只存为 project 级、标“待核实”，重复或冲突的一律跳过；会话里读过网页、浏览器、MCP、curl 等外部内容后，暂停自动写入。`save_memory` 只在用户本轮明确要求“记住”时调用

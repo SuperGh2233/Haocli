@@ -16,6 +16,8 @@ public final class InternalUserMessages {
 
     /** Skill 注入消息的首行标记，由 {@code LoadedSkillMessages} 写入。 */
     public static final String SKILL_INJECTION_MARKER = "[HAOCLI_SKILL_INJECTION]";
+    /** 子目录 HAO.md 注入消息的首行标记，由 {@code NestedProjectMemory} 写入。 */
+    public static final String NESTED_MEMORY_MARKER = "[HAOCLI_NESTED_MEMORY]";
     /** Skill 注入里每个 Skill 段的标题前缀，后跟 Skill 名和“（来源：…）”。 */
     public static final String SKILL_SECTION_PREFIX = "## 已加载 Skill：";
     /** {@code RunawayGuard} 提醒的固定前缀，提示词里也按这个前缀向模型解释。 */
@@ -44,13 +46,34 @@ public final class InternalUserMessages {
         return names;
     }
 
+    /** 子目录规则注入里每个规则段的标题前缀，后跟相对项目根的路径。 */
+    public static final String NESTED_SECTION_PREFIX = "## 子目录规则：";
+
+    /** 子目录规则注入消息里的规则文件路径；不是这类消息时为空集合。 */
+    public static Set<String> nestedMemoryPaths(LlmClient.Message message) {
+        Set<String> paths = new LinkedHashSet<>();
+        if (!isNestedMemory(message)) {
+            return paths;
+        }
+        for (String line : message.content().split("\\R")) {
+            if (line.startsWith(NESTED_SECTION_PREFIX)) {
+                paths.add(line.substring(NESTED_SECTION_PREFIX.length()).trim());
+            }
+        }
+        return paths;
+    }
+
+    public static boolean isNestedMemory(LlmClient.Message message) {
+        return startsWith(message, NESTED_MEMORY_MARKER);
+    }
+
     public static boolean isRuntimeReminder(LlmClient.Message message) {
         return startsWith(message, RUNAWAY_REMINDER_PREFIX);
     }
 
     /** 不应计入用户轮次、也不应交给摘要模型的内部消息。 */
     public static boolean isInternal(LlmClient.Message message) {
-        return isSkillInjection(message) || isRuntimeReminder(message);
+        return isSkillInjection(message) || isNestedMemory(message) || isRuntimeReminder(message);
     }
 
     private static boolean startsWith(LlmClient.Message message, String prefix) {

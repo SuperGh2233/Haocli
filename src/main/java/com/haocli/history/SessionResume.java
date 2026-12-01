@@ -40,7 +40,12 @@ public final class SessionResume {
     public record RestoredConversation(String sessionId, long lastActiveMillis,
                                        List<LlmClient.Message> messages,
                                        int droppedTrailingMessages,
-                                       String lastQuestion) {
+                                       String lastQuestion, long lastModelRequestMillis) {
+        public RestoredConversation(String sessionId, long lastActiveMillis, List<LlmClient.Message> messages,
+                                    int droppedTrailingMessages, String lastQuestion) {
+            this(sessionId, lastActiveMillis, messages, droppedTrailingMessages, lastQuestion, 0L);
+        }
+
         public boolean isEmpty() {
             return messages.isEmpty();
         }
@@ -151,22 +156,37 @@ public final class SessionResume {
     static RestoredConversation rebuild(String sessionId, List<ConversationLedger.Entry> entries) {
         List<LlmClient.Message> view = new ArrayList<>();
         long lastActive = 0L;
+        long lastModelRequestMillis = 0L;
+        long lastLegacyResponseMillis = 0L;
         for (ConversationLedger.Entry entry : entries) {
             lastActive = Math.max(lastActive, entry.timestamp());
             if (!"react".equals(entry.mode())) {
                 continue;
             }
             if (ConversationLedger.HISTORY_CLEAR_EVENT.equals(entry.event())) {
+                lastModelRequestMillis = 0L;
+                lastLegacyResponseMillis = 0L;
                 view.clear();
                 continue;
             }
             if (ConversationLedger.VIEW_CHECKPOINT_EVENT.equals(entry.event())) {
+                if (entry.metadata() != null && entry.metadata().get("lastModelRequestMillis") instanceof Number time) {
+                    lastModelRequestMillis = time.longValue();
+                    lastLegacyResponseMillis = 0L;
+                }
                 view.clear();
                 Object messages = entry.metadata() == null ? null : entry.metadata().get("messages");
                 ConversationLedger.messagesFromMetadata(messages).stream()
                         .filter(message -> message != null && !"system".equals(message.role()))
                         .forEach(view::add);
                 continue;
+            }
+            if (ConversationLedger.MODEL_REQUEST_EVENT.equals(entry.event()) && "agent".equals(entry.actor())) {
+                lastModelRequestMillis = entry.timestamp();
+                continue;
+            }
+            if ("llm_response".equals(entry.source()) && "agent".equals(entry.actor())) {
+                lastLegacyResponseMillis = entry.timestamp();
             }
             LlmClient.Message message = entry.message();
             if (message == null || !"agent".equals(entry.actor()) || "system".equals(message.role())) {
@@ -186,7 +206,8 @@ public final class SessionResume {
                 .map(SessionResume::asSent)
                 .toList();
         return new RestoredConversation(
-                sessionId, lastActive, kept, view.size() - kept.size(), lastQuestion(entries, kept));
+                sessionId, lastActive, kept, view.size() - kept.size(), lastQuestion(entries, kept),
+                lastModelRequestMillis > 0 ? lastModelRequestMillis : lastLegacyResponseMillis);
     }
 
     /** 与实时对话保持一致：最终回答不带思考内容，历史图片只留文字说明。 */

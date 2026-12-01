@@ -54,6 +54,8 @@ final class CliCommandParser {
         SKILL_OFF,
         SKILL_RELOAD,
         SKILL_TRUST,
+        SKILL_USE,
+        AGENTS_LIST,
         BETTER_HARNESS,
         CONFIG,
         EXPORT,
@@ -298,6 +300,10 @@ final class CliCommandParser {
             return new ParsedCommand(CommandType.TASK, trimmed.substring(6).trim());
         }
 
+        if (trimmed.equalsIgnoreCase("/agents")) {
+            return new ParsedCommand(CommandType.AGENTS_LIST, null);
+        }
+
         if (trimmed.equalsIgnoreCase("/skill") || trimmed.equalsIgnoreCase("/skill list")) {
             return new ParsedCommand(CommandType.SKILL_LIST, null);
         }
@@ -316,6 +322,10 @@ final class CliCommandParser {
 
         if (trimmed.regionMatches(true, 0, "/skill off ", 0, 11)) {
             return new ParsedCommand(CommandType.SKILL_OFF, trimmed.substring(11).trim());
+        }
+
+        if (trimmed.regionMatches(true, 0, "/skill use ", 0, 11)) {
+            return new ParsedCommand(CommandType.SKILL_USE, trimmed.substring(11).trim());
         }
 
         if (trimmed.regionMatches(true, 0, "/skill trust ", 0, 13)) {

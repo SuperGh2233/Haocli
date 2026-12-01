@@ -178,6 +178,7 @@ public final class SkillRegistry {
         String version = stringField(fm, "version");
         String author = stringField(fm, "author");
         List<String> tags = listField(fm, "tags");
+        boolean userOnly = "true".equalsIgnoreCase(stringField(fm, "disable-model-invocation"));
 
         Path referencesDir = skillDir.resolve("references");
         if (!Files.isDirectory(referencesDir)) {
@@ -193,7 +194,8 @@ public final class SkillRegistry {
                 source,
                 parsed.body(),
                 skillMd,
-                referencesDir
+                referencesDir,
+                userOnly
         );
     }
 

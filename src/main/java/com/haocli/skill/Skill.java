@@ -20,8 +20,16 @@ public record Skill(
         Source source,
         String body,
         Path skillMdPath,
-        Path referencesDir
+        Path referencesDir,
+        /** SKILL.md 里写了 disable-model-invocation: true：不进系统提示词索引，模型不能 load_skill，只有用户能 /skill use。 */
+        boolean modelInvocationDisabled
 ) {
+
+    /** 兼容旧调用：没有这个标志的 Skill 照常可被模型加载。 */
+    public Skill(String name, String description, String version, String author, List<String> tags,
+                 Source source, String body, Path skillMdPath, Path referencesDir) {
+        this(name, description, version, author, tags, source, body, skillMdPath, referencesDir, false);
+    }
 
     public enum Source {
         BUILTIN, USER, PROJECT

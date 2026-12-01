@@ -196,8 +196,19 @@ final class AgentLoop {
         String turnId = UUID.randomUUID().toString();
         long startNanos = System.nanoTime();
         AgentBudget budget = AgentBudget.fromSystemProperties(turn.limits());
+        AgentBudget outer = AgentBudget.current();
+        if (outer != null) {
+            // 同一线程上的嵌套运行是派出的子任务：用量计入外层，外层上限也约束它
+            budget.attachParent(outer);
+        }
+        AgentBudget previousBudget = AgentBudget.bindCurrent(budget);
         emit(turn, new AgentEvent.TurnStarted(turnId));
-        Result result = runLoop(turn, budget);
+        Result result;
+        try {
+            result = runLoop(turn, budget);
+        } finally {
+            AgentBudget.bindCurrent(previousBudget);
+        }
         emit(turn, new AgentEvent.TurnFinished(
                 turnId,
                 AgentEvent.TurnStatus.valueOf(result.status().name()),
@@ -238,21 +249,22 @@ final class AgentLoop {
             }
             AgentBudget.ExitReason exitReason = budget.check();
             if (exitReason != AgentBudget.ExitReason.WITHIN_BUDGET) {
-                return finalizePartialResult(turn, exitReason, budget, reasoningTranscript);
+                return finalizePartialResult(turn, exitReason, budget, reasoningTranscript, hooks, hookContext);
             }
 
             int iteration = budget.beginIteration();
 
             try {
-                List<LlmClient.Tool> toolDefinitions = turn.toolsEnabled() && llm.supportsTools()
-                        ? toolRegistry.getToolDefinitions()
-                        : null;
-                TurnToolPolicy.ToolExposure toolExposure = turn.toolPolicy().expose(toolDefinitions);
+                boolean toolsEnabled = turn.toolsEnabled() && llm.supportsTools();
+                List<LlmClient.Tool> toolDefinitions = toolsEnabled ? toolRegistry.getToolDefinitions() : List.of();
+                TurnHook.Request request = prepareRequest(hooks, hookContext,
+                        turn.toolPolicy().expose(toolDefinitions).definitions(), toolsEnabled, false);
+                TurnToolPolicy.ToolExposure toolExposure = turn.toolPolicy().expose(request.tools());
                 RequestContextLogger.log(log, "react iteration=" + iteration,
-                        conversation.messages(), toolExposure.definitions());
+                        request.messages(), toolExposure.definitions());
                 turn.checkpoints().beforeModel().run();
                 emit(turn, new AgentEvent.ModelRequestStarted());
-                Optional<ModelReply> requested = chatWithSteering(turn, toolExposure.definitions(), budget);
+                Optional<ModelReply> requested = chatWithSteering(turn, request.messages(), toolExposure.definitions(), budget);
                 if (requested.isEmpty()) {
                     return cancelled();
                 }
@@ -426,12 +438,26 @@ final class AgentLoop {
         }
     }
 
+    private TurnHook.Request prepareRequest(List<TurnHook> hooks, TurnHook.Context context,
+                                            List<LlmClient.Tool> tools, boolean toolsEnabled, boolean finalization) {
+        TurnHook.Request request = new TurnHook.Request(conversation.messages(), tools, toolsEnabled, finalization);
+        for (TurnHook hook : hooks) {
+            try {
+                request = hook.prepareRequest(request, context);
+            } catch (RuntimeException e) {
+                log.warn("TurnHook {} failed while preparing model request", hook.getClass().getSimpleName(), e);
+            }
+        }
+        return request;
+    }
+
     /** 常规请求和超预算收尾请求共用：经过 Steering 安全点再调模型。空结果表示安全点不允许继续请求。 */
-    private Optional<ModelReply> chatWithSteering(Turn turn, List<LlmClient.Tool> tools, AgentBudget budget)
+    private Optional<ModelReply> chatWithSteering(Turn turn, List<LlmClient.Message> messages,
+                                                  List<LlmClient.Tool> tools, AgentBudget budget)
             throws IOException {
         ReActSteeringSafePoint activeSteering = turn.steering();
         ReActSteeringSafePoint.Prepared prepared = activeSteering == null
-                ? null : activeSteering.reserve(conversation.messages());
+                ? null : activeSteering.reserve(messages);
         if (prepared != null && !prepared.proceed()) return Optional.empty();
         boolean hasDelivery = prepared != null && prepared.delivery() != null;
         if (CancellationContext.isCancelled()) {
@@ -442,7 +468,8 @@ final class AgentLoop {
         try {
             // 新输入只进入本次请求的快照；工具权限仍由原来的 TurnToolPolicy 决定。
             budget.recordModelRequest();
-            reply = requestModel(turn, prepared == null ? conversation.messages() : prepared.requestMessages(), tools);
+            conversation.recordModelRequest();
+            reply = requestModel(turn, prepared == null ? messages : prepared.requestMessages(), tools);
         } catch (IOException | RuntimeException callError) {
             if (hasDelivery) activeSteering.uncertain(prepared);
             throw callError;
@@ -477,7 +504,8 @@ final class AgentLoop {
      * 这次调用不重新进入循环，也不暴露任何工具。
      */
     private Result finalizePartialResult(Turn turn, AgentBudget.ExitReason exitReason, AgentBudget budget,
-                                         StringBuilder reasoningTranscript) {
+                                         StringBuilder reasoningTranscript, List<TurnHook> hooks,
+                                         TurnHook.Context hookContext) {
         Host host = turn.host();
         String description = budget.describeExit(exitReason);
         String reason = exitReason.name().toLowerCase(java.util.Locale.ROOT);
@@ -494,7 +522,8 @@ final class AgentLoop {
             while (true) {
                 turn.checkpoints().beforeFinalization().run();
                 emit(turn, new AgentEvent.ModelRequestStarted());
-                Optional<ModelReply> requested = chatWithSteering(turn, List.of(), budget);
+                TurnHook.Request request = prepareRequest(hooks, hookContext, List.of(), false, true);
+                Optional<ModelReply> requested = chatWithSteering(turn, request.messages(), List.of(), budget);
                 if (requested.isEmpty()) {
                     return cancelled();
                 }

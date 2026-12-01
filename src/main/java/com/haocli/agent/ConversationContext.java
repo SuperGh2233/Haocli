@@ -26,6 +26,7 @@ final class ConversationContext {
     private final String actor;
     private final AutoCompactionManager compaction;
     private final LongSupplier extraRequestTokens;
+    private long lastModelRequestMillis;
     private ConversationLedger ledger = ConversationLedger.disabled();
 
     /**
@@ -89,6 +90,7 @@ final class ConversationContext {
     }
 
     void clearHistory(String source) {
+        lastModelRequestMillis = 0L;
         compaction.clear(messages);
         int retained = Math.min(1, messages.size());
         ledger.appendEvent(ConversationLedger.HISTORY_CLEAR_EVENT, mode, actor, source,
@@ -96,7 +98,9 @@ final class ConversationContext {
         messages.subList(retained, messages.size()).clear();
     }
 
-    void restoreHistory(LlmClient.Message systemMessage, List<LlmClient.Message> history, String fromSessionId) {
+    void restoreHistory(LlmClient.Message systemMessage, List<LlmClient.Message> history,
+                        String fromSessionId, long lastRequestMillis) {
+        lastModelRequestMillis = lastRequestMillis;
         List<LlmClient.Message> restored = history == null ? List.of() : history.stream()
                 .filter(message -> message != null && !"system".equals(message.role()))
                 .toList();
@@ -104,7 +108,23 @@ final class ConversationContext {
         messages.clear();
         append(systemMessage, "history_reset");
         messages.addAll(restored);
-        recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId));
+        recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId,
+                "lastModelRequestMillis", lastModelRequestMillis));
+    }
+
+    long lastModelRequestMillis() {
+        return lastModelRequestMillis;
+    }
+
+    void recordModelRequest() {
+        lastModelRequestMillis = System.currentTimeMillis();
+        ledger.appendEvent(ConversationLedger.MODEL_REQUEST_EVENT, mode, actor, "model",
+                Map.of("startedAtMillis", lastModelRequestMillis));
+    }
+
+    void recordContextChange(String source, int previousSize, long previousTokens) {
+        recordCompaction(source, previousSize, previousTokens);
+        recordViewCheckpoint(source, Map.of());
     }
 
     void pruneHistoricalImages(String source) {
@@ -147,40 +167,38 @@ final class ConversationContext {
         ledger.appendEvent(ConversationLedger.VIEW_CHECKPOINT_EVENT, mode, actor, source, metadata);
     }
 
-    /** 按层压缩（五层里的第 2–5 层）；任何一层改动了对话就写压缩记录和检查点。 */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens, AutoCompactionManager.Layers layers) {
+    int snip(List<ContextPruning.Batch> selections) {
         int beforeMessages = messages.size();
         long beforeTokens = estimateRequestTokens();
-        AutoCompactionManager.Result result = compaction.compactIfNeeded(messages, triggerTokens, layers);
-        record("automatic", result, beforeMessages, beforeTokens);
-        return result;
+        int removed = ContextPruning.removeBatches(messages, selections);
+        if (removed > 0) recordContextChange("automatic:snip", beforeMessages, beforeTokens);
+        return removed;
     }
 
-    /** 模型报上下文超长时的紧急压缩；有改动就写压缩记录和检查点。 */
-    AutoCompactionManager.Result compactEmergency(AutoCompactionManager.Layers layers) {
+    int microCompact(java.util.Set<String> excludedTools) {
+        long beforeTokens = estimateRequestTokens();
+        ContextPruning.Reduction reduction = ContextPruning.clearIdleResults(messages, 5, excludedTools);
+        if (reduction.count() > 0) {
+            messages.clear();
+            messages.addAll(reduction.messages());
+            recordContextChange("automatic:micro_compact", messages.size(), beforeTokens);
+        }
+        return reduction.count();
+    }
+
+    void prepareSessionSummary(int remainingInputBudget) {
+        compaction.prepareSessionSummary(messages, remainingInputBudget);
+    }
+
+    boolean summarizeForRequest(int remainingInputBudget, boolean force) {
         int beforeMessages = messages.size();
         long beforeTokens = estimateRequestTokens();
-        AutoCompactionManager.Result result = compaction.compactEmergency(messages, layers);
-        record("emergency", result, beforeMessages, beforeTokens);
-        return result;
-    }
-
-    private void record(String kind, AutoCompactionManager.Result result, int beforeMessages, long beforeTokens) {
-        if (result.trimmed() > 0) {
-            recordCompaction(kind + ":history_trimming", beforeMessages, beforeTokens);
+        if (!compaction.summarizeForRequest(messages, remainingInputBudget, force)) {
+            return false;
         }
-        if (result.folded() > 0) {
-            recordCompaction(kind + ":local_folding", beforeMessages, beforeTokens);
-        }
-        if (result.clearedToolResults() > 0) {
-            recordCompaction(kind + ":tool_result_clearing", beforeMessages, beforeTokens);
-        }
-        if (result.compacted()) {
-            recordCompaction(kind + ":" + result.strategy().name().toLowerCase(), beforeMessages, beforeTokens);
-        }
-        if (result.changed()) {
-            recordViewCheckpoint(kind + "_compaction", Map.of());
-        }
+        recordContextChange(force ? "emergency:full_summary" : "automatic:full_summary",
+                beforeMessages, beforeTokens);
+        return true;
     }
 
     /** 用户手动 /compact，不等触发线。 */

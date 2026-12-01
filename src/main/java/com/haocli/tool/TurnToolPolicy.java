@@ -135,6 +135,8 @@ public final class TurnToolPolicy {
     private boolean browserLeaseHeld;
     /** 顶层用户原文是否明确要求记住/保存长期记忆（记一下、记住、以后记得等）。 */
     private final boolean explicitMemoryRequested;
+    /** null 表示不限；只读探索子 Agent 的分支限定为只读工具，分叉出的分支继续受限。 */
+    private volatile Set<String> allowedTools;
     /** 本执行分支或所在会话是否已经把外部内容（Web / 浏览器 / MCP / curl）带进上下文。 */
     private final AtomicBoolean externalContentConsumed = new AtomicBoolean(false);
     private volatile boolean memoryGuardEnabled = ExternalContextTracker.guardEnabledByConfiguration();
@@ -182,6 +184,7 @@ public final class TurnToolPolicy {
         this.browserAuthenticationRequired.set(source.browserAuthenticationRequired.get());
         this.sharedBrowserConnected.set(source.sharedBrowserConnected.get());
         this.agentOwnedBrowserPage.set(source.agentOwnedBrowserPage.get());
+        this.allowedTools = source.allowedTools;
     }
 
     /** Infer whether an ordinary ReAct input contains an actual task. */
@@ -211,6 +214,17 @@ public final class TurnToolPolicy {
     /** Isolates URL discovery state for a parallel plan task or team worker. */
     public TurnToolPolicy fork() {
         return new TurnToolPolicy(this);
+    }
+
+    /** 分叉一个只能使用指定工具的分支（只读探索子 Agent 用）；已有限制时取交集。 */
+    public TurnToolPolicy forkRestrictedTo(Set<String> tools) {
+        TurnToolPolicy child = fork();
+        Set<String> narrowed = new HashSet<>(tools == null ? Set.of() : tools);
+        if (allowedTools != null) {
+            narrowed.retainAll(allowedTools);
+        }
+        child.allowedTools = Set.copyOf(narrowed);
+        return child;
     }
 
     /** 批次安全点只增加禁止联网限制；不解析新 URL、浏览器权限或记忆授权。 */
@@ -262,6 +276,9 @@ public final class TurnToolPolicy {
                 continue;
             }
             String name = definition.name();
+            if (allowedTools != null && !allowedTools.contains(name)) {
+                continue;
+            }
             if (explicitNoWeb && isPotentialExternalTool(definition)) {
                 continue;
             }
@@ -387,6 +404,9 @@ public final class TurnToolPolicy {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, "模型返回了无效工具调用。");
         }
         String name = invocation.name();
+        if (allowedTools != null && !allowedTools.contains(name)) {
+            return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, "当前分支只能使用只读工具，不能调用 " + name + "。");
+        }
         boolean networkCommand = isNetworkCommand(invocation);
         if (headlineOnly && (isExternalWebTool(name) || networkCommand)) {
             return Decision.deny(ReasonCode.NO_ACTION,

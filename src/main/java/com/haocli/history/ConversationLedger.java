@@ -48,6 +48,7 @@ public final class ConversationLedger {
     public static final String SESSION_START_EVENT = "session_start";
     /** 压缩、清理或恢复改写了发给模型的对话后写入，metadata.messages 是改写后的完整对话（不含 system）。 */
     public static final String VIEW_CHECKPOINT_EVENT = "view_checkpoint";
+    public static final String MODEL_REQUEST_EVENT = "model_request";
     public static final String HISTORY_CLEAR_EVENT = "history_clear";
     private static final Set<PosixFilePermission> DIRECTORY_PERMISSIONS =
             PosixFilePermissions.fromString("rwx------");
