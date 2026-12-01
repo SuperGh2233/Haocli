@@ -18,6 +18,8 @@ public final class InternalUserMessages {
     public static final String SKILL_INJECTION_MARKER = "[HAOCLI_SKILL_INJECTION]";
     /** 子目录 HAO.md 注入消息的首行标记，由 {@code NestedProjectMemory} 写入。 */
     public static final String NESTED_MEMORY_MARKER = "[HAOCLI_NESTED_MEMORY]";
+    /** 后台子 Agent 完成通知的首行标记，由 {@code AgentNotificationHook} 写入。 */
+    public static final String AGENT_NOTIFICATION_MARKER = "[HAOCLI_AGENT_NOTIFICATION]";
     /** Skill 注入里每个 Skill 段的标题前缀，后跟 Skill 名和“（来源：…）”。 */
     public static final String SKILL_SECTION_PREFIX = "## 已加载 Skill：";
     /** {@code RunawayGuard} 提醒的固定前缀，提示词里也按这个前缀向模型解释。 */
@@ -67,13 +69,18 @@ public final class InternalUserMessages {
         return startsWith(message, NESTED_MEMORY_MARKER);
     }
 
+    public static boolean isAgentNotification(LlmClient.Message message) {
+        return startsWith(message, AGENT_NOTIFICATION_MARKER);
+    }
+
     public static boolean isRuntimeReminder(LlmClient.Message message) {
         return startsWith(message, RUNAWAY_REMINDER_PREFIX);
     }
 
     /** 不应计入用户轮次、也不应交给摘要模型的内部消息。 */
     public static boolean isInternal(LlmClient.Message message) {
-        return isSkillInjection(message) || isNestedMemory(message) || isRuntimeReminder(message);
+        return isSkillInjection(message) || isNestedMemory(message) || isAgentNotification(message)
+                || isRuntimeReminder(message);
     }
 
     private static boolean startsWith(LlmClient.Message message, String prefix) {

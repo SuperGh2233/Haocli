@@ -22,6 +22,12 @@ public final class CancellationContext {
         return token;
     }
 
+    /** 在当前线程上用指定的令牌开始一次隔离的运行（后台子 Agent 用，令牌由调用方创建和取消）。 */
+    public static CancellationToken startIsolatedRun(CancellationToken token) {
+        LOCAL.set(token);
+        return token;
+    }
+
     public static CancellationToken current() {
         CancellationToken token = LOCAL.get();
         return token == null ? CURRENT.get() : token;

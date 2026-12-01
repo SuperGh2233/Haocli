@@ -949,6 +949,10 @@ public class Main {
                         printMcpCommandResult(ui, TaskCommandFormatter.handle(taskManager, command.payload()));
                         continue;
                     }
+                    case AGENTS_STOP -> {
+                        ui.println(AgentsCommandHandler.stop(reactAgent.getToolRegistry(), command.payload()));
+                        continue;
+                    }
                     case AGENTS_LIST -> {
                         ui.println(AgentsCommandHandler.list(reactAgent.getToolRegistry()));
                         continue;
@@ -1965,7 +1969,8 @@ public class Main {
                 new SlashCommandHint("/memory consolidate", "/memory consolidate [N]", "从过去的会话提炼经验"),
                 new SlashCommandHint("/memory clear", "/memory clear", "清空长期记忆"),
                 new SlashCommandHint("/save ", "/save [--global] [--force] <事实内容>", "手动保存项目级或全局长期记忆"),
-                new SlashCommandHint("/agents", "/agents", "查看子 Agent 类型（含自定义）"),
+                new SlashCommandHint("/agents", "/agents", "查看子 Agent 类型和运行记录"),
+                new SlashCommandHint("/agents stop ", "/agents stop <id|all>", "停止后台子 Agent"),
                 new SlashCommandHint("/skill", "/skill", "查看 skill 列表"),
                 new SlashCommandHint("/skill list", "/skill list", "查看 skill 列表"),
                 new SlashCommandHint("/skill show ", "/skill show <name>", "查看 SKILL.md 全文"),

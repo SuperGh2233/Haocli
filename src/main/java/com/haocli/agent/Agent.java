@@ -286,6 +286,7 @@ public class Agent {
             return loop.run(turn).text();
         } finally {
             toolRegistry.bindSubAgentLauncher(outerLauncher);
+            if (subAgents != null) subAgents.close();
         }
     }
 
@@ -586,7 +587,8 @@ public class Agent {
                 .append("\n");
         sb.append("  prompt cache: ").append(profile.promptCacheMode()).append("\n");
         sb.append("  子 Agent: 同一轮最多并行 ").append(SubAgentRunner.maxParallel()).append(" 个只读子 Agent，自定义类型 ")
-                .append(toolRegistry.agentDefinitions().all().size()).append(" 个（/agents 查看）\n");
+                .append(toolRegistry.agentDefinitions().all().size()).append(" 个，后台运行中 ")
+                .append(toolRegistry.agentRegistry().activeBackground()).append(" 个（/agents 查看）\n");
         com.haocli.tool.DeferredToolConfig deferred = com.haocli.tool.DeferredToolConfig.fromSystem();
         sb.append("  MCP 工具延迟加载: ").append(deferred.enabled()
                 ? "开启（工具定义超过输入预算 " + deferred.enablePercent() + "% 时生效，生效后用 tool_search 加载）"

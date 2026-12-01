@@ -153,6 +153,11 @@ public class ToolRegistry {
     public static final String CONTEXT_SNIP_TOOL = "snip_context";
     /** 主 Agent 派子 Agent 的工具；只在绑定了 {@link SubAgentLauncher} 的线程上出现在工具列表里。 */
     public static final String SUB_AGENT_TOOL = "agent";
+    /** 停止一个后台子 Agent；和 {@link #SUB_AGENT_TOOL} 一样，只在绑定了启动器的线程上出现。 */
+    public static final String STOP_AGENT_TOOL = "stop_agent";
+    /** 给子 Agent 追加指令（运行中的入收件箱，已结束的恢复）；同样只在主 Agent 循环里可见。 */
+    public static final String SEND_MESSAGE_TOOL = "send_message";
+    private static final Set<String> SUB_AGENT_CONTROL_TOOLS = Set.of(SUB_AGENT_TOOL, STOP_AGENT_TOOL, SEND_MESSAGE_TOOL);
     /** 加载延迟的 MCP 工具；只在 MCP 工具延迟加载生效时由 DeferredToolsHook 放进工具列表。 */
     public static final String TOOL_SEARCH_TOOL = DeferredTools.TOOL_SEARCH;
 
@@ -164,6 +169,22 @@ public class ToolRegistry {
         /** 按类型名启动：explore、general 或自定义类型。默认实现只认前两种。 */
         default ToolOutput launch(String description, String prompt, String type) {
             return launch(description, prompt, !AgentDefinitions.GENERAL.equals(type));
+        }
+
+        /**
+         * 恢复一个已结束（完成或失败）的子 Agent：带着它之前的对话再跑一次，在前台等结果并返回。
+         * 默认不支持。
+         */
+        default ToolOutput resume(String id, String message) {
+            return ToolOutput.failure("当前不支持恢复子 Agent。");
+        }
+
+        /**
+         * 在后台启动一个只读子 Agent，立即返回；完成后通过 {@link AgentRegistry} 的通知队列告诉父 Agent。
+         * 默认不支持。
+         */
+        default ToolOutput launchBackground(String description, String prompt, String type) {
+            return ToolOutput.failure("当前不支持后台子 Agent。");
         }
 
         /**
@@ -181,6 +202,17 @@ public class ToolRegistry {
     }
 
     private volatile AgentDefinitions agentDefinitions;
+    private final AgentRegistry agentRegistry = new AgentRegistry();
+
+    /** 这个会话里所有子 Agent 的登记表。 */
+    public AgentRegistry agentRegistry() {
+        return agentRegistry;
+    }
+
+    /** 当前线程是否绑定了子 Agent 启动器（即是不是主 Agent 的循环）。 */
+    public boolean hasSubAgentLauncher() {
+        return subAgentLauncher.get() != null;
+    }
 
     /**
      * 自定义子 Agent 类型：第一次用到时读取并固定下来，会话内不热更新（类型索引在 {@code agent} 工具说明里，
@@ -253,11 +285,16 @@ public class ToolRegistry {
                         + "type=explore 只读（搜索、读文件、查资料，默认），type=general 可以修改（修改仍需同样的审批）。"
                         + "子 Agent 不能再派子 Agent；一两步就能做完的事直接自己做。"
                         + "同一轮里可以同时派出多个只读（explore 或只读的自定义类型）子 Agent 并行跑，任务要互不重叠；"
-                        + "可写的 general 一次只跑一个。",
+                        + "可写的 general 一次只跑一个。"
+                        + "需要很久、不必等结果的只读调研可以 background=true 放到后台（只允许只读类型），"
+                        + "它完成后会作为一条通知出现在对话里；不再需要时用 stop_agent 停掉；"
+                        + "想给它补充要求或让已完成的继续做相关的事，用 send_message。",
                 createParameters(
                         new Param("description", "string", "3 到 10 个字的任务简述，显示给用户", true),
                         new Param("prompt", "string", "交给子 Agent 的完整任务说明：背景、目标、范围、要交回什么", true),
-                        new Param("type", "string", "explore（只读，默认）或 general（可以修改）", false)),
+                        new Param("type", "string", "explore（只读，默认）或 general（可以修改）", false),
+                        new Param("background", "boolean",
+                                "true = 在后台运行只读子 Agent，立即返回，完成后会收到通知；只允许只读类型", false)),
                 args -> {
                     SubAgentLauncher launcher = subAgentLauncher.get();
                     if (launcher == null) {
@@ -276,7 +313,42 @@ public class ToolRegistry {
                                 + agentDefinitions().all().stream().map(AgentDefinitions.Definition::name)
                                 .collect(java.util.stream.Collectors.joining("、")) + "）") + "。");
                     }
+                    if (Boolean.parseBoolean(args.get("background"))) {
+                        return launcher.launchBackground(args.get("description"), prompt, type);
+                    }
                     return launcher.launch(args.get("description"), prompt, type);
+                }));
+        tools.put(SEND_MESSAGE_TOOL, new StatusTool(SEND_MESSAGE_TOOL,
+                "给一个子 Agent 追加指令（按 id，比如 subagent-3）。后台还在运行的：消息进它的收件箱，它在下一次请求前读到，"
+                        + "这个调用立即返回；已经结束（完成或失败）的：它会带着之前的对话重新运行一次，你等它的结果，"
+                        + "每个最多恢复 3 次，适合紧接着做相关的事（它已经读过相关文件）；任务无关或它已走偏时，直接新派一个。"
+                        + "被 stop_agent 停掉的不能恢复。",
+                createParameters(
+                        new Param("to", "string", "子 Agent 的 id", true),
+                        new Param("message", "string", "要补充的指令，写清楚要它做什么", true)),
+                args -> {
+                    SubAgentLauncher launcher = subAgentLauncher.get();
+                    if (launcher == null) {
+                        return ToolOutput.failure("当前不能给子 Agent 发消息：只有主 Agent 可以。");
+                    }
+                    AgentRegistry.SendResult sent = agentRegistry.sendMessage(args.get("to"), args.get("message"));
+                    return switch (sent.outcome()) {
+                        case QUEUED -> ToolOutput.text(sent.message());
+                        case FINISHED -> launcher.resume(args.get("to").trim(), args.get("message"));
+                        default -> ToolOutput.failure(sent.message());
+                    };
+                }));
+        tools.put(STOP_AGENT_TOOL, new StatusTool(STOP_AGENT_TOOL,
+                "停止一个后台子 Agent（按它的 id，比如 subagent-3）。只能停后台的；它已经完成的不用停。",
+                createParameters(new Param("id", "string", "后台子 Agent 的 id", true)),
+                args -> {
+                    if (subAgentLauncher.get() == null) {
+                        return ToolOutput.failure("当前不能停止子 Agent：只有主 Agent 可以。");
+                    }
+                    AgentRegistry.StopResult result = agentRegistry.stop(args.get("id"), false);
+                    boolean ok = result.outcome() == AgentRegistry.StopOutcome.STOPPED
+                            || result.outcome() == AgentRegistry.StopOutcome.QUEUED_STOPPED;
+                    return ok ? ToolOutput.text(result.message()) : ToolOutput.failure(result.message());
                 }));
     }
 
@@ -1262,7 +1334,7 @@ public class ToolRegistry {
         return tools.values().stream()
                 .filter(t -> !CONTEXT_SNIP_TOOL.equals(t.name()))
                 .filter(t -> !TOOL_SEARCH_TOOL.equals(t.name()))
-                .filter(t -> !SUB_AGENT_TOOL.equals(t.name()) || subAgentLauncher.get() != null)
+                .filter(t -> !SUB_AGENT_CONTROL_TOOLS.contains(t.name()) || subAgentLauncher.get() != null)
                 .filter(t -> exposedByGates(t.name()))
                 .sorted(Comparator.comparing(Tool::name))
                 .map(t -> new com.haocli.llm.LlmClient.Tool(t.name(), describe(t), t.parameters()))
@@ -2422,7 +2494,7 @@ public class ToolRegistry {
         Objects.requireNonNull(tool, "tool");
         String name = tool.name();
         if (name == null || name.isBlank() || name.startsWith("mcp__") || CONTEXT_SNIP_TOOL.equals(name)
-                || SUB_AGENT_TOOL.equals(name) || TOOL_SEARCH_TOOL.equals(name)) {
+                || SUB_AGENT_CONTROL_TOOLS.contains(name) || TOOL_SEARCH_TOOL.equals(name)) {
             throw new IllegalArgumentException("invalid tool name: " + name);
         }
         Objects.requireNonNull(tool.parameters(), "parameters");

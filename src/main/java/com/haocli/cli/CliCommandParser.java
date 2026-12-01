@@ -56,6 +56,7 @@ final class CliCommandParser {
         SKILL_TRUST,
         SKILL_USE,
         AGENTS_LIST,
+        AGENTS_STOP,
         BETTER_HARNESS,
         CONFIG,
         EXPORT,
@@ -298,6 +299,10 @@ final class CliCommandParser {
 
         if (trimmed.regionMatches(true, 0, "/task ", 0, 6)) {
             return new ParsedCommand(CommandType.TASK, trimmed.substring(6).trim());
+        }
+
+        if (trimmed.regionMatches(true, 0, "/agents stop ", 0, 13)) {
+            return new ParsedCommand(CommandType.AGENTS_STOP, trimmed.substring(13).trim());
         }
 
         if (trimmed.equalsIgnoreCase("/agents")) {
