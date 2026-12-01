@@ -41,6 +41,9 @@ final class DefaultTurnHooks {
         if (com.haocli.prompt.NestedProjectMemory.enabled()) {
             hooks.add(new NestedMemoryHook(toolRegistry));
         }
+        if (f.subAgents()) {
+            hooks.add(new AgentNotificationHook(toolRegistry));
+        }
         if (f.runawayReminder()) {
             hooks.add(new RunawayReminderHook());
         }
