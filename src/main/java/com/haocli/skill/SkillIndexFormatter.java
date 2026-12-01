@@ -34,6 +34,11 @@ public final class SkillIndexFormatter {
         if (enabled == null || enabled.isEmpty()) {
             return "";
         }
+        // 只许用户手动加载的 Skill 不让模型看见，也不占索引的 20 个名额
+        enabled = enabled.stream().filter(skill -> !skill.modelInvocationDisabled()).toList();
+        if (enabled.isEmpty()) {
+            return "";
+        }
 
         List<Skill> effective = enabled;
         if (enabled.size() > MAX_ENABLED_SKILLS) {

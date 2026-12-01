@@ -61,6 +61,12 @@ public record HarnessMetrics(String status, int modelRequests, int toolCalls, in
         public void writeTo(ObjectNode node) {
             ObjectNode context = node.putObject("context");
             context.put("offloads", offloads);
+            context.put("snip_runs", trimRuns);
+            context.put("snipped_messages", trimmed);
+            context.put("micro_compact_runs", foldRuns);
+            context.put("micro_compacted_results", folded);
+            context.put("collapse_runs", clearingRuns);
+            context.put("collapsed_results", cleared);
             context.put("trim_runs", trimRuns);
             context.put("trimmed", trimmed);
             context.put("fold_runs", foldRuns);

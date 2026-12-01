@@ -49,7 +49,8 @@ final class ResumeCommandHandler {
                         + "   先输入 /resume 查看可以恢复的会话\n");
             }
             boolean replacedCurrent = agent.getConversationHistory().size() > 1;
-            agent.resumeConversation(restored.get().sessionId(), restored.get().messages());
+            agent.resumeConversation(restored.get().sessionId(), restored.get().messages(),
+                    restored.get().lastModelRequestMillis());
             return new Result(restoredMessage(restored.get(), replacedCurrent), true);
         } catch (IOException | RuntimeException e) {
             return Result.message("❌ 读取会话记录失败: " + e.getMessage() + "\n");
@@ -79,7 +80,8 @@ final class ResumeCommandHandler {
             if (restored.isEmpty()) {
                 return Result.message("❌ 当前项目找不到可以恢复的 CLI 会话 ID: " + id + "\n");
             }
-            agent.resumeConversation(restored.get().sessionId(), restored.get().messages());
+            agent.resumeConversation(restored.get().sessionId(), restored.get().messages(),
+                    restored.get().lastModelRequestMillis());
             hitlHandler.clearApprovedAll();
             return new Result(restoredMessage(restored.get(), false), true);
         } catch (IOException | RuntimeException e) {

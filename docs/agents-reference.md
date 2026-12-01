@@ -142,11 +142,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 ### Memory 系统
 
 - 短期上下文只有各 Agent 实际发给模型的 conversationHistory；`MemoryManager` 只负责长期记忆检索和 token 统计，不另外复制用户、助手和工具消息。
-- `AutoCompactionManager` 按代价从小到大执行：旧工具结果清理（`ToolResultClearer`，可恢复）→ 会话记忆摘要 → 完整摘要（有损）。
-  - 清理阈值是 `min(100k, 摘要阈值 × 0.6)`，并且总是低于摘要阈值。默认保留最近 3 条工具结果（`haocli.tool.result.clearing.keep` / `HAOCLI_TOOL_RESULT_CLEARING_KEEP`），跳过不到 400 字符的和已经清理过的结果。
-  - 相关开关：`haocli.tool.result.clearing.exclude.tools` / `HAOCLI_TOOL_RESULT_CLEARING_EXCLUDE_TOOLS` 排除指定工具；`haocli.tool.result.clearing.trigger.tokens` / `HAOCLI_TOOL_RESULT_CLEARING_TRIGGER_TOKENS` 覆盖阈值；`haocli.tool.result.clearing.enabled` / `HAOCLI_TOOL_RESULT_CLEARING_ENABLED=false` 关闭。
-  - 占位文本以 `[已清理的旧工具结果]` 开头，写明工具名、原长度和“重新调用该工具”，有卸载文件时附上路径。只替换 tool 消息正文，不增删消息，tool_call/tool_result 的配对不变。
-  - `Result.clearedToolResults` 记录清理条数，ReAct 会打印 🧹 提示；三条路径都会往会话记录里追加一条 `strategy=tool_result_clearing` 的 compaction 事件；`/context` 会显示清理阈值。
+- 运行时按落盘、Snip、空闲清理、请求投影和摘要五层处理。Snip 的 ID 只在当次模型请求有效。空闲清理保留最近 5 个合格结果。请求投影按有效输入预算的 90% / 95% 两档缩减可恢复结果，不写入视图检查点。完整的阈值、保护范围和开关见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
 - 摘要阶段有两条路径：
   1. `HAOCLI_SESSION_MEMORY_COMPACTION_ENABLED=true` 时，`SessionMemoryCompactor` 在到达阈值前就在后台为每份 history 单独维护一份增量会话摘要，到阈值后优先用这份摘要，并保留最近的原始消息。
   2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。原始消息仍从 user 消息处切开，最近几轮原样保留。

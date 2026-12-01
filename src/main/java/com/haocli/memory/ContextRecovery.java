@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.haocli.llm.LlmClient;
+import com.haocli.tool.DeferredTools;
 import com.haocli.tool.ToolResultBoundary;
 import com.haocli.tool.ToolResultOffloader;
 
@@ -50,6 +51,9 @@ public final class ContextRecovery {
     static String appendix(List<LlmClient.Message> history, int start, int split, Scope scope) {
         Set<String> files = new LinkedHashSet<>();
         Set<String> skills = new LinkedHashSet<>();
+        Set<String> tools = new LinkedHashSet<>();
+        Set<String> memories = new LinkedHashSet<>();
+        Set<String> searchCalls = new java.util.HashSet<>();
         Set<String> unfinished = new LinkedHashSet<>();
         Map<String, String> fileCalls = new HashMap<>();
         Path root = scope.projectRoot() == null ? null : scope.projectRoot().get();
@@ -63,6 +67,8 @@ public final class ContextRecovery {
                     JsonNode previous = previousReferences(message.content());
                     carry(previous.path("files"), files, path -> projectPath(path, projectRoot));
                     carry(previous.path("skills"), skills, ContextRecovery::skillName);
+                    carry(previous.path("tools"), tools, ContextRecovery::toolName);
+                    carry(previous.path("memories"), memories, ContextRecovery::memoryPath);
                     carry(previous.path("unchecked"), unfinished, ContextRecovery::shortText);
                 }
                 continue;
@@ -70,11 +76,17 @@ public final class ContextRecovery {
             if (InternalUserMessages.isSkillInjection(message)) {
                 InternalUserMessages.skillNames(message).stream().map(ContextRecovery::skillName)
                         .forEach(name -> update(skills, name, removed));
+            } else if (InternalUserMessages.isNestedMemory(message)) {
+                InternalUserMessages.nestedMemoryPaths(message).stream().map(ContextRecovery::memoryPath)
+                        .forEach(path -> update(memories, path, removed));
             } else if ("user".equals(message.role()) && !InternalUserMessages.isInternal(message)) {
                 collectCheckboxes(message.content(), unfinished, removed);
             }
             if (message.toolCalls() != null) {
                 for (LlmClient.ToolCall call : message.toolCalls()) {
+                    String callName = call.function() == null ? null : call.function().name();
+                    if (DeferredTools.isDeferrable(callName)) update(tools, toolName(callName), removed);
+                    if (DeferredTools.TOOL_SEARCH.equals(callName) && call.id() != null) searchCalls.add(call.id());
                     String path = filePath(call, projectRoot);
                     if (path != null && call.id() != null) {
                         fileCalls.put(call.id(), path);
@@ -82,6 +94,14 @@ public final class ContextRecovery {
                 }
             }
             if ("tool".equals(message.role())) {
+                if (searchCalls.contains(message.toolCallId()) && message.content() != null) {
+                    for (String line : message.content().split("\\R")) {
+                        String trimmed = line.trim();
+                        if (trimmed.startsWith(DeferredTools.LOADED_MARKER)) {
+                            update(tools, toolName(trimmed.substring(DeferredTools.LOADED_MARKER.length()).trim()), removed);
+                        }
+                    }
+                }
                 update(files, fileCalls.remove(message.toolCallId()), removed);
                 update(files, offloadedPath(message.content()), removed);
             }
@@ -101,6 +121,8 @@ public final class ContextRecovery {
         }
         add(data, "files", recent(files));
         add(data, "skills", recent(skills));
+        add(data, "tools", recent(tools));
+        add(data, "memories", recent(memories));
         add(data, "unchecked", recent(unfinished));
         return data.isEmpty() ? "" : MARKER + ToolResultBoundary.wrap("context_recovery", json(data));
     }
@@ -234,6 +256,18 @@ public final class ContextRecovery {
 
     private static String skillName(String name) {
         return name != null && name.matches("[a-z0-9][a-z0-9-]{0,63}") ? name : null;
+    }
+
+    /** 被摘要移出的已加载 MCP 工具名：只认 mcp__ 开头的安全字符，防止历史里的文字混进索引。 */
+    private static String toolName(String name) {
+        return name != null && name.length() <= MAX_REFERENCE_CHARS && name.matches("mcp__[A-Za-z0-9_.-]+") ? name : null;
+    }
+
+    /** 被摘要移出的子目录规则文件：相对项目根、以 HAO.md 结尾，不含 .. 和控制字符。 */
+    private static String memoryPath(String path) {
+        return path != null && path.length() <= MAX_REFERENCE_CHARS && path.endsWith("HAO.md")
+                && !path.startsWith("/") && !path.contains("..") && path.chars().noneMatch(Character::isISOControl)
+                ? path : null;
     }
 
     private static String shortText(String text) {

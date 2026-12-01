@@ -1,5 +1,7 @@
 # 可恢复的 Hao CLI 运行框架升级
 
+> 2026-11-29：用户明确了五层压缩，运行时已切换到 Snip、空闲清理和请求投影。摘要支持单个用户请求的长工具循环。旧的真实模型对照基于原策略，当前策略的端到端效果仍待验证。
+
 **状态** P0–P2 已完成定向验证。后续阶段补齐 Runtime API 提交去重、重启续跑，以及交互式 Plan 和 Team 的节点级执行图恢复。审计起点为本地 `feat/experience-memory`，提交 `ebe028b`。真实模型验收待执行。
 
 ## 升级前代码审计
@@ -11,7 +13,7 @@
 | 工具执行 | 流程已统一，P0 重复执行保护已实现 | `TurnToolPolicy` 筛本轮调用，`ToolRegistry.executeThroughPipeline` 共用非交互检查、审批、硬检查和执行。写操作结果不确定时保留状态，重启后也会拦截相同提交，由用户核对实际副作用。 |
 | 重试 | 分类与部分恢复已实现 | `LlmRetryPolicy` 区分瞬时错误并退避，`AgentLoop` 在上下文超长时紧急压缩后重试，`PlanExecuteAgent` 按条件重新规划。`DurableTaskManager` 把中断的后台任务重新入队，无法从已完成的工具操作之后接着执行。没有统一的失败尝试记录。 |
 | 最小内核 | 共用内核已实现 | ReAct、Plan 节点、Team 工作 Agent、`HaoRuntime` 共用 `AgentLoop` 和 `TurnHook`。原始记录与模型消息视图分离。SDK 仍是单次运行。 |
-| 评测 | 部分验证 | `CompactionQualityTest` 和 `ExecutionEntryPolicyTest` 有确定性测试，既有真实模型 [5 题对照](../../evals/results/2026-11-28-context-ablation.md) 两组都是 4/5。经验记忆有 8 个模拟会话做离线验证，真实模型和真实跨任务效果需要单独验证。 |
+| 评测 | 部分验证 | `FiveLayerContextTest`、`ContextRecoveryTest` 和 `ExecutionEntryPolicyTest` 有确定性测试（`CompactionQualityTest` 测的是运行时已不再调用的旧裁剪、折叠、清理路径，不能作为当前五层的证据），既有真实模型 [5 题对照](../../evals/results/2026-11-28-context-ablation.md) 两组都是 4/5。经验记忆有 8 个模拟会话做离线验证，真实模型和真实跨任务效果需要单独验证。 |
 
 ## 实施顺序
 

@@ -400,7 +400,8 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - 普通输入走 ReAct；`/plan <任务>` 走 Plan-and-Execute；`/team <任务>` 走 Multi-Agent；`/cancel` 可取消运行中任务
 - 通用命令：`/mode`（或 Shift+Tab）、`/clear`、`/context`、`/memory`、`/memory clear`、`/save <事实>`、`/export`、`/resume`、`/better-harness`、`/hitl`、`/hitl on`、`/hitl default`、`/config`、`/exit`
 - Lanterna 的展示快照保存到 `~/.haocli/history/session_*.jsonl`
-- 完整会话记录保存到 `~/.haocli/history/raw/session-*.jsonl`，每个会话一个文件：默认 CLI 的 ReAct / Plan / Team 写进同一个文件，只追加不改写，system、user、assistant、工具调用和工具结果都原样保留（含思考内容、工具参数/结果和图片数据）。`/clear` 和上下文压缩只改下一轮发给模型的内容，不改写已保存的记录；压缩后会把模型当前看到的完整对话补记一份，供 `/resume` 还原。POSIX 下目录为 0700、文件为 0600。记录可能包含敏感内容，请勿提交或随意分享
+- 完整会话记录保存到 `~/.haocli/history/raw/session-*.jsonl`，每个会话一个文件：默认 CLI 的 ReAct / Plan / Team 写进同一个文件，只追加不改写，system、user、assistant、工具调用和工具结果都原样保留（含思考内容、工具参数/结果和图片数据）。`/clear` 和上下文压缩只改下一轮发给模型的内容，不改写已保存的记录；Snip、空闲清理和摘要后会补记会话视图，供 `/resume` 还原。POSIX 下目录为 0700、文件为 0600。记录可能包含敏感内容，请勿提交或随意分享
+- 压缩分为落盘、按消息 ID 的 Snip、空闲清理、请求投影和摘要。空闲超过 60 分钟才清理旧的可恢复工具输出，保留最近 5 个。请求投影只改变下一次模型调用的消息，详情见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
 - `/compact` 或自动摘要压缩后，模型可以从摘要末尾的恢复索引找回近期文件、落盘输出、Skill 名和历史清单。需要内容时按原权限读回，Plan 和 Team 的排队步骤仍由调度器推进。压缩预算不足时使用普通摘要。
 - 兼容旧设置：`HAOCLI_TUI=true` 自动映射为 `HAOCLI_RENDERER=lanterna`（已 deprecated）
 - `HAOCLI_NO_STATUSBAR=true` 在 inline 模式下禁用 JLine 底部状态栏（不适合 ANSI 光标控制的终端）

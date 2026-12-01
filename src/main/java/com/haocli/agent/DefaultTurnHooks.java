@@ -1,5 +1,6 @@
 package com.haocli.agent;
 
+import com.haocli.tool.DeferredToolConfig;
 import com.haocli.tool.ToolRegistry;
 
 import java.nio.file.Path;
@@ -25,13 +26,21 @@ final class DefaultTurnHooks {
         if (f.lspDiagnostics()) {
             hooks.add(new LspDiagnosticsHook(toolRegistry));
         }
+        // 延迟加载必须排在压缩前面：压缩按延迟之后的工具定义算预算，snip_context 仍追加在列表最后。
+        DeferredToolConfig deferredTools = DeferredToolConfig.fromSystem();
+        if (deferredTools.enabled()) {
+            hooks.add(new DeferredToolsHook(toolRegistry, deferredTools));
+        }
         com.haocli.memory.AutoCompactionManager.Layers layers = f.compactionLayers();
         if (layers.any()) {
-            hooks.add(new ContextCompactionHook(layers));
+            hooks.add(new ContextCompactionHook(layers, toolRegistry));
         }
         // 能力类模块，不参与消融：去掉会改变工具语义（load_skill）或只是观察。
         hooks.add(new ResourceFailureHook(Path.of(toolRegistry.getProjectPath())));
         hooks.add(new SkillInjectionHook(toolRegistry));
+        if (com.haocli.prompt.NestedProjectMemory.enabled()) {
+            hooks.add(new NestedMemoryHook(toolRegistry));
+        }
         if (f.runawayReminder()) {
             hooks.add(new RunawayReminderHook());
         }

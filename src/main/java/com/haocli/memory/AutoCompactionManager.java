@@ -153,6 +153,21 @@ public class AutoCompactionManager {
         return toolResultClearer.config();
     }
 
+    public boolean summarizeForRequest(List<LlmClient.Message> history, int inputBudget, boolean emergency) {
+        if (!emergency && sessionMemoryCompactor.compactIfReady(history, inputBudget)) {
+            return true;
+        }
+        boolean compacted = fullCompactor.compactForRequest(history, inputBudget);
+        if (compacted) {
+            sessionMemoryCompactor.clear(history);
+        }
+        return compacted;
+    }
+
+    public void prepareSessionSummary(List<LlmClient.Message> history, int inputBudget) {
+        sessionMemoryCompactor.prepareIfNeeded(history, inputBudget);
+    }
+
     /** 手动 /compact 始终使用稳定的完整摘要路径。 */
     public Result compactNow(List<LlmClient.Message> history) {
         sessionMemoryCompactor.clear(history);
@@ -171,8 +186,28 @@ public class AutoCompactionManager {
     }
 
     /** 第 2–5 层各自开不开（第 1 层落盘不在这里）。 */
+    /**
+     * 各层开关。字段名沿用旧的四层（为了兼容已有调用和 {@code --harness-disable} 旧开关），
+     * 运行时的含义见下面三个同义方法：trim = 第 2 层 Snip，fold = 第 3 层 Micro-Compact，
+     * clearing = 第 4 层 Context Collapse。新代码请用同义方法。
+     */
     public record Layers(boolean trim, boolean fold, boolean clearing, boolean summary) {
         public static final Layers ALL = new Layers(true, true, true, true);
+
+        /** 第 2 层 Snip（{@code context.snip}，旧名 {@code context.trim}）。 */
+        public boolean snip() {
+            return trim;
+        }
+
+        /** 第 3 层 Micro-Compact（{@code context.micro_compact}，旧名 {@code context.fold}）。 */
+        public boolean microCompact() {
+            return fold;
+        }
+
+        /** 第 4 层 Context Collapse（{@code context.collapse}，旧名 {@code context.clearing}）。 */
+        public boolean collapse() {
+            return clearing;
+        }
 
         public boolean any() {
             return trim || fold || clearing || summary;

@@ -130,3 +130,29 @@ flowchart TB
 ```
 
 还没做：交互模式默认 `auto` 沙箱（ADR-0003，涉及交互和默认权限，需要先和用户确认）；`BenchmarkToolRegistry` 的工具裁剪仍以普通失败返回（评测审计依赖，不改）。
+
+## 8. 主 Agent 派子 Agent（`agent` 工具，2026-11-29）
+
+此前多 Agent 只有用户手动进入的 `/plan` 和 `/team`，主 Agent 不能自己决定把一项任务交出去。现在主 Agent（交互 ReAct 和 `-p`）多了一个 `agent` 工具：
+
+| 参数 | 含义 |
+|---|---|
+| `description` | 3 到 10 个字的简述，显示给用户 |
+| `prompt` | 交给子 Agent 的完整任务说明（子 Agent 看不到主对话） |
+| `type` | `explore`（默认，只读：搜索、读文件、查资料）或 `general`（和主 Agent 一样的工具） |
+
+| 设计点 | 做法 | 代码 |
+|---|---|---|
+| 同一个内核 | 子 Agent 跑 `AgentLoop` 和默认模块；工具调用走同一个 `ToolRegistry` 安全管道，交互模式下修改仍要人工确认 | `SubAgentRunner` |
+| 上下文隔离 | 全新 `ConversationContext`：系统提示词（同样的项目规则和 Skill 索引，加子 Agent 说明）+ 任务说明；只有结论作为工具结果回到主对话 | `SubAgentRunner.launch` |
+| 权限只收不放 | 工具策略从主 Agent 这一轮分叉（网址来源等限制继承）；`explore` 再限定为只读工具，硬调写工具得到 `deny_turn_policy` | `TurnToolPolicy.forkRestrictedTo` |
+| 不能嵌套 | 工具只在绑定了执行者的线程上出现；子 Agent 运行期间解除绑定，Plan 节点、Team 成员、SDK 也看不到它 | `ToolRegistry.bindSubAgentLauncher` |
+| 预算共用 | 子 Agent 在同一线程上运行，`AgentBudget` 自动挂到外层预算：请求次数、Token、时间都计入主 Agent 的上限；单个子 Agent 另有 30 次请求上限（`-Dhaocli.subagent.max.turns`） | `AgentBudget.attachParent`、`AgentLoop.run` |
+| 可审计 | 子 Agent 的消息写进同一份会话记录，执行者名字是 `subagent-N`；`agent` 调用本身照常审计 | `ConversationContext.attachLedger` |
+| 显示 | 主 Agent 的事件流里只出现开始、每个工具调用摘要、结束三类提示；子 Agent 的用量不重复计入事件统计 | `SubAgentRunner.Progress` |
+| 开关 | `--harness-disable subagent` | `HarnessFeatures` |
+
+和 Claude Code 的对照：相当于它的子 Agent（全新上下文、做完交回结论），没有 fork（继承父上下文）和 Agent Teams（队友间双向消息）。父子通信仍是单向的：派发一次，结束时回传一次。
+
+暂不支持：并行派多个子 Agent（`agent` 不在并行名单里，串行执行）；带检查点的后台任务里派子 Agent（子 Agent 的中间步骤没有检查点，所以 `runCheckpointed` 不开放这个工具）；SDK（`HaoRuntime`）尚未接入。效果还没有真实模型数据。
+

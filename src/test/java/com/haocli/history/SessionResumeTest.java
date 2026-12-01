@@ -18,6 +18,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SessionResumeTest {
 
     @Test
+    void restoredConversationUsesLatestReActApiRequestTime() {
+        var request = new ConversationLedger.Entry(1, "test", 1, 10_000L,
+                ConversationLedger.MODEL_REQUEST_EVENT, "react", "agent", "model", null, java.util.Map.of());
+        var otherAgentRequest = new ConversationLedger.Entry(1, "test", 2, 15_000L,
+                ConversationLedger.MODEL_REQUEST_EVENT, "team", "worker", "model", null, java.util.Map.of());
+        var reply = new ConversationLedger.Entry(1, "test", 3, 20_000L, "assistant",
+                "react", "agent", "llm_response", LlmClient.Message.assistant("done"), java.util.Map.of());
+        assertEquals(10_000L, SessionResume.rebuild("test", java.util.List.of(request, otherAgentRequest, reply))
+                .lastModelRequestMillis());
+        assertEquals(20_000L, SessionResume.rebuild("test", java.util.List.of(reply)).lastModelRequestMillis());
+    }
+
+
+    @Test
     void unfinishedLastTurnIsDropped(@TempDir Path tempDir) throws Exception {
         ConversationLedger ledger = ConversationLedger.open(tempDir, "unfinished");
         LlmClient.ToolCall call = new LlmClient.ToolCall(

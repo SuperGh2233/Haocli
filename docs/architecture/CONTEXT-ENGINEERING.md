@@ -1,36 +1,26 @@
 # HaoCli 上下文工程
 
-> 2026-11-28 现状。设计依据是 Anthropic 公开的上下文工程和 Agent Skills 文章，以及 Claude Code 官方文档，不引用第三方对泄露源码的分析。
+> 2026-11-29。ReAct、Plan 任务节点、Team Worker 和进程内 SDK 共用这一套上下文处理。
 
-## 1. 统一的上下文生命周期
+## 1. 会话历史与模型请求
 
-ReAct、Plan 任务节点、Team 子 Agent、进程内 SDK 都经 `AgentLoop` 执行，用同一组 `TurnHook`（`DefaultTurnHooks`），所以压缩逻辑只有一份。每个 Agent 一份 `ConversationContext`，互相隔离；压缩改动对话后自动写检查点（`/resume` 还原的和模型当时看到的一致）。
-
-| 时机 | 做什么 | 代码 |
-|---|---|---|
-| 工具执行后（调度层） | 第 1 层：大结果落盘 | `ToolResultOffloader`（经 `TurnToolPolicy` 调用） |
-| 每次请求前 | 第 2–5 层按阈值从便宜到贵依次做 | `ContextCompactionHook` → `AutoCompactionManager` |
-| 模型报上下文超长 | 紧急压缩一次后重试；还放不下返回 `PARTIAL / context_overflow` | `AgentLoop` + `TurnHook.onContextOverflow` |
+`ConversationContext` 维护当前会话视图，会话原始记录只追加。Snip、Micro-Compact 和摘要应用后写入视图检查点。Context Collapse 只生成当前 API 请求的临时消息列表。下一次发送时重新计算，原始记录和会话视图都不改。
 
 ## 2. 五层压缩
 
-阈值以“摘要阈值”为基准（窗口 − 输出预留 − 1.3 万缓冲；128k 预算下约 9.5 万 Token）。
+有效输入预算为模型窗口与配置预算中的较小值，再预留摘要输出和运行余量。常见窗口的预留是 20,000 + 13,000 Token，较小窗口按比例缩小。90% 和 95% 按**扣除预留后的有效输入预算**计算，这样两档投影能在摘要前触发。以 128,000 Token 窗口为例，三个阈值分别是 85,500、90,250 和 95,000。
 
-| 层 | 触发 | 做什么 | 保住什么 |
-|---|---|---|---|
-| 1 落盘 | 单个结果 > 32,000 字符 | 完整内容写 `.haocli/tool-outputs/`，对话里留头 2,000 + 尾 800 和 `read_file` 读回提示 | 完整原文可按行读回 |
-| 2 历史裁剪 `HistoryTrimmer` | 摘要阈值 × 0.4 | 保留最近 6 条工具结果；更早的长结果裁成头 1,500 + 尾 500；旧图片只留最近 1 条 | 只替换内容，不删消息 |
-| 3 局部折叠 `LocalFolder` | × 0.5 | 重复读同一文件、重复执行同一命令的旧结果折叠成一行说明，保留最近 2 条 | 最新有效结果 |
-| 4 清理 `ToolResultClearer` | × 0.6 | 较早的工具结果换成占位说明（含落盘文件路径） | 路径和重新获取的方法 |
-| 5 摘要 `ConversationHistoryCompactor` / `SessionMemoryCompactor` | 达到摘要阈值 | 早期对话交给模型写结构化摘要：当前目标与成功条件、用户要求与已确认决定、已完成工作及证据、未解决问题与下一步 | 强制规则和待执行工具不交给摘要；失败保留旧视图 |
+| 层 | 触发 | 行为 |
+|---|---|---|
+| 1. 大结果落盘 | 单个结果超过 32,000 字符 | 完整结果写 `.haocli/tool-outputs/`，消息里留预览、路径和分段读回提示 |
+| 2. Snip | 模型调用 `snip_context`，传入目录里的消息 ID | 本地仅移除选中的陈旧只读工具批次，同时移除调用和对应结果，顺带移除以前的 `snip_context` 选择记录。用户消息、有正文的助手回复、最近 5 条工具结果、含写操作的批次受保护。`snip_context` 只要这一层开着就一直在工具列表里（列表变化会让整段对话的提示缓存失效）；候选目录只在上下文达到输入预算的 70% 时附在这次请求最后一条消息末尾，不另插 user 消息。目录 ID 由批次第一个调用 ID 决定，跨请求稳定，执行时按当前对话重新判断是否仍可移除 |
+| 3. Micro-Compact | 同一对话距离上一次 API 请求超过 60 分钟（`HAOCLI_CONTEXT_MICRO_COMPACT_IDLE_MINUTES` 或 `-Dhaocli.context.micro_compact.idle.minutes` 按供应商缓存有效期调整） | 清理旧 `read_file`、`execute_command`、`grep_code`、`glob_files`、`web_search`、`edit_file`、`write_file` 的结果正文，保留最近 5 个合格结果。Task 状态、子 Agent 输出和其他未列出的工具不参与。CLI 会话恢复时沿用原会话的请求时间 |
+| 4. Context Collapse | 输入预算的 90% 触发，95% 升级 | 仅缩减发送给模型的旧工具结果正文，默认保留最近 5 个合格结果，升级后保留 2 个。调用、结果 ID 和可用的落盘路径都保留 |
+| 5. Auto-Compact | 应用投影后仍达到输入预算 | 将可摘要的会话视图重写为目标、约束、证据和未完成事项，保留系统提示词、当前用户输入和最近的工具批次。单个长工具循环也可在批次边界切分。有效摘要应用后重建消息和恢复索引，并清除过期的会话预摘要 |
 
-每层都有独立开关（`--harness-disable context.offload|trim|fold|clearing|summary`），每次改动发 `context_compacted` 事件，`-p` 结果 JSON 的 `context` 字段统计各层触发次数和估算节省的 Token。
+摘要历史放得进模型窗口时一次请求，超长时复用分段合并。API 拒绝过长请求时，尝试一次紧急压缩。仍无法送出则返回 `PARTIAL / context_overflow`。
 
-### 质量证据（确定性测试，不调模型）
-
-`CompactionQualityTest`：一段 12 次读文件的长任务对话（32,875 Token），第 2–4 层后降到 16,211 Token（省 51%，裁剪 6 处、折叠 3 处），并且：
-- 用户目标和约束、中途的决定、下一步计划原样保留；文件路径仍可见；最近的工具结果不动
-- 消息条数不变，每个工具调用都有结果、每个结果前面都有调用（紧急压缩同样成立）
+可用 `--harness-disable context.offload|snip|micro_compact|collapse|summary` 分层关闭。旧开关 `context.trim`、`context.fold` 和 `context.clearing` 仍可使用。`context_compacted` 事件和无界面 JSON 的 `context` 字段记录触发次数、处理条数和估算节省 Token。
 
 ### 会话记忆摘要（SessionMemoryCompactor）
 
@@ -38,7 +28,7 @@ ReAct、Plan 任务节点、Team 子 Agent、进程内 SDK 都经 `AgentLoop` �
 
 > 更正（2026-11-28）：之前这里写“异步、增量、并发一致性、多 Agent 隔离都还没做”是没读代码的错误判断。实际已经实现：
 
-- **异步提前准备**：上下文达到摘要阈值的 60% 时在后台线程生成摘要（`prepareIfNeeded`），达到阈值时直接用（`compactIfReady`），不阻塞模型请求
+- **异步提前准备**：上下文达到摘要阈值的 60% 时在后台线程生成摘要（`prepareIfNeeded`），达到阈值且预摘要仍有效时直接用（`compactIfReady`）
 - **增量更新**：已有摘要时只把新增片段（至少 4,000 Token）连同旧摘要交给模型更新，提示词要求保留仍有效的旧信息、删除已被否定的内容
 - **过期结果不覆盖新状态**：每次安排任务递增代数，完成回调只在代数没变时写入；`clear()` 递增代数并取消在跑的任务；应用前再核对“保留起点”那条消息还在原对话里，对话被别的层改写过就放弃快速路径
 - **隔离**：状态按对话列表本身区分（弱引用），不同 Agent、不同任务节点互不影响
@@ -73,9 +63,9 @@ ReAct、Plan 任务节点、Team 子 Agent、进程内 SDK 都经 `AgentLoop` �
 
 索引的 JSON 最多 1,400 字符，随摘要进入现有会话检查点。再次压缩时沿用相关文件、Skill 和待核实事项，已勾选的事项会被移除，计划状态从当前调度器重取。索引放不进 Token 预算时仍可采用普通摘要。项目规则留在 system prompt 中，最近的调用和对应结果保留原顺序。
 
-模型使用 `ConversationContext` 的只读消息视图。上下文压缩、恢复会话和移除旧图都会留下 `view_checkpoint`，保留此前已写入原始会话的记录。恢复时从当前项目重新生成系统提示词，历史里继承的是用户、模型和工具消息。
+模型使用 `ConversationContext` 的只读消息视图。Snip、Micro-Compact、摘要压缩、恢复会话和移除旧图会留下 `view_checkpoint`。Context Collapse 只在发请求时投影。恢复时从当前项目重新生成系统提示词，历史里继承的是用户、模型和工具消息。
 
-索引作为数据交给模型。需要细节时用 `read_file` 读取当前文件或落盘的输出，或用 `load_skill` 按当前信任设置加载 Skill。已经执行过的命令和写操作不会因上下文恢复而重放。历史清单仍需核实当前状态。该机制恢复可用线索，整个 Plan 或 Team 的进程重启续跑属于后续任务恢复。
+索引作为数据交给模型。需要细节时用 `read_file` 读取当前文件或落盘的输出，或用 `load_skill` 按当前信任设置加载 Skill。已经执行过的命令和写操作不会因上下文恢复而重放。历史清单仍需核实当前状态。Plan 或 Team 的进程重启续跑由执行图检查点负责。
 
 ## 5. 还没做的
 

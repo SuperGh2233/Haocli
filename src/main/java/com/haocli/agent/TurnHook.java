@@ -1,6 +1,7 @@
 package com.haocli.agent;
 
 import com.haocli.agent.event.AgentEvent;
+import com.haocli.llm.LlmClient;
 import com.haocli.tool.ToolRegistry.ToolExecutionResult;
 
 import java.util.List;
@@ -15,6 +16,18 @@ interface TurnHook {
 
     /** 发模型请求之前（检查预算之前）。可以往对话里追加消息或压缩对话。 */
     default void beforeModelRequest(Context context) {
+    }
+
+    /** Prepare the provider request, including any read-time view. */
+    default Request prepareRequest(Request request, Context context) {
+        return request;
+    }
+
+    record Request(List<LlmClient.Message> messages, List<LlmClient.Tool> tools,
+                   boolean toolsEnabled, boolean finalization) {
+        Request(List<LlmClient.Message> messages, List<LlmClient.Tool> tools, boolean toolsEnabled) {
+            this(messages, tools, toolsEnabled, false);
+        }
     }
 
     /**

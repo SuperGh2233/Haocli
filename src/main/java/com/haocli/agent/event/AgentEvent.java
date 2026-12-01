@@ -16,7 +16,7 @@ import com.haocli.tool.ToolStatus;
  */
 public sealed interface AgentEvent permits AgentEvent.TurnStarted, AgentEvent.ReasoningDelta,
         AgentEvent.TextDelta, AgentEvent.ModelRequestStarted, AgentEvent.ToolCallStarted, AgentEvent.ToolCallFinished, AgentEvent.ToolCallSkipped,
-        AgentEvent.Notice, AgentEvent.Usage, AgentEvent.ContextCompacted, AgentEvent.TurnFinished {
+        AgentEvent.Notice, AgentEvent.Usage, AgentEvent.ContextCompacted, AgentEvent.ToolsDeferred, AgentEvent.TurnFinished {
 
     /** 一轮的结束状态。 */
     enum TurnStatus {
@@ -95,18 +95,32 @@ public sealed interface AgentEvent permits AgentEvent.TurnStarted, AgentEvent.Re
     }
 
     /**
-     * 上下文处理策略第 2–5 层改动了对话（每次改动一条），供评测统计各层触发次数和节省的 Token。
+     * 上下文处理策略第 2–5 层调整了会话视图或本次请求。字段保留原名用于兼容。
      *
-     * @param trigger            {@code automatic}（请求前按阈值）或 {@code emergency}（模型报上下文超长）
-     * @param trimmed            第 2 层历史裁剪处理的条数
-     * @param folded             第 3 层局部折叠处理的条数
-     * @param clearedToolResults 第 4 层清理的旧工具结果条数
+     * @param trigger            策略名，或摘要的 {@code automatic} / {@code emergency}
+     * @param trimmed            第 2 层 Snip 移除的消息数
+     * @param folded             第 3 层 Micro-Compact 清理的结果数
+     * @param clearedToolResults 第 4 层 Context Collapse 投影中缩减的结果数
      * @param summarized         第 5 层是否做了摘要压缩
      * @param beforeTokens       压缩前本次请求的估算 Token
      * @param afterTokens        压缩后本次请求的估算 Token
      */
     record ContextCompacted(String trigger, int trimmed, int folded, int clearedToolResults, boolean summarized,
                             long beforeTokens, long afterTokens) implements AgentEvent {
+        public long savedTokens() {
+            return Math.max(0L, beforeTokens - afterTokens);
+        }
+    }
+
+    /**
+     * MCP 工具延迟加载生效后，工具定义占用的变化（已加载的工具数变化时才发）。
+     *
+     * @param deferred     可延迟的 MCP 工具总数
+     * @param loaded       其中已加载、随请求发送的个数
+     * @param beforeTokens 不延迟时工具定义的估算 Token
+     * @param afterTokens  延迟后实际发送的估算 Token（含 tool_search）
+     */
+    record ToolsDeferred(int deferred, int loaded, long beforeTokens, long afterTokens) implements AgentEvent {
         public long savedTokens() {
             return Math.max(0L, beforeTokens - afterTokens);
         }

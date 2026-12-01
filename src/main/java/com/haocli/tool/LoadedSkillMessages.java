@@ -98,6 +98,39 @@ public final class LoadedSkillMessages {
         return new Injection(rewritten, message.append("---").toString());
     }
 
+    /** 用户用 /skill use 手动加载的结果：message 非空表示可注入；否则 reason 说明为什么不能加载。 */
+    public record UserLoad(String message, String reason) {
+        public UserLoad {
+            message = message == null ? "" : message;
+            reason = reason == null ? "" : reason;
+        }
+    }
+
+    /**
+     * 用户手动加载一个 Skill（含 disable-model-invocation 的）。和模型加载共用同一套规则：
+     * 项目级 Skill 必须已被信任、正文已在历史里不重复注入、累计不超过预算。
+     */
+    public static UserLoad forUser(Skill skill, SkillRegistry registry, List<LlmClient.Message> history) {
+        if (skill == null || registry == null) {
+            return new UserLoad("", "Skill 系统未初始化");
+        }
+        if (!registry.isTrusted(skill)) {
+            return new UserLoad("", "项目级 Skill '" + skill.name() + "' 尚未信任，先执行 /skill trust " + skill.name());
+        }
+        if (activeSkills(history).contains(skill.name())) {
+            return new UserLoad("", "Skill '" + skill.name() + "' 的正文已经在当前上下文里");
+        }
+        String section = section(skill);
+        int used = injectedChars(history);
+        int budget = budgetChars();
+        if (used + section.length() > budget) {
+            return new UserLoad("", "已加载的 Skill 正文占用 " + used + "/" + budget
+                    + " 字符预算，放不下 '" + skill.name() + "'；先 /compact 或 /clear 释放上下文");
+        }
+        return new UserLoad(InternalUserMessages.SKILL_INJECTION_MARKER + "\n"
+                + "以下是用户手动加载的 Skill 指引，请按指引继续当前任务。\n\n" + section + "\n\n---", "");
+    }
+
     /** 历史里还留着正文的 Skill 名。 */
     static Set<String> activeSkills(List<LlmClient.Message> history) {
         Set<String> names = new LinkedHashSet<>();

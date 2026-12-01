@@ -44,6 +44,7 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -149,6 +150,69 @@ public class ToolRegistry {
     private volatile String currentProvider = "";
     private volatile String currentModel = "";
 
+    public static final String CONTEXT_SNIP_TOOL = "snip_context";
+    /** 主 Agent 派子 Agent 的工具；只在绑定了 {@link SubAgentLauncher} 的线程上出现在工具列表里。 */
+    public static final String SUB_AGENT_TOOL = "agent";
+    /** 加载延迟的 MCP 工具；只在 MCP 工具延迟加载生效时由 DeferredToolsHook 放进工具列表。 */
+    public static final String TOOL_SEARCH_TOOL = DeferredTools.TOOL_SEARCH;
+
+    /** 主 Agent 的一轮执行期间绑定在当前线程上，{@code agent} 工具通过它派子 Agent。 */
+    @FunctionalInterface
+    public interface SubAgentLauncher {
+        ToolOutput launch(String description, String prompt, boolean explore);
+
+        /** 按类型名启动：explore、general 或自定义类型。默认实现只认前两种。 */
+        default ToolOutput launch(String description, String prompt, String type) {
+            return launch(description, prompt, !AgentDefinitions.GENERAL.equals(type));
+        }
+
+        /**
+         * 并行批次把任务交给工具线程池之前调用（仍在父线程上）：返回的任务在池线程上执行时，要先把父线程的
+         * 线程绑定（启动器、外层预算）带过去，结束后恢复。默认不带。
+         */
+        default <T> Callable<T> propagate(Callable<T> task) {
+            return task;
+        }
+    }
+
+    /** 并行子 Agent 的总开关：{@code -Dhaocli.subagent.parallel=off} 退回全部串行。 */
+    static boolean parallelSubAgentsEnabled() {
+        return !"off".equalsIgnoreCase(System.getProperty("haocli.subagent.parallel", "on").trim());
+    }
+
+    private volatile AgentDefinitions agentDefinitions;
+
+    /**
+     * 自定义子 Agent 类型：第一次用到时读取并固定下来，会话内不热更新（类型索引在 {@code agent} 工具说明里，
+     * 说明变了会让提示缓存前缀失效）。换项目目录时重新读取。
+     */
+    public AgentDefinitions agentDefinitions() {
+        AgentDefinitions loaded = agentDefinitions;
+        if (loaded != null) {
+            return loaded;
+        }
+        synchronized (this) {
+            if (agentDefinitions == null) {
+                agentDefinitions = AgentDefinitions.enabled()
+                        ? AgentDefinitions.load(userHomeForAgents(), Path.of(projectPath))
+                        : AgentDefinitions.empty();
+            }
+            return agentDefinitions;
+        }
+    }
+
+    /** 测试和嵌入方直接指定类型。 */
+    public synchronized void setAgentDefinitions(AgentDefinitions definitions) {
+        this.agentDefinitions = definitions == null ? AgentDefinitions.empty() : definitions;
+    }
+
+    private static Path userHomeForAgents() {
+        String home = System.getProperty("user.home");
+        return home == null || home.isBlank() ? null : Path.of(home);
+    }
+
+    private final ThreadLocal<SubAgentLauncher> subAgentLauncher = new ThreadLocal<>();
+
     public ToolRegistry() {
         this(DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_TOOL_BATCH_TIMEOUT_SECONDS);
     }
@@ -170,6 +234,50 @@ public class ToolRegistry {
         registerMemoryTools();
         registerSkillTools();
         registerSnapshotTools();
+        tools.put(CONTEXT_SNIP_TOOL, new StatusTool(CONTEXT_SNIP_TOOL,
+                "Mark an old context message by its listed message_id when its information is no longer needed. "
+                        + "Preserve anything needed for the task or evidence. This only changes model context.",
+                createParameters(new Param("message_id", "string", "ID from the current snip catalog", true)),
+                args -> ToolOutput.text("Selection submitted. Only IDs in the current catalog can be removed.")));
+        tools.put(TOOL_SEARCH_TOOL, new StatusTool(TOOL_SEARCH_TOOL,
+                "Search and load deferred MCP tools. A tool listed here must be loaded before you call it; "
+                        + "loaded tools become callable from the next step. Use keywords, or "
+                        + "\"select:name1,name2\" to load exact names. After the context is summarized, tools you loaded "
+                        + "earlier are listed under \"tools\" in the recovery index and must be loaded again.",
+                createParameters(new Param("query", "string",
+                        "Keywords, or select:<tool names> to load exact tools", true)),
+                args -> toolSearch(args.get("query"))));
+        tools.put(SUB_AGENT_TOOL, new StatusTool(SUB_AGENT_TOOL,
+                "派一个子 Agent 独立完成一项任务，只把结论交回来，中间过程不进入当前对话。适合需要大量搜索、阅读才能回答的问题"
+                        + "（避免占满当前上下文），或能独立完成的子任务。子 Agent 看不到当前对话，prompt 要写清背景、目标、范围和要交回什么。"
+                        + "type=explore 只读（搜索、读文件、查资料，默认），type=general 可以修改（修改仍需同样的审批）。"
+                        + "子 Agent 不能再派子 Agent；一两步就能做完的事直接自己做。"
+                        + "同一轮里可以同时派出多个只读（explore 或只读的自定义类型）子 Agent 并行跑，任务要互不重叠；"
+                        + "可写的 general 一次只跑一个。",
+                createParameters(
+                        new Param("description", "string", "3 到 10 个字的任务简述，显示给用户", true),
+                        new Param("prompt", "string", "交给子 Agent 的完整任务说明：背景、目标、范围、要交回什么", true),
+                        new Param("type", "string", "explore（只读，默认）或 general（可以修改）", false)),
+                args -> {
+                    SubAgentLauncher launcher = subAgentLauncher.get();
+                    if (launcher == null) {
+                        return ToolOutput.failure("当前不能派子 Agent：只有主 Agent 可以派，子 Agent 不能再派子 Agent。");
+                    }
+                    String prompt = args.get("prompt");
+                    if (prompt == null || prompt.isBlank()) {
+                        return ToolOutput.failure("缺少 prompt：写清子 Agent 要做什么、交回什么。");
+                    }
+                    String type = args.get("type") == null || args.get("type").isBlank()
+                            ? "explore" : args.get("type").trim().toLowerCase(java.util.Locale.ROOT);
+                    if (!AgentDefinitions.EXPLORE.equals(type) && !AgentDefinitions.GENERAL.equals(type)
+                            && agentDefinitions().get(type) == null) {
+                        return ToolOutput.failure("type 只能是 explore、general"
+                                + (agentDefinitions().isEmpty() ? "" : "或已定义的类型（"
+                                + agentDefinitions().all().stream().map(AgentDefinitions.Definition::name)
+                                .collect(java.util.stream.Collectors.joining("、")) + "）") + "。");
+                    }
+                    return launcher.launch(args.get("description"), prompt, type);
+                }));
     }
 
     /**
@@ -177,6 +285,7 @@ public class ToolRegistry {
      */
     public void setProjectPath(String projectPath) {
         this.projectPath = projectPath;
+        this.agentDefinitions = null;
         this.pathGuard = new PathGuard(projectPath);
         this.lspManager.setProjectPath(projectPath);
         this.toolResultOffloader.setProjectRoot(Path.of(projectPath));
@@ -403,17 +512,20 @@ public class ToolRegistry {
                         if (parent != null) {
                             Files.createDirectories(parent);
                         }
-                        Files.writeString(safe, content);
-                        try {
-                            writeFileObserver.accept(path, new String[]{before, content});
-                        } catch (Exception ignored) {
-                            // observer 失败不能影响 write_file 主路径
-                        }
-                        runPostEditLspHook(path, safe);
-                        return ToolOutput.text("文件已写入: " + path);
                     } catch (IOException e) {
-                        return ToolOutput.unknown("无法确认文件是否完整写入: " + path);
+                        return ToolOutput.failure("写入文件失败: " + e.getMessage());
                     }
+                    ToolOutput writeProblem = writeContent(safe, content, path);
+                    if (writeProblem != null) {
+                        return writeProblem;
+                    }
+                    try {
+                        writeFileObserver.accept(path, new String[]{before, content});
+                    } catch (Exception ignored) {
+                        // observer 失败不能影响 write_file 主路径
+                    }
+                    runPostEditLspHook(path, safe);
+                    return ToolOutput.text("文件已写入: " + path);
                 }
         ));
 
@@ -484,10 +596,9 @@ public class ToolRegistry {
             ObjectNode write = mapper.createObjectNode().put("path", safe.toString())
                     .put("old_text", oldText).put("new_text", newText).put("replace_all", replaceAll);
             return invokeTool("edit_file", write, true, null, () -> {
-                try {
-                    Files.writeString(safe, after, StandardCharsets.UTF_8);
-                } catch (IOException e) {
-                    return ToolOutput.unknown("无法确认文件是否完整写入: " + path);
+                ToolOutput writeProblem = writeContent(safe, after, path);
+                if (writeProblem != null) {
+                    return writeProblem;
                 }
                 try {
                     writeFileObserver.accept(path, new String[]{before, after});
@@ -725,6 +836,9 @@ public class ToolRegistry {
                         "Skill '" + name + "' 未找到，可用 /skill list 查看可用 skill");
             }
             return ToolOutput.failure("Skill '" + name + "' 已被禁用，可用 /skill on " + name + " 启用");
+        }
+        if (skill.modelInvocationDisabled()) {
+            return ToolOutput.failure("Skill '" + name + "' 只允许用户手动加载（/skill use " + name + "），不能由模型调用。");
         }
         String file = args.get("file");
         if (file != null && !file.isBlank()) {
@@ -1146,10 +1260,51 @@ public class ToolRegistry {
      */
     public List<com.haocli.llm.LlmClient.Tool> getToolDefinitions() {
         return tools.values().stream()
+                .filter(t -> !CONTEXT_SNIP_TOOL.equals(t.name()))
+                .filter(t -> !TOOL_SEARCH_TOOL.equals(t.name()))
+                .filter(t -> !SUB_AGENT_TOOL.equals(t.name()) || subAgentLauncher.get() != null)
                 .filter(t -> exposedByGates(t.name()))
                 .sorted(Comparator.comparing(Tool::name))
-                .map(t -> new com.haocli.llm.LlmClient.Tool(t.name(), t.description(), t.parameters()))
+                .map(t -> new com.haocli.llm.LlmClient.Tool(t.name(), describe(t), t.parameters()))
                 .toList();
+    }
+
+    /** {@code agent} 的说明末尾追加自定义类型索引；其他工具原样。 */
+    private String describe(Tool tool) {
+        if (!SUB_AGENT_TOOL.equals(tool.name())) {
+            return tool.description();
+        }
+        String index = agentDefinitions().index();
+        return index.isEmpty() ? tool.description() : tool.description() + "\n" + index;
+    }
+
+    /**
+     * 绑定（或用 null 解除）当前线程的子 Agent 执行者，返回之前的绑定，调用方在 finally 里恢复。
+     * 只有绑定了的线程，工具列表里才有 {@code agent}：Plan 节点、Team 成员、SDK 和子 Agent 自己都看不到它，
+     * 硬调也会失败。
+     */
+    public SubAgentLauncher bindSubAgentLauncher(SubAgentLauncher launcher) {
+        SubAgentLauncher previous = subAgentLauncher.get();
+        if (launcher == null) {
+            subAgentLauncher.remove();
+        } else {
+            subAgentLauncher.set(launcher);
+        }
+        return previous;
+    }
+
+    /** 只读探索子 Agent 可用的内置工具（与可并行的只读工具同一份名单）。 */
+    public static Set<String> readOnlyBuiltinTools() {
+        return PARALLEL_SAFE_TOOLS;
+    }
+
+    /** Available to the request hook only when there is a scoped selection catalog. */
+    public com.haocli.llm.LlmClient.Tool contextSnipDefinition() {
+        Tool tool = tools.get(CONTEXT_SNIP_TOOL);
+        if (tool == null || !exposedByGates(CONTEXT_SNIP_TOOL)) {
+            return null;
+        }
+        return new com.haocli.llm.LlmClient.Tool(tool.name(), tool.description(), tool.parameters());
     }
 
     /**
@@ -1172,6 +1327,23 @@ public class ToolRegistry {
     /** 在链尾加一道检查。 */
     public void addGate(ToolGate gate) {
         gates.add(Objects.requireNonNull(gate, "gate"));
+    }
+
+    /** 只给 DeferredToolsHook 用：延迟加载生效时才放进请求；检查链把它隐藏时返回 null（此时不延迟）。 */
+    public com.haocli.llm.LlmClient.Tool toolSearchDefinition() {
+        Tool tool = tools.get(TOOL_SEARCH_TOOL);
+        if (tool == null || !exposedByGates(TOOL_SEARCH_TOOL)) {
+            return null;
+        }
+        return new com.haocli.llm.LlmClient.Tool(tool.name(), tool.description(), tool.parameters());
+    }
+
+    private ToolOutput toolSearch(String query) {
+        if (query == null || query.isBlank()) {
+            return ToolOutput.failure("缺少 query：写关键词，或用 select:工具名 精确加载。");
+        }
+        List<com.haocli.llm.LlmClient.Tool> deferred = DeferredTools.deferrableIn(getToolDefinitions());
+        return ToolOutput.text(DeferredTools.report(query, deferred, DeferredToolConfig.fromSystem().maxLoad()));
     }
 
     private boolean exposedByGates(String toolName) {
@@ -1760,16 +1932,62 @@ public class ToolRegistry {
         return results;
     }
 
+    /**
+     * 写文件并区分两种出错：文件打不开（目标是目录、没有权限、父路径不是目录）时一个字节都没动，
+     * 是明确的失败，模型可以换个做法；打开成功后写入或关闭出错，原内容可能已被截断或只写了一半，
+     * 结果未知，交给副作用保护登记待核实。成功返回 null。
+     */
+    static ToolOutput writeContent(Path target, String content, String displayPath) {
+        OutputStream out;
+        try {
+            out = Files.newOutputStream(target);
+        } catch (IOException e) {
+            return ToolOutput.failure("写入文件失败: " + e.getMessage());
+        }
+        try (out) {
+            out.write(content.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            return ToolOutput.unknown("无法确认文件是否完整写入: " + displayPath);
+        }
+        return null;
+    }
+
     /** 无副作用、可以和同类调用并行的内置工具；不在名单里的一律串行。 */
     static final Set<String> PARALLEL_SAFE_TOOLS = Set.of(
             "read_file", "list_dir", "glob_files", "grep_code", "search_code",
-            "web_search", "web_fetch", "load_skill");
+            "web_search", "web_fetch", "load_skill", CONTEXT_SNIP_TOOL, DeferredTools.TOOL_SEARCH);
 
     static boolean isParallelSafeTool(String toolName) {
         return toolName != null && PARALLEL_SAFE_TOOLS.contains(toolName);
     }
 
+    /** 这次 {@code agent} 调用能否并行：只有只读类型（explore 或只读的自定义类型），且当前线程绑定了启动器。 */
+    private boolean isParallelSubAgent(ToolInvocation invocation) {
+        if (!SUB_AGENT_TOOL.equals(invocation.name()) || !parallelSubAgentsEnabled()
+                || subAgentLauncher.get() == null) {
+            return false;
+        }
+        String type = AgentDefinitions.EXPLORE;
+        try {
+            JsonNode node = mapper.readTree(invocation.argumentsJson() == null ? "{}" : invocation.argumentsJson());
+            JsonNode raw = node == null ? null : node.get("type");
+            if (raw != null && raw.isTextual() && !raw.asText().isBlank()) {
+                type = raw.asText().trim().toLowerCase(java.util.Locale.ROOT);
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        if (AgentDefinitions.EXPLORE.equals(type)) {
+            return true;
+        }
+        AgentDefinitions.Definition definition = agentDefinitions().get(type);
+        return definition != null && definition.readOnly();
+    }
+
     private boolean isParallelSafeInvocation(ToolInvocation invocation) {
+        if (isParallelSubAgent(invocation)) {
+            return true;
+        }
         if (!isParallelSafeTool(invocation.name())) {
             return false;
         }
@@ -1819,6 +2037,8 @@ public class ToolRegistry {
 
     private List<ToolExecutionResult> executeInParallel(List<ToolInvocation> invocations, ToolStartGate startGate) {
         int parallelism = Math.min(invocations.size(), MAX_PARALLEL_TOOLS);
+        SubAgentLauncher launcher = subAgentLauncher.get();
+        boolean hasSubAgent = invocations.stream().anyMatch(i -> SUB_AGENT_TOOL.equals(i.name()));
         ExecutorService executor = Executors.newFixedThreadPool(parallelism, r -> {
             Thread thread = new Thread(r, "haocli-tool-executor");
             thread.setDaemon(true);
@@ -1827,18 +2047,23 @@ public class ToolRegistry {
 
         try {
             List<Callable<ToolExecutionResult>> tasks = invocations.stream()
-                    .<Callable<ToolExecutionResult>>map(invocation -> () -> {
-                        if (CancellationContext.isCancelled()) {
-                            return ToolExecutionResult.cancelled(invocation);
-                        }
-                        long startedAt = System.nanoTime();
-                        ToolOutput output = executeInvocation(invocation, startGate);
-                        return ToolExecutionResult.completed(invocation, output, elapsedMillis(startedAt));
+                    .<Callable<ToolExecutionResult>>map(invocation -> {
+                        Callable<ToolExecutionResult> task = () -> {
+                            if (CancellationContext.isCancelled()) {
+                                return ToolExecutionResult.cancelled(invocation);
+                            }
+                            long startedAt = System.nanoTime();
+                            ToolOutput output = executeInvocation(invocation, startGate);
+                            return ToolExecutionResult.completed(invocation, output, elapsedMillis(startedAt));
+                        };
+                        return launcher == null ? task : launcher.propagate(task);
                     })
                     .toList();
 
-            List<Future<ToolExecutionResult>> futures =
-                    executor.invokeAll(tasks, toolBatchTimeoutSeconds, TimeUnit.SECONDS);
+            // 子 Agent 要跑几十轮，不受整批工具的超时约束；它由自己的轮数上限和外层预算（含时间上限）兜底
+            List<Future<ToolExecutionResult>> futures = hasSubAgent
+                    ? executor.invokeAll(tasks)
+                    : executor.invokeAll(tasks, toolBatchTimeoutSeconds, TimeUnit.SECONDS);
 
             List<ToolExecutionResult> results = new ArrayList<>();
             for (int i = 0; i < futures.size(); i++) {
@@ -2196,7 +2421,8 @@ public class ToolRegistry {
     public synchronized void registerTool(Tool tool) {
         Objects.requireNonNull(tool, "tool");
         String name = tool.name();
-        if (name == null || name.isBlank() || name.startsWith("mcp__")) {
+        if (name == null || name.isBlank() || name.startsWith("mcp__") || CONTEXT_SNIP_TOOL.equals(name)
+                || SUB_AGENT_TOOL.equals(name) || TOOL_SEARCH_TOOL.equals(name)) {
             throw new IllegalArgumentException("invalid tool name: " + name);
         }
         Objects.requireNonNull(tool.parameters(), "parameters");

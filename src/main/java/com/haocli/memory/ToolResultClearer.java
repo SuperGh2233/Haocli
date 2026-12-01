@@ -119,7 +119,7 @@ public final class ToolResultClearer {
         return !config.excludedTools().contains(toolName.toLowerCase(Locale.ROOT));
     }
 
-    static String placeholder(String toolName, String originalContent) {
+    public static String placeholder(String toolName, String originalContent) {
         StringBuilder sb = new StringBuilder(PLACEHOLDER_PREFIX)
                 .append(" 工具 ").append(toolName)
                 .append(" 的这次输出（约 ").append(originalContent.length())
@@ -132,7 +132,7 @@ public final class ToolResultClearer {
         return sb.append("。").toString();
     }
 
-    static String offloadFile(String content) {
+    public static String offloadFile(String content) {
         Matcher matcher = OFFLOAD_FILE.matcher(content == null ? "" : content);
         return matcher.find() ? matcher.group(1) : null;
     }
