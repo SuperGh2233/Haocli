@@ -73,11 +73,13 @@ public class Agent {
         this.toolRegistry = toolRegistry;
         this.memoryManager = new MemoryManager(llmClient);
         this.autoCompactionManager = new AutoCompactionManager(llmClient,
-                new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()), null));
+                new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()), null,
+                        () -> toolRegistry.agentRegistry().describeForRecovery(6)));
         this.conversation = new ConversationContext("react", "agent", autoCompactionManager,
                 this::estimateToolsSchemaTokens);
         this.harness = HarnessFeatures.fromSystem();
         this.toolRegistry.setContextOffloadEnabled(harness.contextOffload());
+        this.toolRegistry.setCoordinatorMode(coordinatorFromSystem());
         this.loop = new AgentLoop(toolRegistry, conversation, DefaultTurnHooks.supplier(harness, toolRegistry));
         this.toolRegistry.setContextProfile(memoryManager.getContextProfile());
         this.toolRegistry.setCurrentModel(llmClient.getProviderName(), llmClient.getModelName());
@@ -394,13 +396,36 @@ public class Agent {
     private String subAgentSystemPrompt() {
         List<com.haocli.prompt.ContextBlock> shown = lastPromptBlocks;
         try {
-            return buildSystemPrompt("");
+            return buildBaseSystemPrompt("");
         } finally {
             lastPromptBlocks = shown;
         }
     }
 
+    /** 系统属性 haocli.coordinator=on 时启动就是协调者模式。 */
+    public static final String COORDINATOR_PROPERTY = "haocli.coordinator";
+
+    private static boolean coordinatorFromSystem() {
+        String value = System.getProperty(COORDINATOR_PROPERTY);
+        return value != null && java.util.Set.of("on", "true", "1", "yes").contains(value.trim().toLowerCase());
+    }
+
+    public boolean coordinatorMode() {
+        return toolRegistry.coordinatorMode();
+    }
+
+    /** 切换协调者模式并重建系统提示词（会让提示缓存前缀失效一次；记忆上下文在下一轮开始时补回）。 */
+    public void setCoordinatorMode(boolean on) {
+        if (toolRegistry.coordinatorMode() == on) return;
+        toolRegistry.setCoordinatorMode(on);
+        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt("")), "coordinator_mode");
+    }
+
     private String buildSystemPrompt(String memoryContext) {
+        return buildBaseSystemPrompt(memoryContext) + (toolRegistry.coordinatorMode() ? CoordinatorPrompt.TEXT : "");
+    }
+
+    private String buildBaseSystemPrompt(String memoryContext) {
         List<com.haocli.prompt.ContextBlock> blocks = promptAssembler.assembleBlocks(PromptMode.AGENT,
                 PromptContext.builder()
                         .projectMemoryContext(buildProjectMemoryContext())
@@ -432,10 +457,18 @@ public class Agent {
     /** 当前这轮用户输入（渐进加载排序用）；还没输入时为空。 */
     private String taskHint = "";
 
+    private boolean skillExposureRecorded;
+
     private String buildSkillIndex() {
         if (skillRegistry == null) return "";
         try {
-            return SkillIndexFormatter.format(skillRegistry.enabledSkills(), taskHint);
+            String index = SkillIndexFormatter.format(skillRegistry.enabledSkills(), taskHint);
+            if (!skillExposureRecorded && skillRegistry.stateStore() != null) {
+                skillExposureRecorded = true;
+                skillRegistry.stateStore().recordExposure(skillRegistry.enabledSkills().stream()
+                        .map(com.haocli.skill.Skill::name).filter(index::contains).toList());
+            }
+            return index;
         } catch (Exception e) {
             log.warn("Failed to build skill index", e);
             return "";
@@ -582,13 +615,31 @@ public class Agent {
                         ? "Session Memory 优先，完整摘要回退"
                         : "完整摘要（Session Memory 实验开关关闭）")
                 .append("\n");
+        if (conversation.summaryFailures() > 0) {
+            sb.append("  自动摘要熔断: 连续失败 ").append(conversation.summaryFailures()).append("/")
+                    .append(ConversationContext.SUMMARY_FAILURE_LIMIT)
+                    .append(conversation.summaryBreakerOpen() ? "，已暂停自动摘要（/compact 手动压缩成功后恢复）" : "")
+                    .append("\n");
+        }
         sb.append("  MCP resources 自动索引: ")
                 .append(profile.mcpResourceIndexEnabled() ? "开启" : "关闭（window 不足 32k）")
                 .append("\n");
         sb.append("  prompt cache: ").append(profile.promptCacheMode()).append("\n");
+        sb.append("  协调者模式: ").append(toolRegistry.coordinatorMode()
+                ? "开（主 Agent 只派活和只读，/coordinator off 关闭）" : "关（/coordinator on 开启）").append("\n");
         sb.append("  子 Agent: 同一轮最多并行 ").append(SubAgentRunner.maxParallel()).append(" 个只读子 Agent，自定义类型 ")
                 .append(toolRegistry.agentDefinitions().all().size()).append(" 个，后台运行中 ")
                 .append(toolRegistry.agentRegistry().activeBackground()).append(" 个（/agents 查看）\n");
+        long injectedRules = com.haocli.prompt.NestedProjectMemory.loadedPaths(conversation.messages()).stream()
+                .filter(path -> path.startsWith(com.haocli.prompt.ProjectRules.DIR + "/")).count();
+        sb.append("  路径规则: ").append(com.haocli.prompt.ProjectRules.count(Path.of(toolRegistry.getProjectPath())))
+                .append(" 个（").append(com.haocli.prompt.ProjectRules.DIR)
+                .append("/，读写匹配的文件时注入一次），本会话上下文里已有 ").append(injectedRules).append(" 个\n");
+        List<String> ruleWarnings = com.haocli.prompt.ProjectRules.warnings(Path.of(toolRegistry.getProjectPath()));
+        if (!ruleWarnings.isEmpty()) {
+            sb.append("  规则提示: ").append(ruleWarnings.size()).append(" 条（只提示，不影响加载）\n");
+            ruleWarnings.stream().limit(3).forEach(w -> sb.append("    - ").append(w).append("\n"));
+        }
         com.haocli.tool.DeferredToolConfig deferred = com.haocli.tool.DeferredToolConfig.fromSystem();
         sb.append("  MCP 工具延迟加载: ").append(deferred.enabled()
                 ? "开启（工具定义超过输入预算 " + deferred.enablePercent() + "% 时生效，生效后用 tool_search 加载）"

@@ -125,7 +125,7 @@ class UnifiedKernelTest {
         List<Class<?>> none = DefaultTurnHooks.create(HarnessFeatures.parse("context,lsp"), registry(dir))
                 .stream().<Class<?>>map(Object::getClass).toList();
         assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class, NestedMemoryHook.class,
-                        AgentNotificationHook.class), none,
+                        ToolRoutingHook.class, AgentNotificationHook.class), none,
                 "消融开关仍然生效；子目录规则和子 Agent 通知是能力类模块，不参与消融");
     }
 

@@ -565,4 +565,23 @@ class CliCommandParserTest {
         assertEquals(CliCommandParser.CommandType.MEMORY_SAVE, command.type());
         assertEquals("--force 项目使用 Java 21", command.payload());
     }
+
+    @Test
+    void parsesCoordinatorCommand() {
+        var status = CliCommandParser.parse("/coordinator");
+        var on = CliCommandParser.parse("/coordinator ON");
+        assertEquals(CliCommandParser.CommandType.COORDINATOR, status.type());
+        assertEquals("", status.payload());
+        assertEquals(CliCommandParser.CommandType.COORDINATOR, on.type());
+        assertEquals("on", on.payload());
+    }
+
+    @Test
+    void parsesSkillConfigCommand() {
+        var show = CliCommandParser.parse("/skill config deploy");
+        var set = CliCommandParser.parse("/skill config deploy env=staging");
+        assertEquals(CliCommandParser.CommandType.SKILL_CONFIG, show.type());
+        assertEquals("deploy", show.payload());
+        assertEquals("deploy env=staging", set.payload());
+    }
 }

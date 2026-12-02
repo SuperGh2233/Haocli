@@ -55,8 +55,10 @@ final class CliCommandParser {
         SKILL_RELOAD,
         SKILL_TRUST,
         SKILL_USE,
+        SKILL_CONFIG,
         AGENTS_LIST,
         AGENTS_STOP,
+        COORDINATOR,
         BETTER_HARNESS,
         CONFIG,
         EXPORT,
@@ -305,6 +307,14 @@ final class CliCommandParser {
             return new ParsedCommand(CommandType.AGENTS_STOP, trimmed.substring(13).trim());
         }
 
+        if (trimmed.equalsIgnoreCase("/coordinator")) {
+            return new ParsedCommand(CommandType.COORDINATOR, "");
+        }
+
+        if (trimmed.regionMatches(true, 0, "/coordinator ", 0, 13)) {
+            return new ParsedCommand(CommandType.COORDINATOR, trimmed.substring(13).trim().toLowerCase());
+        }
+
         if (trimmed.equalsIgnoreCase("/agents")) {
             return new ParsedCommand(CommandType.AGENTS_LIST, null);
         }
@@ -327,6 +337,14 @@ final class CliCommandParser {
 
         if (trimmed.regionMatches(true, 0, "/skill off ", 0, 11)) {
             return new ParsedCommand(CommandType.SKILL_OFF, trimmed.substring(11).trim());
+        }
+
+        if (trimmed.equalsIgnoreCase("/skill config")) {
+            return new ParsedCommand(CommandType.SKILL_CONFIG, "");
+        }
+
+        if (trimmed.regionMatches(true, 0, "/skill config ", 0, 14)) {
+            return new ParsedCommand(CommandType.SKILL_CONFIG, trimmed.substring(14).trim());
         }
 
         if (trimmed.regionMatches(true, 0, "/skill use ", 0, 11)) {

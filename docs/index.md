@@ -7,6 +7,7 @@
 | [架构收敛路线](plans/active/HAO-ARCHITECTURE-ROADMAP.md) | active | 2026-11-28 冲刺完成项、未完成项和下一步 |
 | [可恢复 Harness 审计与升级](plans/active/PLAN-20261128-recoverable-harness.md) | active | 六个模块的代码审计、后续顺序与 P0 经验记忆验收 |
 | [完整说明（原 README）](guide.md) | active | 配置、全部命令和工具、各期功能与演进历程；首页 README 只放概览 |
+| [参考文档差距审计与后续开发方案](plans/active/PLAN-20261202-reference-docs-audit.md) | draft | 对照 `docs/cankao/` 四篇参考文档与现有代码的差距清单，以及阶段 A–F 的开发顺序（待确认优先级） |
 | [后续路线：可嵌入的 Agent 运行时](plans/active/PLAN-20261126-runtime-roadmap.md) | active | 当前主线：P0 → 契约 → 统一执行 → 目标循环 → 安全 → 拆 Main → 上下文 → 拆模块 → 收尾 |
 | [ADR-0001 架构边界](adr/ADR-0001-architecture-boundaries.md) | accepted | 4 个模块、只做显式注册、包名不改 |
 | [ADR-0002 结果语义](adr/ADR-0002-result-semantics.md) | accepted | 工具状态自己报告；执行状态和目标状态分开；Runtime API 失败改发 `turn.failed` |

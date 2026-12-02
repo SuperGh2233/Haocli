@@ -120,6 +120,34 @@ class MemoryConflictTest {
         assertEquals(1, longTerm.size());
     }
 
+    @Test
+    void replaceWithRevisionIsRejectedWhenTheEntryChangedAfterItWasRead() {
+        String oldId = manager.storeFact("项目使用 Java 17").entry().getId();
+        MemoryWriteResult conflict = manager.storeFact("项目使用 Java 21");
+        String ref = oldId + "@" + LongTermMemory.revisionOf(longTerm.retrieve(oldId).orElseThrow());
+        assertTrue(conflict.describe().contains("replace_id=" + ref), conflict.describe());
+
+        // 别的会话刚把它改成了 Java 18
+        longTerm.write(fact(oldId, "项目使用 Java 18", PROJECT_A), oldId, true, "/repo/a");
+        MemoryWriteResult stale = manager.storeFact("项目使用 Java 21", "project", ref, false);
+
+        assertEquals(MemoryWriteResult.Status.REPLACE_TARGET_CHANGED, stale.status());
+        assertFalse(stale.written());
+        assertTrue(stale.describe().contains("项目使用 Java 18"), stale.describe());
+        assertTrue(longTerm.retrieve(oldId).orElseThrow().getContent().contains("Java 18"), "对方的修改没有被覆盖");
+
+        String fresh = oldId + "@" + LongTermMemory.revisionOf(longTerm.retrieve(oldId).orElseThrow());
+        assertEquals(MemoryWriteResult.Status.REPLACED,
+                manager.storeFact("项目使用 Java 21", "project", fresh, false).status());
+    }
+
+    @Test
+    void plainReplaceIdKeepsWorkingWithoutARevision() {
+        String oldId = manager.storeFact("项目使用 Java 17").entry().getId();
+        assertEquals(MemoryWriteResult.Status.REPLACED,
+                manager.storeFact("项目使用 Java 21", "project", oldId, false).status());
+    }
+
     private static MemoryEntry fact(String id, String content, Map<String, String> metadata) {
         return new MemoryEntry(id, content, MemoryEntry.MemoryType.FACT, metadata, MemoryEntry.estimateTokens(content));
     }

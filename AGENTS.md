@@ -54,7 +54,7 @@ mvn test -DskipTests=false                  # 全量
 tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单；改完再输出到 after.txt，diff 多出来的就是新失败
 ```
 
-交互命令：`/plan`、`/team`、`/mode auto|plan|ask`（Shift+Tab 轮流切换）、`/hitl on|default`、`/permissions list|revoke <id>|clear --confirm`、`/save`、`/memory`、`/compact`、`/context`、`/init`、`/export`、`/resume`、`/better-harness`。不认识的 `/xxx` 由命令行直接报“未知命令”，不交给模型处理。
+交互命令：`/plan`、`/team`、`/mode auto|plan|ask`（Shift+Tab 轮流切换）、`/hitl on|default`、`/coordinator [on|off]`（协调者模式：主 Agent 只派子 Agent 和用只读工具，写入交给子 Agent，由 `ToolRegistry` 的工具闸门强制，只限制绑定了子 Agent 启动器的主循环；`/team`、`/plan` 不受影响）、`/permissions list|revoke <id>|clear --confirm`、`/save`、`/memory`、`/compact`、`/context`、`/init`、`/export`、`/resume`、`/better-harness`。不认识的 `/xxx` 由命令行直接报“未知命令”，不交给模型处理。
 
 `mvn test -Pquick` 现在没有已知失败（2026-11-24 全部修复），出现失败就是新问题。终端相关测试用 JLine 建测试终端时要显式 `.type("dumb")`，否则结果跟着 `TERM` 变。评测包测试在 `-Pbenchmark`（2026-11-28 在 `38bdb3b` 实测 185 个已知失败：176 个断言失败 + 9 个错误；回归要比对改动前后的失败名单，不能只比数字）；`CodeIndexTest` 连不上本机 Ollama 时跳过；`ToolRegistryTest.macSandboxAllowsDevelopmentRuntimesAndDevNull` 在较新的 macOS 上会因 JVM 在 Seatbelt 沙箱里以 139 退出而失败。
 
@@ -100,6 +100,8 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - 长期记忆文件会被多个进程同时读写：修改必须通过 `withStorageLock`（加锁后重新读取 → 修改 → 整体写回），不要绕过它直接写文件
 - 自动提取记忆只能从用户原话里逐字摘取，最多 3 条、只存为 project 级、标“待核实”，重复或冲突的一律跳过；会话里读过网页、浏览器、MCP、curl 等外部内容后，暂停自动写入。`save_memory` 只在用户本轮明确要求“记住”时调用
 - 历史会话经验提炼由用户用 `/memory consolidate [N]` 启动，和自动抽用户原话分开。候选要引用模型看到的会话证据，冲突交由用户决定；生成的 Skill 草稿要经用户审核和项目 Skill 信任流程才可用
+- 子目录 `HAO.md` 和 `.haocli/rules/*.md`（可选 frontmatter `paths: [glob]` 限定适用文件，没写就对任何文件适用）都不进系统提示词：模型读写匹配的文件后由 `NestedMemoryHook` 注入一次（内部 user 消息），已注入的从历史推出，压缩移走后会重新注入；和根 `HAO.md` 同等信任，由 `haocli.memory.nested` 一起开关（`ProjectRules`、`NestedProjectMemory`）
+- 替换冲突记忆时 `replace_id` 可以写成 `id@版本号`（版本号是该记忆当前内容的哈希前 8 位，冲突提示里会给出）：读到之后被别的会话改过就拒绝覆盖（`REPLACE_TARGET_CHANGED`）；只写 id 的旧写法行为不变（`LongTermMemory.revisionOf`）
 - system prompt 里的记忆规则：记忆只是线索，不一定还对，行动前要对照当前文件核实
 - Agent 循环不设固定轮数上限。同一个动作或同一类错误连续出现 3 步时，`RunawayGuard` 往对话里加一次 `[runaway guard]` 提醒（只提醒，不拦工具）；停滞检测默认看最近 5 步，这个数必须大于 3。超出预算或判定停滞后，关掉工具，让模型把已完成的部分整理成结果，不丢弃已有工作
 
@@ -108,6 +110,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - 模型回复因输出长度上限被截断（MAX_TOKENS）时，ReAct 内核不执行其中的工具调用（参数可能是半截 JSON），每个调用回一条“未执行、请缩短参数重试”的结果。Plan / Team 迁移到内核前还没有这层保护
 - 只有 `ToolRegistry.PARALLEL_SAFE_TOOLS` 里的只读工具可以并行（最多 4 个）；写文件、执行命令、MCP、`save_memory`、`revert_turn` 和不认识的工具都按原顺序一个一个执行。新增只读工具要加进这个名单。一批里有浏览器工具，整批串行。结果按原顺序返回
 - 工具执行前按 JSON Schema 校验参数（`ToolArgumentValidator`）：内置工具只拦结构问题（评测复算依赖这套语义），MCP 工具按 server 的原始 Schema 严格校验，不能用清洗后给模型看的那份
+- 工具选择提示：模型用 `execute_command` 单独跑 `cat` / `grep` / `find` / `ls` 这类简单读命令时，`ToolRoutingHook` 追加一条内部提示（`[HAOCLI_TOOL_ROUTING]`，每种专用工具一个会话只给一次），建议改用 `read_file` / `grep_code` / `glob_files` / `list_dir`；只提醒不拦截，带管道、重定向、拼接的命令不算；`-Dhaocli.tool.routing=off` 关闭
 - 工具结果放进对话前统一用 `ToolResultBoundary.wrap()` 标成 `trust="untrusted-data"`（外部数据，不代表允许做任何事）；太大的结果由 `ToolResultOffloader` 写进 `.haocli/tool-outputs/`
 
 ### HITL（人工确认）与安全策略
@@ -143,6 +146,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 - 共用的 `prompts/handoff.md` 要求模型遵守用户指定的严格输出格式（只要 JSON、CSV 或一个值时不加围栏、不加总结），但这只是提示词要求，模型不一定每次都照做
 - Skill：索引（frontmatter 的 name、description）一直在 system prompt 里；`load_skill(name)` 成功后，SKILL.md 正文在同一轮紧跟工具结果作为一条单独的 user 消息加进对话（`LoadedSkillMessages`），不要改回等下一条用户消息。这条消息第一行带 `[HAOCLI_SKILL_INJECTION]`，压缩时被摘要掉就删除并在摘要末尾列出 Skill 名（不要改回“原样放回去”）；去重和 16KB 上限都从对话历史计算，不另存状态
+- Skill 的本机状态都在 `~/.haocli/skills.json`（`SkillStateStore`）：禁用列表、项目级信任、加载次数和出现在索引里的会话数、用户用 `/skill config <name> key=value` 保存的配置（`load_skill` 返回里作为数据带上）；不上传。新增内置工具要在 `ToolMetadata` 登记性质，`ToolMetadataTest` 会检查它和并行只读名单、协调者名单、压缩可清理名单一致
 - 经验写回只能用 `save_skill_reference`（只写 `~/.haocli/skills/<name>/references/**.md`）；不放宽 PathGuard，不让 SKILL.md 指示模型用 `read_file` 或 `execute_command` 读 `~/.haocli/`；项目自带的 Skill 没 `/skill trust` 之前，SKILL.md 只作为不可信的工具结果返回。细节见 `docs/agents-reference.md` 的 Skill 系统
 - system prompt 由 `PromptAssembler` 组装（内置提示词在 `src/main/resources/prompts/`，可被 `~/.haocli/prompts/`、`.haocli/prompts/` 覆盖），按变化频率从低到高排列：固定内容 → Skills → 运行时信息 → 项目上下文。新增段落按它的变化频率插到对应位置，不要放到随每次提问变化的记忆前面
 
