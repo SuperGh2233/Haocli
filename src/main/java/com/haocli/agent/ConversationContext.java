@@ -190,12 +190,45 @@ final class ConversationContext {
         compaction.prepareSessionSummary(messages, remainingInputBudget);
     }
 
+    /** 自动摘要连续失败这么多次就停止自动尝试，避免每次请求都白花一次模型调用。 */
+    static final int SUMMARY_FAILURE_LIMIT = 3;
+    private int summaryFailures;
+    private boolean summarizing;
+
+    /** 自动摘要已熔断：连续失败达到上限。手动 /compact 成功或任何一次摘要成功后恢复。 */
+    boolean summaryBreakerOpen() {
+        return summaryFailures >= SUMMARY_FAILURE_LIMIT;
+    }
+
+    int summaryFailures() {
+        return summaryFailures;
+    }
+
+    /**
+     * 为本次请求做摘要。同一会话里不会嵌套进行；自动触发（{@code force=false}）在熔断后直接返回 false，
+     * 上下文溢出后的紧急摘要（{@code force=true}）不受熔断限制，因为不摘要就发不出请求。
+     */
     boolean summarizeForRequest(int remainingInputBudget, boolean force) {
-        int beforeMessages = messages.size();
-        long beforeTokens = estimateRequestTokens();
-        if (!compaction.summarizeForRequest(messages, remainingInputBudget, force)) {
+        if (summarizing || (!force && summaryBreakerOpen())) {
             return false;
         }
+        int beforeMessages = messages.size();
+        long beforeTokens = estimateRequestTokens();
+        summarizing = true;
+        boolean compacted;
+        try {
+            compacted = compaction.summarizeForRequest(messages, remainingInputBudget, force);
+        } catch (RuntimeException e) {
+            if (!force) summaryFailures++;
+            throw e;
+        } finally {
+            summarizing = false;
+        }
+        if (!compacted) {
+            if (!force) summaryFailures++;
+            return false;
+        }
+        summaryFailures = 0;
         recordContextChange(force ? "emergency:full_summary" : "automatic:full_summary",
                 beforeMessages, beforeTokens);
         return true;
@@ -207,6 +240,7 @@ final class ConversationContext {
         long beforeTokens = estimateRequestTokens();
         AutoCompactionManager.Result result = compaction.compactNow(messages);
         if (result.compacted()) {
+            summaryFailures = 0;
             recordCompaction("manual", beforeMessages, beforeTokens);
             recordViewCheckpoint("manual_compaction", Map.of());
         }

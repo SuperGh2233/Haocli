@@ -96,6 +96,9 @@ final class ContextCompactionHook implements TurnHook {
                     context.notice("📦 已摘要早期对话，保留当前任务和最近工具调用。");
                     source = conversation.messages();
                     projection = collapse(source, context, budget, emergencyProjection);
+                } else if (conversation.summaryFailures() == ConversationContext.SUMMARY_FAILURE_LIMIT) {
+                    context.notice("⚠️ 自动摘要连续失败 " + ConversationContext.SUMMARY_FAILURE_LIMIT
+                            + " 次，已暂停自动摘要；可用 /compact 手动压缩（成功后恢复）。");
                 }
             }
         }

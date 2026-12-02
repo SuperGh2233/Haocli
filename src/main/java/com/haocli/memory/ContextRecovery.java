@@ -42,8 +42,14 @@ public final class ContextRecovery {
     /** Supplied by the active Plan or Team execution at the moment a summary is applied. */
     public record Plan(String currentTask, List<String> pendingTasks) { }
 
-    public record Scope(Supplier<Path> projectRoot, Supplier<Plan> activePlan) {
+    /** {@code subAgents} 可以为 null：每条是一行子 Agent 状态说明，由主 Agent 在压缩时现取，不依赖模型回忆。 */
+    public record Scope(Supplier<Path> projectRoot, Supplier<Plan> activePlan,
+                        Supplier<List<String>> subAgents) {
         static final Scope EMPTY = new Scope(() -> null, () -> null);
+
+        public Scope(Supplier<Path> projectRoot, Supplier<Plan> activePlan) {
+            this(projectRoot, activePlan, null);
+        }
     }
 
     private ContextRecovery() { }
@@ -119,6 +125,9 @@ public final class ContextRecovery {
                         .filter(java.util.Objects::nonNull).limit(3).toList());
             }
         }
+        List<String> agents = scope.subAgents() == null ? List.of() : scope.subAgents().get();
+        add(data, "subAgents", agents.stream().map(ContextRecovery::shortText)
+                .filter(java.util.Objects::nonNull).limit(MAX_REFS_PER_KIND + 1).toList());
         add(data, "files", recent(files));
         add(data, "skills", recent(skills));
         add(data, "tools", recent(tools));
@@ -265,7 +274,8 @@ public final class ContextRecovery {
 
     /** 被摘要移出的子目录规则文件：相对项目根、以 HAO.md 结尾，不含 .. 和控制字符。 */
     private static String memoryPath(String path) {
-        return path != null && path.length() <= MAX_REFERENCE_CHARS && path.endsWith("HAO.md")
+        return path != null && path.length() <= MAX_REFERENCE_CHARS
+                && (path.endsWith("HAO.md") || path.startsWith(".haocli/rules/") && path.endsWith(".md"))
                 && !path.startsWith("/") && !path.contains("..") && path.chars().noneMatch(Character::isISOControl)
                 ? path : null;
     }

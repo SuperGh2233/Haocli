@@ -53,13 +53,13 @@ class HarnessFeaturesTest {
     void assemblyOnlyCreatesHooksForEnabledModules() {
         var registry = new com.haocli.tool.ToolRegistry();
         assertEquals(List.of(LspDiagnosticsHook.class, ContextCompactionHook.class, ResourceFailureHook.class,
-                        SkillInjectionHook.class, NestedMemoryHook.class, AgentNotificationHook.class,
+                        SkillInjectionHook.class, NestedMemoryHook.class, ToolRoutingHook.class, AgentNotificationHook.class,
                         RunawayReminderHook.class),
                 DefaultTurnHooks.create(HarnessFeatures.ALL_ON, registry).stream().map(Object::getClass).toList());
 
         var none = DefaultTurnHooks.create(HarnessFeatures.parse("context,lsp"), registry);
         assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class, NestedMemoryHook.class,
-                        AgentNotificationHook.class),
+                        ToolRoutingHook.class, AgentNotificationHook.class),
                 none.stream().map(Object::getClass).toList(), "能力类模块不参与消融");
     }
 }

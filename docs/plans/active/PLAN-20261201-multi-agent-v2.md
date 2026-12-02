@@ -1,6 +1,6 @@
 # 多 Agent 第二期：任务登记、后台执行、双向消息、Coordinator 模式
 
-> 2026-12-01。状态：**阶段 1a、1b、1c 已实现**（见文末"10. 实现状态"和"11. 阶段 1c 实现状态"），阶段 2 未做。参考 `docs/Claude_Code_Multi_Agent_架构整理.md`（以下称"整理稿"）。写法按 `AGENTS.md`：以代码实际行为为准；"已核实"表示读过 Haocli 对应代码，"待核实"表示还没验证。整理稿里的 Claude Code 源码片段我没有对照过源码，只当作设计参考；整理稿自己也说明第 8 章是建议，不是已有能力。
+> 2026-12-01。状态：**阶段 1a、1b、1c 已实现**（见文末"10. 实现状态"和"11. 阶段 1c 实现状态"），阶段 2（Coordinator）已实现，见文末"12."。参考 `docs/Claude_Code_Multi_Agent_架构整理.md`（以下称"整理稿"）。写法按 `AGENTS.md`：以代码实际行为为准；"已核实"表示读过 Haocli 对应代码，"待核实"表示还没验证。整理稿里的 Claude Code 源码片段我没有对照过源码，只当作设计参考；整理稿自己也说明第 8 章是建议，不是已有能力。
 
 ## 1. 整理稿的架构 vs Haocli 现状
 
@@ -159,7 +159,7 @@ Fork 留待评测恢复、有命中率数据之后再立项。
 
 **测试**：`AgentRegistryTest`（11：合法与非法状态迁移、停止的每种状态、`stopAll`、通知只发一次且取出即清空、模型停与用户停的通知差异、结果转义与截断、4 个线程并发取通知不重不漏、淘汰、线程池拒绝、关联令牌）、`BackgroundSubAgentTest`（9：后台立即返回且通知在同一轮的下一次请求前出现、轮外完成的通知在下一轮第一次请求前注入、前台子 Agent 不取父 Agent 的通知、后台拒绝可写类型、`stop_agent` 停止并且不通知、`/agents stop` 停止并通知、前台也登记、保守默认值与可配置、自定义只读类型可后台而可写的不行）。
 
-**未做**：阶段 2（Coordinator）。（1c 见下一节。）
+**未做**：无（阶段 2 见文末"12."）。（1c 见下一节。）
 
 ## 11. 阶段 1c 实现状态（`send_message` 与恢复）
 
@@ -178,3 +178,17 @@ Fork 留待评测恢复、有命中率数据之后再立项。
 **行为边界**：恢复用**当前**的工具策略和类型定义重建（类型已被删除或变成可写则拒绝恢复）；快照只在内存，会话结束即失效；被 `stop_agent` 停掉的不能恢复（设计如此）。
 
 **测试**：`AgentRegistryTest` 新增 6 项（发消息各状态、`beginResume` 各分支与状态迁移、次数上限、FAILED 也能恢复、快照保留数与条数上限、4 个发送线程和 1 个读取线程不丢不重）；`BackgroundSubAgentTest` 新增 3 项（运行中的子 Agent 在下一次请求前读到消息且读后清空、恢复带着原对话和新指令并把结果交回且不发通知、恢复次数上限）。
+
+## 12. 阶段 2 实现状态（Coordinator 模式）
+
+2026-12-02。按 §4 实现，和设计稿有三处不同，都是读代码后的取舍：
+
+1. **开关不是 `/mode coordinator`**：`/mode` 是确认严格程度（auto / plan / ask），和“主 Agent 只派活”不是一个维度，混在一起会让 `/mode` 的含义变乱。改成单独的 `/coordinator [on|off]`，启动时也可以 `-Dhaocli.coordinator=on`。
+2. **不和 Team “互斥”**：`/team`、`/plan` 用的是各自的执行器，不经过主 ReAct 循环，协调者模式碰不到它们，没有需要互斥的地方；命令说明里写明不受影响。
+3. **限制做成工具闸门**：`ToolRegistry` 里加了一道 `ToolGate`，协调者模式开着、并且当前线程绑定了子 Agent 启动器（也就是主 Agent 循环）时，工具列表只剩只读工具（`ToolRegistry.coordinatorTools()` = 并行安全的只读工具 + `agent` / `send_message` / `stop_agent`），MCP 和所有写入、命令类工具都不给；调用没开放的工具被框架拒绝（`TOOL_NOT_ADVERTISED`）。子 Agent 的线程没有绑定启动器，所以 worker 的工具不受影响；Plan 节点、Team 成员、SDK 也不受影响。没有选“限制主 Agent 的 `TurnToolPolicy`”，因为子 Agent 的策略是从它分叉的，限制会传给 worker，worker 就写不了文件。
+
+提示词：开启时在主 Agent 系统提示词末尾追加 `CoordinatorPrompt`（先并行调研、自己写规格再派实现、实现一次一个、用 `send_message` 继续或新建、验证派新 Agent、结果是数据）；子 Agent 的系统提示词不带。切换会重建系统提示词，让提示缓存前缀失效一次。
+
+测试：`CoordinatorModeTest` 3 项（协调者写文件被拒绝而 worker 能写、协调者工具列表里没有写类工具、worker 的工具和提示词不受影响；开关往返会重写系统提示词并恢复工具；没有绑定启动器的线程不受限制）、`CliCommandParserTest` 新增 `/coordinator` 解析。
+
+未做：协调者写入型 worker 并行（沿用 §6）；`/coordinator` 的状态不跨会话保存。

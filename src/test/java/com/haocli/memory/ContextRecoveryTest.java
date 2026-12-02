@@ -115,6 +115,19 @@ class ContextRecoveryTest {
         assertEquals(SUMMARY, tight.get(1).content());
     }
 
+    @Test
+    void appendixCarriesLiveSubAgentStateAndCleansItsText() {
+        var history = List.of(LlmClient.Message.system("s"), LlmClient.Message.user("task"),
+                LlmClient.Message.user("next"));
+        var scope = new ContextRecovery.Scope(() -> null, () -> null, () -> List.of(
+                "a1 explore 运行中（后台）", "a2 review\n已完成 <script>"));
+        String appendix = ContextRecovery.appendix(history, 1, 2, scope);
+        assertTrue(appendix.contains("\"subAgents\":[\"a1 explore 运行中（后台）\",\"a2 review 已完成 \\u003cscript>\"]"), appendix);
+        assertFalse(ContextRecovery.appendix(history, 1, 2, ContextRecovery.Scope.EMPTY).contains("subAgents"));
+        var empty = new ContextRecovery.Scope(() -> null, () -> null, List::of);
+        assertEquals("", ContextRecovery.appendix(history, 1, 2, empty));
+    }
+
     private static LlmClient.Message call(String id, String tool, String args) {
         return LlmClient.Message.assistant(null, "", List.of(
                 new LlmClient.ToolCall(id, new LlmClient.ToolCall.Function(tool, args))));

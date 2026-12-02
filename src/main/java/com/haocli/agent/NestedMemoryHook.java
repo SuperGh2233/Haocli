@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haocli.llm.LlmClient;
 import com.haocli.prompt.NestedProjectMemory;
+import com.haocli.prompt.ProjectRules;
 import com.haocli.tool.ToolRegistry;
 import com.haocli.tool.ToolRegistry.ToolExecutionResult;
 
@@ -35,7 +36,9 @@ final class NestedMemoryHook implements TurnHook {
             if (!result.successful() || !FILE_TOOLS.contains(result.name())) continue;
             Path touched = touchedFile(root, result.argumentsJson());
             if (touched == null) continue;
-            for (Path memory : NestedProjectMemory.candidates(root, touched)) {
+            List<Path> found = new ArrayList<>(NestedProjectMemory.candidates(root, touched));
+            found.addAll(ProjectRules.matching(root, touched));
+            for (Path memory : found) {
                 if (!candidates.contains(memory)) candidates.add(memory);
             }
         }

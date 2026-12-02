@@ -133,6 +133,28 @@ class AgentRegistryTest {
     }
 
     @Test
+    void recoveryDescriptionListsActiveFirstAndMentionsUnreadNotifications() {
+        var registry = new AgentRegistry();
+        var done = register(registry, "old", true);
+        done.markRunning();
+        finish(done, Status.COMPLETED, "结论");
+        registry.drainNotifications();
+        var running = register(registry, "run", true);
+        running.markRunning();
+        var later = register(registry, "late", true);
+        later.markRunning();
+        finish(later, Status.COMPLETED, "后来的结论");
+
+        List<String> lines = registry.describeForRecovery(10);
+        assertTrue(lines.get(0).contains("1 条子 Agent 完成通知"), lines.toString());
+        assertTrue(lines.get(1).startsWith("run explore 运行中（后台）"), lines.toString());
+        assertTrue(lines.get(2).startsWith("late "), "已结束的按最近的在前: " + lines);
+        assertTrue(lines.get(3).startsWith("old "), lines.toString());
+        assertEquals(2, registry.describeForRecovery(2).size(), "条数受 limit 限制");
+        assertTrue(lines.stream().noneMatch(l -> l.contains("结论")), "结果正文不进恢复说明");
+    }
+
+    @Test
     void stoppedByModelIsQuietButStoppedByUserNotifies() {
         var registry = new AgentRegistry();
         var byModel = register(registry, "m", true);

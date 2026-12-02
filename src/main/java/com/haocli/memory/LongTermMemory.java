@@ -95,14 +95,35 @@ public class LongTermMemory implements Memory {
         return withStorageLock(() -> writeLocked(entry, replaceId, allowConflict, projectKey));
     }
 
+    /**
+     * 一条记忆当前内容的版本号（内容 SHA-256 的前 8 位十六进制）。替换时可以写成 {@code id@版本号}，
+     * 版本号对不上说明读到它之后被别人改过，拒绝替换。不写版本号（旧写法）行为不变。
+     */
+    public static String revisionOf(MemoryEntry entry) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(entry.getContent().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest, 0, 4);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private MemoryWriteResult writeLocked(MemoryEntry entry, String replaceId,
                                           boolean allowConflict, String projectKey) {
         String scope = scopeOf(entry);
         MemoryEntry target = null;
         if (replaceId != null && !replaceId.isBlank()) {
-            target = entries.get(replaceId.trim());
+            String reference = replaceId.trim();
+            int at = reference.indexOf('@');
+            String id = at < 0 ? reference : reference.substring(0, at);
+            String expectedRevision = at < 0 ? null : reference.substring(at + 1);
+            target = entries.get(id);
             if (target == null || !isVisibleInProject(target, projectKey)) {
-                return MemoryWriteResult.replaceTargetNotFound(entry, replaceId.trim(), scope);
+                return MemoryWriteResult.replaceTargetNotFound(entry, id, scope);
+            }
+            if (expectedRevision != null && !expectedRevision.equals(revisionOf(target))) {
+                return MemoryWriteResult.replaceTargetChanged(entry, target, scope);
             }
         }
         String excludedId = target == null ? null : target.getId();

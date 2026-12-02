@@ -103,7 +103,7 @@ public final class NestedProjectMemory {
             sections.append(section);
         }
         if (sections.length() == 0) return "";
-        return MARKER + "\n你刚访问的目录有自己的项目规则（HAO.md），在这个目录里工作时要遵守：\n\n"
+        return MARKER + "\n你刚访问的文件适用下面这些项目规则（子目录 HAO.md 或 .haocli/rules/），处理它们时要遵守：\n\n"
                 + sections.toString().stripTrailing();
     }
 
@@ -112,6 +112,9 @@ public final class NestedProjectMemory {
         try {
             String content = new ProjectMemoryLoader(null, root)
                     .readWithImports(memory, root, new java.util.HashSet<>(), 0).trim();
+            if (memory.getParent() != null && memory.getParent().endsWith(ProjectRules.DIR)) {
+                content = ProjectRules.stripFrontmatter(content).trim();
+            }
             if (content.length() <= MAX_FILE_CHARS) return content;
             int cut = content.lastIndexOf('\n', MAX_FILE_CHARS);
             String shown = cut > 0 ? content.substring(0, cut) : content.substring(0, MAX_FILE_CHARS);

@@ -448,6 +448,46 @@ public final class AgentRegistry {
         return notifications.size();
     }
 
+    /**
+     * 压缩摘要后要保留的子 Agent 状态，每条一行：编号、类型、状态、简短标签。没完成的排在前面，
+     * 其余按最近的在前，最多 {@code limit} 条；有没注入的完成通知时在最前面加一行数量。
+     * 只给模型"有哪些子 Agent、什么状态"的线索，结果正文要用 {@code agent} 相关工具或通知取，不放进摘要。
+     */
+    public synchronized List<String> describeForRecovery(int limit) {
+        List<String> lines = new ArrayList<>();
+        if (!notifications.isEmpty()) {
+            lines.add("还有 " + notifications.size() + " 条子 Agent 完成通知没读，下一轮请求前会注入");
+        }
+        List<Snapshot> all = snapshot();
+        java.util.Collections.reverse(all);
+        List<Snapshot> ordered = new ArrayList<>(all.size());
+        all.stream().filter(s -> !s.status().terminal()).forEach(ordered::add);
+        all.stream().filter(s -> s.status().terminal()).forEach(ordered::add);
+        for (Snapshot s : ordered) {
+            if (lines.size() >= limit) break;
+            StringBuilder line = new StringBuilder(s.id()).append(' ').append(s.type()).append(' ')
+                    .append(statusText(s.status())).append(s.background() ? "（后台）" : "");
+            String label = s.label() == null ? "" : s.label().replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+            if (!label.isEmpty()) {
+                line.append(" - ").append(label.length() > 40 ? label.substring(0, 40) : label);
+            }
+            if (s.resumeCount() > 0) line.append("，已恢复 ").append(s.resumeCount()).append(" 次");
+            if (s.unreadMessages() > 0) line.append("，有 ").append(s.unreadMessages()).append(" 条未读指令");
+            lines.add(line.toString());
+        }
+        return lines;
+    }
+
+    private static String statusText(Status status) {
+        return switch (status) {
+            case PENDING -> "排队中";
+            case RUNNING -> "运行中";
+            case COMPLETED -> "已完成";
+            case FAILED -> "失败";
+            case KILLED -> "已停止";
+        };
+    }
+
     /** 通知正文：固定标签，结果是子 Agent 的自由文本，转义后截断，当作数据看。 */
     static String notificationText(Snapshot s) {
         String result = s.result() == null ? "" : s.result().strip();

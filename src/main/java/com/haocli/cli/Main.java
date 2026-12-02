@@ -953,6 +953,10 @@ public class Main {
                         ui.println(AgentsCommandHandler.stop(reactAgent.getToolRegistry(), command.payload()));
                         continue;
                     }
+                    case COORDINATOR -> {
+                        ui.println(CoordinatorCommandHandler.handle(reactAgent, command.payload()));
+                        continue;
+                    }
                     case AGENTS_LIST -> {
                         ui.println(AgentsCommandHandler.list(reactAgent.getToolRegistry()));
                         continue;
@@ -963,6 +967,10 @@ public class Main {
                     }
                     case SKILL_SHOW -> {
                         ui.println(SkillCommandHandler.show(skillRegistry, command.payload()));
+                        continue;
+                    }
+                    case SKILL_CONFIG -> {
+                        ui.println(SkillCommandHandler.config(skillRegistry, command.payload()));
                         continue;
                     }
                     case SKILL_USE -> {
