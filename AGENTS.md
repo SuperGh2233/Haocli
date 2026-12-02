@@ -47,7 +47,7 @@ java -jar target/haocli-1.0-SNAPSHOT.jar --continue          # 恢复当前项�
 java -Dhaocli.steering.enabled=true -jar target/haocli-1.0-SNAPSHOT.jar   # 打开执行中动态指令（实验功能，默认关）
 java -jar target/haocli-1.0-SNAPSHOT.jar -p "任务" --output-format json  # 无界面模式（docs/specs/headless-mode.md）
 mvn test -Pquick                            # 常规回归（不含评测包和几个慢测试）
-mvn test -Pbenchmark                        # 只跑评测包（eval.benchmark）测试
+# 评测框架在独立项目 haocli-eval/：先在本目录 mvn install -DskipTests，再 cd haocli-eval && mvn test -Pbenchmark
 mvn test -Pphase16-smoke                    # TUI 相关
 mvn test -Dtest=XxxTest -DskipTests=false   # 针对性（必须带 -DskipTests=false）
 mvn test -DskipTests=false                  # 全量
@@ -78,7 +78,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 三种执行方式共用 ToolRegistry、MemoryManager、SnapshotService、ConversationLedger：ReAct（`Agent.java`，循环在内核 `AgentLoop`，默认）、Plan-and-Execute（`PlanExecuteAgent.java`，`/plan`）、Multi-Agent（`AgentOrchestrator.java`，`/team`）。
 
-代码都在 `src/main/java/com/haocli/` 下按功能分包（`agent/`、`tool/`、`hitl/`、`policy/`、`llm/`、`mcp/`、`render/`、`runtime/`、`eval/` 等），各模块从哪个类读起见“从哪里开始读”。
+代码都在 `src/main/java/com/haocli/` 下按功能分包（`agent/`、`tool/`、`hitl/`、`policy/`、`llm/`、`mcp/`、`render/`、`runtime/` 等；评测框架 `com.haocli.eval` 在独立项目 `haocli-eval/`，产品代码不依赖它），各模块从哪个类读起见“从哪里开始读”。
 
 - 内置工具 18 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_files`、`grep_code`、`execute_command`、`create_project`、`search_code`、`web_search`、`web_fetch`、`browser_connect`、`browser_disconnect`、`browser_status`、`save_memory`、`load_skill`、`save_skill_reference`、`revert_turn`。MCP 工具运行时注册，名字是 `mcp__{server}__{tool}` 另有内部 Snip 工具，只有本次请求有可选的旧消息时才会暴露。
 - `edit_file` 默认只替换唯一一处匹配的 `old_text`，`replace_all=true` 时全部替换，新建文件用 `write_file`
