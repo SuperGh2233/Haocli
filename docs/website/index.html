@@ -21,14 +21,14 @@
         <span class="logo-bracket">{</span>
         <span class="logo-text">Hao CLI</span>
         <span class="logo-bracket">}</span>
-        <span class="logo-version">v16.1</span>
+        <span class="logo-version">v1.0</span>
       </a>
       <div class="nav-links">
         <a href="#features">特性</a>
         <a href="#evolution">演进</a>
         <a href="#install">安装</a>
         <a href="#architecture">架构</a>
-        <a href="https://github.com/itwanger/paicli" target="_blank" class="nav-gh" title="GitHub">
+        <a href="https://github.com/SuperGh2233/AgentCli" target="_blank" class="nav-gh" title="GitHub">
           <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>
           <span>Star</span>
         </a>
@@ -42,7 +42,7 @@
       <div class="hero-content">
         <div class="hero-badge">
           <span class="badge-dot"></span>
-          第 17 期进行中 · LSP 诊断注入
+          21 期路线已落地 · 子 Agent 与上下文压缩持续迭代
         </div>
         <h1 class="hero-title">
           <span class="title-line">一个住在终端里的</span>
@@ -50,7 +50,7 @@
         </h1>
         <p class="hero-subtitle">
           Hao CLI 是一款基于 Java 的开源命令行智能体，对标 Claude Code。
-          从 ReAct 循环出发，已完成 <strong>16.1 期迭代</strong>，演进为支持
+          从 ReAct 循环出发，已完成 <strong>21 期路线</strong>，演进为支持
           多模型、多 Agent 协作、MCP 协议、浏览器自动化的完整 Agent 产品。
         </p>
         <div class="hero-actions">
@@ -58,27 +58,27 @@
             <span class="btn-icon">↓</span>
             快速安装
           </a>
-          <a href="https://github.com/itwanger/paicli" target="_blank" class="btn btn-secondary">
+          <a href="https://github.com/SuperGh2233/AgentCli" target="_blank" class="btn btn-secondary">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>
             GitHub
           </a>
         </div>
         <div class="hero-stats">
           <div class="stat">
-            <span class="stat-number">17</span>
+            <span class="stat-number">21</span>
             <span class="stat-label">迭代期数</span>
           </div>
           <div class="stat">
-            <span class="stat-number">3+</span>
+            <span class="stat-number">7+</span>
             <span class="stat-label">LLM 模型</span>
           </div>
           <div class="stat">
-            <span class="stat-number">60+</span>
-            <span class="stat-label">MCP 工具</span>
+            <span class="stat-number">5</span>
+            <span class="stat-label">层上下文压缩</span>
           </div>
           <div class="stat">
-            <span class="stat-number">v16.1</span>
-            <span class="stat-label">最新版本</span>
+            <span class="stat-number">v1.0</span>
+            <span class="stat-label">SNAPSHOT 版本</span>
           </div>
         </div>
       </div>
@@ -129,7 +129,7 @@
         <div class="about-card">
           <div class="about-icon">🧠</div>
           <h3>多模型支持</h3>
-          <p>内置 GLM-5.1（200K）、DeepSeek V4（1M）、StepFun（256K）三个 LLM 客户端，<code>/model</code> 命令运行时热切换。</p>
+          <p>内置 DeepSeek、GLM、混元、StepFun、Kimi、讯飞星辰、Agnes 等客户端，并支持 OpenAI 兼容网关，<code>/model</code> 命令运行时热切换。</p>
         </div>
         <div class="about-card">
           <div class="about-icon">🛡️</div>
@@ -146,13 +146,13 @@
       <div class="section-header">
         <span class="section-label">// 能力</span>
         <h2>核心特性</h2>
-        <p class="section-desc">16.1 期已完成，21 期路线持续扩展 Agent 产品能力矩阵</p>
+        <p class="section-desc">21 期路线已落地，子 Agent、上下文压缩、项目规则持续迭代</p>
       </div>
       <div class="features-grid">
         <div class="feature-card">
           <div class="feature-number">01</div>
           <h3>ReAct 循环</h3>
-          <p>思考 → 行动 → 观察，支持流式推理展示、工具调用、对话历史管理、长上下文自动压缩。</p>
+          <p>思考 → 行动 → 观察，支持流式推理展示、工具调用、对话历史管理、五层上下文压缩；压缩后保留子 Agent 状态，摘要连续失败时自动熔断。</p>
           <div class="feature-tags">
             <span>流式输出</span><span>工具调用</span><span>上下文压缩</span>
           </div>
@@ -168,7 +168,7 @@
         <div class="feature-card">
           <div class="feature-number">03</div>
           <h3>Multi-Agent 协作</h3>
-          <p>规划者 + 执行者 + 检查者，主从架构编排，审查不过自动重试，Worker 并发执行。</p>
+          <p>规划者 + 执行者 + 检查者，主从架构编排，审查不过自动重试，Worker 并发执行。子 Agent 可后台运行，支持 <code>send_message</code> 追加指令、resume 恢复，另有 Coordinator 模式只做调度。</p>
           <div class="feature-tags">
             <span>编排器</span><span>角色分工</span><span>质量审查</span>
           </div>
@@ -176,9 +176,9 @@
         <div class="feature-card">
           <div class="feature-number">04</div>
           <h3>Memory 系统</h3>
-          <p>Agent 对话历史 + 长期记忆 + 双路径摘要压缩。跨会话复用稳定知识，长任务保持上下文可控。</p>
+          <p>Agent 对话历史 + 长期记忆 + 双路径摘要压缩。跨会话复用稳定知识；写入带修订号（<code>id@rev</code>）防止覆盖他人修改，并提示重复或矛盾的记忆。</p>
           <div class="feature-tags">
-            <span>长期记忆</span><span>Session Memory</span><span>摘要回退</span>
+            <span>长期记忆</span><span>修订检查</span><span>冲突提示</span>
           </div>
         </div>
         <div class="feature-card">
@@ -200,7 +200,7 @@
         <div class="feature-card">
           <div class="feature-number">07</div>
           <h3>MCP 协议</h3>
-          <p>支持 stdio 子进程 + Streamable HTTP 双传输。自动注册 60+ MCP 工具，resources 双轨与 @-mention。</p>
+          <p>支持 stdio 子进程 + Streamable HTTP 双传输。自动注册 MCP 工具，resources 双轨与 @-mention。</p>
           <div class="feature-tags">
             <span>stdio</span><span>Streamable HTTP</span><span>resources</span>
           </div>
@@ -232,17 +232,33 @@
         <div class="feature-card">
           <div class="feature-number">11</div>
           <h3>Skill 系统</h3>
-          <p>从硬编码提示词中抽出可复用单元。SKILL.md 决策手册 + references 资料库 + 内置 web-access skill。</p>
+          <p>从硬编码提示词中抽出可复用单元。SKILL.md 决策手册 + references 资料库 + 内置 web-access skill；记录加载次数，<code>/skill config</code> 可调整曝光。</p>
           <div class="feature-tags">
-            <span>可复用</span><span>三层加载</span><span>站点经验</span>
+            <span>可复用</span><span>三层加载</span><span>加载统计</span>
           </div>
         </div>
         <div class="feature-card">
           <div class="feature-number">12</div>
           <h3>长上下文工程</h3>
-          <p>预算和压缩阈值按模型窗口连续派生，自适应 MCP 索引注入，支持 1M token window。</p>
+          <p>预算和压缩阈值按模型窗口连续派生，自适应 MCP 索引注入，支持 1M token window；五层压缩各有独立开关，便于消融对比。</p>
           <div class="feature-tags">
-            <span>1M context</span><span>自适应</span><span>prompt cache</span>
+            <span>1M context</span><span>五层压缩</span><span>prompt cache</span>
+          </div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-number">13</div>
+          <h3>项目规则</h3>
+          <p><code>HAO.md</code> 渐进加载，子目录规则进入该目录时才加载；规则可按路径生效，<code>/init</code> 为当前项目生成。</p>
+          <div class="feature-tags">
+            <span>HAO.md</span><span>按路径生效</span><span>/init</span>
+          </div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-number">14</div>
+          <h3>无界面与 Runtime API</h3>
+          <p><code>-p</code> 一次执行，输出 text / JSON / JSONL 事件流；默认只读，有请求数、Token 和时间上限。另提供 HTTP/SSE Runtime API。</p>
+          <div class="feature-tags">
+            <span>-p</span><span>事件流</span><span>Runtime API</span>
           </div>
         </div>
       </div>
@@ -254,7 +270,7 @@
     <div class="container">
       <div class="section-header">
         <span class="section-label">// 演进</span>
-        <h2>21 期路线进度</h2>
+        <h2>路线进度</h2>
         <p class="section-desc">从 ReAct 到完整 Agent 产品，每一期都是质的飞跃</p>
       </div>
       <div class="timeline">
@@ -313,7 +329,7 @@
             <div class="tl-marker"><span>08</span></div>
             <div class="tl-content">
               <h4>多模型适配</h4>
-              <p>GLM-5.1 / DeepSeek V4 / StepFun 三模型。<code>/model</code> 运行时热切换。</p>
+              <p>DeepSeek / GLM / 混元 / StepFun / Kimi / 讯飞星辰 / Agnes 及 OpenAI 兼容网关。<code>/model</code> 运行时热切换。</p>
             </div>
           </div>
           <div class="tl-item">
@@ -372,39 +388,46 @@
               <p>Renderer 接口 + 三种实现（inline / lanterna / plain）。行内折叠、diff、状态栏。</p>
             </div>
           </div>
-          <div class="tl-item tl-item-next">
-            <div class="tl-marker tl-marker-next"><span>17</span></div>
+          <div class="tl-item">
+            <div class="tl-marker"><span>17</span></div>
             <div class="tl-content">
-              <h4>LSP 诊断注入 <span class="tl-badge">进行中</span></h4>
+              <h4>LSP 诊断注入</h4>
               <p>Agent 改完代码后，自动收集编译诊断并在下一轮推理前注入。</p>
             </div>
           </div>
-          <div class="tl-item tl-item-planned">
-            <div class="tl-marker tl-marker-planned"><span>18</span></div>
+          <div class="tl-item">
+            <div class="tl-marker"><span>18</span></div>
             <div class="tl-content">
-              <h4>Git Side-History 快照与回滚 <span class="tl-badge tl-badge-planned">计划</span></h4>
+              <h4>Git Side-History 快照与回滚</h4>
               <p>Turn 粒度自动快照，支持不污染用户 Git 历史的一键恢复。</p>
             </div>
           </div>
-          <div class="tl-item tl-item-planned">
-            <div class="tl-marker tl-marker-planned"><span>19</span></div>
+          <div class="tl-item">
+            <div class="tl-marker"><span>19</span></div>
             <div class="tl-content">
-              <h4>Prompt 分层架构 <span class="tl-badge tl-badge-planned">计划</span></h4>
+              <h4>Prompt 分层架构</h4>
               <p>把硬编码 system prompt 拆成可维护、可覆盖的 Markdown 分层。</p>
             </div>
           </div>
-          <div class="tl-item tl-item-planned">
-            <div class="tl-marker tl-marker-planned"><span>20</span></div>
+          <div class="tl-item">
+            <div class="tl-marker"><span>20</span></div>
             <div class="tl-content">
-              <h4>异步后台任务 + Runtime API <span class="tl-badge tl-badge-planned">计划</span></h4>
+              <h4>异步后台任务 + Runtime API <span class="tl-badge">MVP</span></h4>
               <p>持久化任务队列与 HTTP/SSE Runtime API，面向无头和集成场景。</p>
             </div>
           </div>
-          <div class="tl-item tl-item-planned">
-            <div class="tl-marker tl-marker-planned"><span>21</span></div>
+          <div class="tl-item">
+            <div class="tl-marker"><span>21</span></div>
             <div class="tl-content">
-              <h4>图片复制粘贴输入 <span class="tl-badge tl-badge-planned">计划</span></h4>
-              <p>在安全网和架构就绪后，再接通截图、图片和图表的 图片输入。</p>
+              <h4>图片复制粘贴输入 <span class="tl-badge">MVP</span></h4>
+              <p>接通截图、粘贴图片和图表的图片输入。</p>
+            </div>
+          </div>
+          <div class="tl-item tl-item-next">
+            <div class="tl-marker tl-marker-next"><span>22</span></div>
+            <div class="tl-content">
+              <h4>Harness 持续迭代 <span class="tl-badge">进行中</span></h4>
+              <p>子 Agent 后台运行与消息、Coordinator 模式、压缩后保留子 Agent 状态、摘要熔断、按路径生效的项目规则、记忆修订检查。</p>
             </div>
           </div>
         </div>
@@ -431,7 +454,8 @@
 <span class="c-comment"># 编辑 .env，填入 API Key</span>
 <span class="c-key">GLM_API_KEY</span>=your_api_key_here
 <span class="c-key">DEEPSEEK_API_KEY</span>=your_deepseek_key_here
-<span class="c-key">STEP_API_KEY</span>=your_step_key_here</code></pre>
+<span class="c-key">STEP_API_KEY</span>=your_step_key_here
+<span class="c-comment"># 其他模型的变量名见 .env.example</span></code></pre>
             </div>
           </div>
         </div>
@@ -460,7 +484,7 @@ mvn clean compile exec:java \
             <div class="code-block">
               <div class="code-header"><span>haoCLI session</span></div>
               <pre><code><span class="c-dim">╔══════════════════════════════════╗
-║   Hao CLI  v16.1.0              ║
+║   Hao CLI  v1.0-SNAPSHOT        ║
 ╚══════════════════════════════════╝</span>
 
 ✅ <span class="c-green">API Key 已加载</span>
@@ -599,6 +623,34 @@ mvn clean compile exec:java \
           <span>操作审计日志</span>
         </div>
         <div class="cmd-card">
+          <code>/context</code>
+          <span>查看上下文占用</span>
+        </div>
+        <div class="cmd-card">
+          <code>/compact</code>
+          <span>手动压缩对话</span>
+        </div>
+        <div class="cmd-card">
+          <code>/agents</code>
+          <span>查看和停止子 Agent</span>
+        </div>
+        <div class="cmd-card">
+          <code>/coordinator</code>
+          <span>Coordinator 调度模式</span>
+        </div>
+        <div class="cmd-card">
+          <code>/resume</code>
+          <span>恢复之前的会话</span>
+        </div>
+        <div class="cmd-card">
+          <code>/init</code>
+          <span>生成项目规则 HAO.md</span>
+        </div>
+        <div class="cmd-card">
+          <code>/permissions</code>
+          <span>查看和撤销权限规则</span>
+        </div>
+        <div class="cmd-card">
           <code>/clear</code>
           <span>清空对话历史</span>
         </div>
@@ -624,10 +676,10 @@ mvn clean compile exec:java \
         </div>
         <div class="footer-links">
           <h5>项目</h5>
-          <a href="https://github.com/itwanger/paicli" target="_blank">GitHub</a>
-          <a href="https://github.com/itwanger/paicli/blob/main/README.md" target="_blank">README</a>
-          <a href="https://github.com/itwanger/paicli/blob/main/ROADMAP.md" target="_blank">路线图</a>
-          <a href="https://github.com/itwanger/paicli/blob/main/AGENTS.md" target="_blank">开发者指南</a>
+          <a href="https://github.com/SuperGh2233/AgentCli" target="_blank">GitHub</a>
+          <a href="https://github.com/SuperGh2233/AgentCli/blob/main/README.md" target="_blank">README</a>
+          <a href="https://github.com/SuperGh2233/AgentCli/blob/main/ROADMAP.md" target="_blank">路线图</a>
+          <a href="https://github.com/SuperGh2233/AgentCli/blob/main/AGENTS.md" target="_blank">开发者指南</a>
         </div>
         <div class="footer-links">
           <h5>文档</h5>
