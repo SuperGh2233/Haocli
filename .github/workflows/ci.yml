@@ -21,7 +21,7 @@ jobs:
           java-version: '17'
           cache: maven
 
-      # 日常回归：不含评测包（-Pbenchmark）和几个慢测试；CI 上没有任何模型 API Key，不会调用真实模型
+      # 日常回归：不含评测项目 haocli-eval/ 和几个慢测试；CI 上没有任何模型 API Key，不会调用真实模型
       - name: Quick regression
         run: mvn -B test -Pquick
 

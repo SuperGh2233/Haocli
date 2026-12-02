@@ -125,7 +125,7 @@ flowchart TB
 ```bash
 mvn test -Pquick                              # 日常回归（CI 同款）
 mvn test -DskipTests=false -Dtest=XxxTest     # 单个测试（测试默认跳过）
-mvn test -Pbenchmark                          # 评测包测试（有已知失败，按失败名单比对）
+# 评测包在独立项目 haocli-eval/：先 mvn install -DskipTests，再 cd haocli-eval && mvn test -Pbenchmark（有已知失败，按失败名单比对）
 ```
 
 参与开发前先读 [AGENTS.md](AGENTS.md)（Codex、Claude Code、Hao CLI 共用的协作规则）。
