@@ -156,7 +156,7 @@ function initTimelineAnimation() {
         });
         const activeLink = document.querySelector(`.nav-links a[href="#${entry.target.id}"]`);
         if (activeLink) {
-          activeLink.style.color = '#f0c040';
+          activeLink.style.color = 'var(--accent-text)';
         }
       }
     });
