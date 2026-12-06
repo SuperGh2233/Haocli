@@ -7,7 +7,6 @@ import com.haocli.llm.LlmClient;
 import com.haocli.tui.highlight.CodeHighlighter;
 import com.haocli.util.AnsiStyle;
 
-import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 

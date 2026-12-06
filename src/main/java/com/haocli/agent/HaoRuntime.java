@@ -6,6 +6,7 @@ import com.haocli.context.ContextProfile;
 import com.haocli.headless.UnattendedPermissions;
 import com.haocli.llm.LlmClient;
 import com.haocli.memory.AutoCompactionManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.prompt.PromptAssembler;
 import com.haocli.prompt.PromptContext;
 import com.haocli.prompt.PromptMode;
@@ -124,11 +125,13 @@ public final class HaoRuntime {
             throw new IllegalArgumentException("任务为空");
         }
         ToolRegistry registry = permissions.newToolRegistry(projectRoot, tools);
-        registry.setContextProfile(ContextProfile.from(model));
+        ContextProfile profile = ContextProfile.from(model);
+        registry.setContextProfile(profile);
         registry.setCurrentModel(model.getProviderName(), model.getModelName());
+        ContextRecovery.Scope recovery = new ContextRecovery.Scope(() -> projectRoot, null);
         ConversationContext conversation = new ConversationContext(
-                "sdk", "runtime", new AutoCompactionManager(model), () -> 0L);
-        conversation.messages().add(LlmClient.Message.system(systemPrompt(task)));
+                "sdk", "runtime", new AutoCompactionManager(model, recovery), () -> 0L);
+        conversation.append(LlmClient.Message.system(systemPrompt(task)), "system_prompt");
         conversation.append(LlmClient.Message.user(task), "user_input");
 
         AtomicReference<AgentEvent.TurnFinished> finished = new AtomicReference<>();
@@ -136,14 +139,13 @@ public final class HaoRuntime {
             if (event instanceof AgentEvent.TurnFinished f) finished.set(f);
             listener.onEvent(event);
         };
-        AgentLoop loop = new AgentLoop(registry, conversation, features, () -> {
+        AgentLoop loop = new AgentLoop(registry, conversation, () -> {
             List<TurnHook> all = new ArrayList<>(DefaultTurnHooks.create(features, registry));
             hooks.forEach(hook -> all.add(adapt(hook)));
             return all;
         });
-        int trigger = ContextProfile.from(model).compressionTriggerTokens();
-        AgentLoop.Turn turn = new AgentLoop.Turn(model, TurnToolPolicy.forExplicitTask(task), null, HOST,
-                () -> trigger, events, limits);
+        AgentLoop.Turn turn = new AgentLoop.Turn(model, TurnToolPolicy.forExplicitTask(task), null, AgentLoop.Host.STREAMED,
+                profile::compressionTriggerTokens, events, limits);
 
         CancellationToken token = CancellationContext.startRun();
         if (!running.compareAndSet(null, token)) {
@@ -183,7 +185,7 @@ public final class HaoRuntime {
         return new View() {
             @Override
             public List<LlmClient.Message> messages() {
-                return java.util.Collections.unmodifiableList(context.conversation().messages());
+                return context.conversation().messages();
             }
 
             @Override
@@ -221,31 +223,6 @@ public final class HaoRuntime {
         }
         return sb.toString();
     }
-
-    private static final AgentLoop.Host HOST = new AgentLoop.Host() {
-        @Override
-        public boolean answerStreamed() {
-            return true;
-        }
-
-        @Override
-        public String formatAnswer(String reasoningTranscript, String answer) {
-            return answer;
-        }
-
-        @Override
-        public boolean returnFinalResponseWhenStreamed() {
-            return true;
-        }
-
-        @Override
-        public void recordTokenUsage(AgentBudget budget) {
-        }
-
-        @Override
-        public void afterFinalAnswer() {
-        }
-    };
 
     public static final class Builder {
         private LlmClient model;

@@ -1,11 +1,8 @@
 package com.haocli.memory;
 
+import com.haocli.config.DotEnv;
 import com.haocli.llm.LlmClient;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileReader;
-import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 
@@ -31,9 +28,17 @@ public class AutoCompactionManager {
         this(llmClient, sessionMemoryEnabledByConfiguration());
     }
 
+    public AutoCompactionManager(LlmClient llmClient, ContextRecovery.Scope recovery) {
+        this(llmClient, sessionMemoryEnabledByConfiguration(), recovery);
+    }
+
     AutoCompactionManager(LlmClient llmClient, boolean sessionMemoryEnabled) {
-        this(new ConversationHistoryCompactor(llmClient),
-                new SessionMemoryCompactor(llmClient, sessionMemoryEnabled),
+        this(llmClient, sessionMemoryEnabled, ContextRecovery.Scope.EMPTY);
+    }
+
+    private AutoCompactionManager(LlmClient llmClient, boolean sessionMemoryEnabled, ContextRecovery.Scope recovery) {
+        this(new ConversationHistoryCompactor(llmClient, recovery),
+                new SessionMemoryCompactor(llmClient, sessionMemoryEnabled, recovery),
                 ToolResultClearer.fromConfiguration());
     }
 
@@ -145,6 +150,21 @@ public class AutoCompactionManager {
         return toolResultClearer.config();
     }
 
+    public boolean summarizeForRequest(List<LlmClient.Message> history, int inputBudget, boolean emergency) {
+        if (!emergency && sessionMemoryCompactor.compactIfReady(history, inputBudget)) {
+            return true;
+        }
+        boolean compacted = fullCompactor.compactForRequest(history, inputBudget);
+        if (compacted) {
+            sessionMemoryCompactor.clear(history);
+        }
+        return compacted;
+    }
+
+    public void prepareSessionSummary(List<LlmClient.Message> history, int inputBudget) {
+        sessionMemoryCompactor.prepareIfNeeded(history, inputBudget);
+    }
+
     /** 手动 /compact 始终使用稳定的完整摘要路径。 */
     public Result compactNow(List<LlmClient.Message> history) {
         sessionMemoryCompactor.clear(history);
@@ -162,9 +182,28 @@ public class AutoCompactionManager {
         return sessionMemoryCompactor.isEnabled();
     }
 
-    /** 第 2–5 层各自开不开（第 1 层落盘不在这里）。 */
+    /**
+     * 第 2–5 层各自开不开（第 1 层落盘不在这里）。字段名沿用旧的四层（为了兼容已有调用和 {@code --harness-disable} 旧开关），
+     * 运行时的含义见下面三个同义方法：trim = 第 2 层 Snip，fold = 第 3 层 Micro-Compact，
+     * clearing = 第 4 层 Context Collapse。新代码请用同义方法。
+     */
     public record Layers(boolean trim, boolean fold, boolean clearing, boolean summary) {
         public static final Layers ALL = new Layers(true, true, true, true);
+
+        /** 第 2 层 Snip（{@code context.snip}，旧名 {@code context.trim}）。 */
+        public boolean snip() {
+            return trim;
+        }
+
+        /** 第 3 层 Micro-Compact（{@code context.micro_compact}，旧名 {@code context.fold}）。 */
+        public boolean microCompact() {
+            return fold;
+        }
+
+        /** 第 4 层 Context Collapse（{@code context.collapse}，旧名 {@code context.clearing}）。 */
+        public boolean collapse() {
+            return clearing;
+        }
 
         public boolean any() {
             return trim || fold || clearing || summary;
@@ -211,9 +250,7 @@ public class AutoCompactionManager {
         if (property != null) return truthy(property);
         String env = System.getenv(SESSION_MEMORY_ENV);
         if (env != null) return truthy(env);
-        String projectDotEnv = readDotEnv(new File(".env"), SESSION_MEMORY_ENV);
-        if (projectDotEnv != null) return truthy(projectDotEnv);
-        return truthy(readDotEnv(new File(System.getProperty("user.home"), ".env"), SESSION_MEMORY_ENV));
+        return truthy(DotEnv.lookup(SESSION_MEMORY_ENV));
     }
 
     private static boolean truthy(String value) {
@@ -221,22 +258,5 @@ public class AutoCompactionManager {
         String normalized = value.trim().toLowerCase(Locale.ROOT);
         return "1".equals(normalized) || "true".equals(normalized)
                 || "yes".equals(normalized) || "on".equals(normalized);
-    }
-
-    private static String readDotEnv(File file, String key) {
-        if (file == null || !file.isFile()) return null;
-        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String trimmed = line.trim();
-                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-                if (trimmed.startsWith(key + "=")) {
-                    return trimmed.substring(key.length() + 1).trim();
-                }
-            }
-        } catch (IOException ignored) {
-            // 配置读取失败时保持默认关闭，完整摘要路径仍然可用。
-        }
-        return null;
     }
 }

@@ -34,7 +34,7 @@ Hao CLI 是一个由 GitHub 账号 **SuperGh2233** 独立开发和维护的 Java
 | Tool System | 文件读写、目录遍历、代码搜索、命令执行、项目创建 |
 | MCP | stdio / Streamable HTTP MCP Server、工具与资源发现 |
 | Memory & Context | 会话历史、长期记忆、摘要压缩、Token 预算、项目级 `HAO.md` |
-| Code RAG | SQLite 向量索引、代码切块、AST 关系分析与语义检索 |
+| 代码检索 | 按文件名、关键词和正则实时定位代码，再按行段读取 |
 | Safety | Human-in-the-loop、风险分级、工具审批与执行审计 |
 | Interfaces | inline TUI、可选 Lanterna TUI、Runtime API、浏览器 MCP、微信文本通道 |
 
@@ -61,7 +61,7 @@ flowchart TD
     O --> T[Tool Registry]
     T --> FS[文件与命令工具]
     T --> MCP[MCP Servers / Browser]
-    T --> DB[Code RAG / SQLite]
+    T --> CODE[实时搜索 / ripgrep]
     T --> S[Risk Policy / HITL / Audit]
 ```
 
@@ -132,8 +132,8 @@ mvn test -Pphase16-smoke
 # 常规快速回归，跳过外部进程 / 网络超时 / 命令超时类慢测试和评测包测试
 mvn test -Pquick
 
-# 评测包（eval.benchmark）测试，单独跑
-mvn test -Pbenchmark
+# 评测包（eval.benchmark）在独立项目 haocli-eval/：先在根目录装好产品 jar，再进去跑
+mvn install -DskipTests && (cd haocli-eval && mvn test -Pbenchmark)
 
 # 代码搜索 deterministic golden set
 mvn test -Dtest=CodeSearchGoldenSetTest -DskipTests=false
@@ -147,7 +147,7 @@ mvn test -DskipTests=false
 ### 第一期：ReAct Agent CLI
 
 - 单轮对话驱动的 `ReAct` 循环
-- 支持工具调用：读文件、写文件、列目录、文件 glob、代码 grep、执行命令、创建项目、RAG 语义辅助检索、联网搜索、MCP 动态工具
+- 支持工具调用：读文件、写文件、列目录、文件 glob、代码 grep、执行命令、创建项目、联网搜索、MCP 动态工具
 - ReAct、Plan 单任务和 Multi-Agent SubAgent 默认不限制执行轮数，由模型在不再调用工具时自然结束；无人值守或严格成本控制场景可用 `-Dhaocli.react.hard.max.iterations=N` 显式设置上限
 - 命中显式设置的轮数或 Token 上限，或者触发重复调用保护后，会关闭工具，再让模型尽量做一次收尾：说清楚已完成的部分、没完成的事项和下一步，不会把已经做完的工作直接丢掉
 - 更适合简单任务或单步操作
@@ -172,14 +172,9 @@ mvn test -DskipTests=false
 - 对话接近预算时自动做四栏目摘要压缩；过长的旧历史先分段摘要再合并，每一段都会覆盖到；格式不合格或 Token 没减少时保留原对话。也可以开启 Session Memory 增量摘要这条快速压缩方式，用不了时改用完整对话摘要。摘要会丢细节；超大工具结果另有“写入磁盘、需要时读回”的机制
 - 新增 `/memory` 查看状态、`/memory list/search/delete/clear` 管理长期记忆、`/save` 手动保存事实；Agent 在用户明确说“记一下 / 记住”时可调用 `save_memory`
 
-### 第四期：RAG 检索 + 代码库理解
+### 第四期：代码检索
 
-- 代码向量化（Embedding），支持本地 Ollama 和远程 API
-- SQLite 持久化 + 余弦相似度语义检索
-- 代码分块（文件/类/方法粒度）与 AST 解析
-- 代码关系图谱（extends/implements/imports/calls/contains）
-- 新增 `/index`、`/search`、`/graph` CLI 命令
-- `search_code` 作为语义辅助检索工具；精确定位代码默认用 `glob_files` / `grep_code` / `read_file` 实时查找
+当前版本用 `glob_files` 按文件名缩小范围，`grep_code` 按关键词或正则定位文件和行号，再用 `read_file` 读取相关行段。安装 ripgrep 时优先用它，未安装时自动用 Java 扫描。
 
 ### 第五期：Multi-Agent 协作 + 角色分工
 
@@ -202,7 +197,7 @@ mvn test -DskipTests=false
 
 ### 第七期：异步执行 + 并行工具调用
 
-- 同一轮 LLM 返回多个 `tool_calls` 时，只读工具（`read_file` / `list_dir` / `glob_files` / `grep_code` / `search_code` / `web_search` / `web_fetch` / `load_skill`）并行执行；写文件、执行命令、MCP、记忆写入、回滚和未知工具按原顺序串行，避免多个 `edit_file` 同时改同一文件时丢失修改
+- 同一轮 LLM 返回多个 `tool_calls` 时，只读工具（`read_file` / `list_dir` / `glob_files` / `grep_code` / `web_search` / `web_fetch` / `load_skill`）并行执行；写文件、执行命令、MCP、记忆写入、回滚和未知工具按原顺序串行，避免多个 `edit_file` 同时改同一文件时丢失修改
 - ReAct、Plan-and-Execute、Multi-Agent Worker 都复用统一的批量工具执行入口
 - 工具结果仍按原始 `tool_call` 顺序放回对话，保证消息历史符合协议要求
 - 批量工具调用有统一的超时和取消机制作为最后一道保护，单个 `execute_command` 仍保留 60 秒命令级超时
@@ -281,10 +276,9 @@ DeepSeek 的当前内置列表按[官方文档](https://api-docs.deepseek.com/zh
 - GLM-5.3-Flash、DeepSeek V4.1 Flash / V4 Pro、混元 Hy4 preview 与 Agnes 2.0 Flash 使用 1M window；GLM-5.1 使用 200k，StepFun 与 Kimi K2.6 使用 256k，FreeLLMAPI 默认按 128k 保守预算
 - `AgentBudget` 按当前模型动态计算预算，默认 `80% * maxContextWindow`，仍可用系统属性覆盖
 - 上下文预算按模型窗口大小连续计算：所有窗口都保留自动压缩，较大窗口可启用更多 MCP resource 索引能力
-- `search_code` 未显式传 `top_k` 时按上下文模式自适应；默认代码定位仍优先实时 grep/read
 - 长上下文模式下自动把 MCP resources 的 URI / 描述索引注入 system prompt，不自动注入正文
 - inline 模式下 Token / cached input tokens / 估算成本 / 耗时进入底部状态栏，避免占用正文输出区
-- `/context` 会显示当前上下文模式、prompt cache 模式、RAG topK、resources 自动索引状态
+- `/context` 会显示当前上下文模式、prompt cache 模式、resources 自动索引状态
 
 ### 第十三期：Chrome DevTools MCP
 
@@ -399,7 +393,9 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - 普通输入走 ReAct；`/plan <任务>` 走 Plan-and-Execute；`/team <任务>` 走 Multi-Agent；`/cancel` 可取消运行中任务
 - 通用命令：`/mode`（或 Shift+Tab）、`/clear`、`/context`、`/memory`、`/memory clear`、`/save <事实>`、`/export`、`/resume`、`/better-harness`、`/hitl`、`/hitl on`、`/hitl default`、`/config`、`/exit`
 - Lanterna 的展示快照保存到 `~/.haocli/history/session_*.jsonl`
-- 完整会话记录保存到 `~/.haocli/history/raw/session-*.jsonl`，每个会话一个文件：默认 CLI 的 ReAct / Plan / Team 写进同一个文件，只追加不改写，system、user、assistant、工具调用和工具结果都原样保留（含思考内容、工具参数/结果和图片数据）。`/clear` 和上下文压缩只改下一轮发给模型的内容，不改写已保存的记录；压缩后会把模型当前看到的完整对话补记一份，供 `/resume` 还原。POSIX 下目录为 0700、文件为 0600。记录可能包含敏感内容，请勿提交或随意分享
+- 完整会话记录保存到 `~/.haocli/history/raw/session-*.jsonl`，每个会话一个文件：默认 CLI 的 ReAct / Plan / Team 写进同一个文件，只追加不改写，system、user、assistant、工具调用和工具结果都原样保留（含思考内容、工具参数/结果和图片数据）。`/clear` 和上下文压缩只改下一轮发给模型的内容，不改写已保存的记录；Snip、空闲清理和摘要后会补记会话视图，供 `/resume` 还原。POSIX 下目录为 0700、文件为 0600。记录可能包含敏感内容，请勿提交或随意分享
+- 压缩分为落盘、按消息 ID 的 Snip、空闲清理、请求投影和摘要。空闲超过 60 分钟才清理旧的可恢复工具输出，保留最近 5 个。请求投影只改变下一次模型调用的消息，详情见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
+- `/compact` 或自动摘要压缩后，模型可以从摘要末尾的恢复索引找回近期文件、落盘输出、Skill 名和历史清单。需要内容时按原权限读回，Plan 和 Team 的排队步骤仍由调度器推进。压缩预算不足时使用普通摘要。
 - 兼容旧设置：`HAOCLI_TUI=true` 自动映射为 `HAOCLI_RENDERER=lanterna`（已 deprecated）
 - `HAOCLI_NO_STATUSBAR=true` 在 inline 模式下禁用 JLine 底部状态栏（不适合 ANSI 光标控制的终端）
 - `NO_COLOR=1` 禁用所有 ANSI 颜色，保留布局
@@ -438,9 +434,12 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - `DurableTaskManager` 使用 SQLite 持久化后台任务队列，默认位置 `~/.haocli/tasks/tasks.db`
 - 任务生命周期：`enqueued -> running -> completed / failed / canceled`
 - `/task`、`/task add <任务内容>`、`/task cancel <task_id>`、`/task log <task_id>` 这几个命令，在 CLI 里就能完整管理后台任务
+- 在相同项目和权限配置下重启时，后台任务会从已保存的对话位置续跑。模型瞬时错误和纯只读任务的工具超时会按退避重试。最多执行 3 次，其中两次重试分别等待 500 毫秒和 1 秒。
+- `/task log <task_id>` 显示最近的模型、工具、任务和上下文记录。写操作结果待核实时任务停止。可以用 `/audit pending` 查看留有待核实记录的操作，核实实际结果再决定后续步骤。
 - Worker Pool 默认 2 个后台 worker，可通过 `HAOCLI_TASK_WORKERS` 调整
 - `java -jar target/haocli-1.0-SNAPSHOT.jar serve --http --port 8080` 启动 localhost Runtime API
 - Runtime API 端点：`POST /v1/threads`、`POST /v1/threads/{id}/turns`、`GET /v1/threads/{id}/events`
+- 客户端提交超时后，可以用原来的 `Idempotency-Key` 和输入重发，取得同一轮次的 ID 和状态。用相同项目与权限配置重启服务时，轮次会从安全检查点继续，或直接补发已有结果。写操作结果待核实时，轮次会标记为中断。
 - 事件流里除了整段回答，还有 Agent 执行过程的 `agent.*` 事件（思考、正文增量、工具调用和结果、用量、本轮结束状态），格式和 `-p --output-format stream-json` 的每一行相同
 - Runtime API 强制要求 `HAOCLI_RUNTIME_API_KEY` 或 `-Dhaocli.runtime.api.key`
 - Runtime API 和后台任务没人确认，工具按和 `-p` 相同的白名单放行：默认只读、不执行命令。`serve` 可加 `--permission-mode edit` 允许写文件、`--allow-command "精确命令"`（可重复）放行命令；后台任务用 `HAOCLI_TASK_PERMISSION_MODE=edit` 允许写文件（后台任务不执行命令）。2026-11-26 之前这两条路径没有任何审批和白名单
@@ -482,6 +481,10 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 - `write_file` / `edit_file` 写入后单文件 5MB 上限
 - CLI 命令：`/policy` 查看安全策略状态、`/audit [N]` 看最近 N 条审计
 
+工具有可能修改文件、运行命令或改变外部状态时，Hao CLI 会在派发前登记操作。命令启动后超时或取消、MCP 调用失去连接、进程异常退出，都可能留下待核实记录。下一次提交相同操作时，Hao CLI 会跳过执行并给出操作 ID。记录默认在审计目录的 `tool-recovery/` 下，按项目和操作参数匹配，重启后仍有效。审计目录无法写入时，有副作用的工具会报错并停止派发。
+
+用 `/audit pending` 查看当前项目的待核实操作。先读取文件或查询外部系统确认结果，再用 `/audit resolve <操作 ID> --confirm` 解除限制。后续重试需要重新发起操作，并通过原来的权限和安全检查。仍在执行的操作无法解除。上次得到明确结果后，可以有意提交相同操作。
+
 **为什么不叫沙箱**：`com.haocli.policy` 这一层只做校验和审计，不提供进程隔离。进程隔离由可选的命令沙箱负责：`HAOCLI_COMMAND_SANDBOX=auto` 时，`execute_command` 在 macOS 上用 Seatbelt（`sandbox-exec`），在 Linux 上用 bubblewrap（`bwrap`），两者共用一套策略：系统目录只读、用户 HOME 不可见、只有工作区可写、没有网络；检测不到沙箱或检测失败时，启动页给出提示，并改为直接执行。`HAOCLI_COMMAND_SANDBOX=required` 时，沙箱不可用就拒绝执行命令。默认仍是 `off`：Claude Code 和 Codex 默认开沙箱、关网络，但 Hao CLI 的沙箱把 HOME 重定向到工作区内，`mvn test`（依赖 `~/.m2`）、`npm install`、`git push` 等常用命令会直接失败，所以目前需要手动开启。
 
 ## 启动界面
@@ -514,7 +517,7 @@ Tips for getting started:
 
 - 🤖 默认接入 DeepSeek V4.1 Flash（模型 ID `deepseek-flash`），也可切换 GLM、Kimi 等模型；模型迭代很快，后续默认模型可能继续升级，请以 `.env.example` 为准
 - 🔄 ReAct Agent 循环（思考-行动-观察）
-- 🛠️ 工具调用（文件操作、确定性代码搜索、Shell命令、项目创建、RAG 语义检索、联网搜索、MCP 动态工具）
+- 🛠️ 工具调用（文件操作、确定性代码搜索、Shell命令、项目创建、联网搜索、MCP 动态工具）
 - 💬 交互式命令行界面
 - 📝 普通任务和斜杠命令提交后，会先把本轮原始输入以 `>` 开头的暗色整行块写回对话记录；输入时仍显示 `* `，单行提交只占一行，不额外追加空行。普通任务随后才进入 Thinking / 工具调用，避免底部状态栏刷新或活动提示重绘后，用户输入从屏幕上的历史里消失
 - 🧠 默认通过流式接口获取模型输出；inline ReAct 用一块固定高度的 live thinking 区实时预览 reasoning；正文或工具调用开始前清掉这块区域，把完整 reasoning 以引用块写入对话记录，回答正文开头用一个不显眼的标记；web_search / web_fetch 会在折叠头展示 query / URL，并在执行后输出一行结果摘要
@@ -537,10 +540,7 @@ Tips for getting started:
 
 ### 第四期
 
-- 🔍 代码库实时搜索 + RAG 语义辅助（精确定位优先 glob/grep/read，自然语言模糊查询再 search_code）
-- 🕸️ 代码关系图谱（类继承、接口实现、方法调用）
-- 📡 本地 Ollama Embedding + 远程 API 可配置
-- 🗃️ SQLite 向量存储与持久化
+- 🔍 实时查找文件与代码，按命中行号读取上下文
 
 ### 第五期
 
@@ -671,6 +671,10 @@ export AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
 每条记忆记录写入时间和最后核实时间；自动提取条目额外标注“待核实”，在用户确认前不把写入时间表述成用户核实时间。超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30 天）未核实的记忆在检索注入和 `/memory list` 中标注“可能已过时”。`/memory verify <id>` 表示用户确认仍然成立并刷新核实时间。system prompt 要求模型把记忆当线索：行动前用当前文件核实，不一致时以文件为准并提示用户更新记忆。
 可用 `/memory list` 查看长期记忆，`/memory search <关键词>` 搜索当前项目可见记忆，`/memory delete <id>` 删除单条记忆。
 
+`/memory consolidate [N]` 从当前项目以前的会话提炼可复用经验，默认为每次尝试 10 个待处理会话，可设 1–100。运行命令时，Hao CLI 把有长度上限的会话摘录交给当前模型，识别到的敏感值和外部工具内容会先移除。每个待提炼会话提交一次模型请求，失败也计入本次上限。请求失败或回复格式无效时，下次可以继续尝试。已经处理且原始记录大小未变的会话会跳过。
+
+提炼结果先存为候选。用户明确表述的偏好可直接整合，其他经验需要至少两个会话支持。记录包含来源会话、摘录行号和支持会话数，合并证据不会刷新核实时间。新增条目标为待核实。冲突会列出来，由你用 `/memory replace` 决定是否替换。至少三个会话支持的做法会生成 Skill 草稿，默认放在记忆目录的 `experience/skill-drafts/` 下。审核后，把草稿所在目录移入项目的 `.haocli/skills/`，执行 `/skill reload` 和 `/skill trust <name>` 即可加载并信任。
+
 项目级记忆使用 Markdown 文件维护，和 `/save` 的长期记忆分工不同：
 
 - `~/.haocli/HAO.md`：用户级稳定偏好，所有项目可见。
@@ -679,7 +683,6 @@ export AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
 - `@relative/path.md`：在 `HAO.md` 中导入项目根内的相对文件；越靠后的文件越接近本地覆盖，优先级越高。
 
 可用 `/init` 为当前项目生成一份短 `HAO.md`。该命令默认不覆盖已有文件；确认需要重建时使用 `/init --force`。
-代码索引默认保存在 `~/.haocli/rag/codebase.db`。
 调试日志默认滚动写入 `~/.haocli/logs/haocli.log`，旧日志会按保留天数和总容量自动清理。
 ReAct / Plan task / SubAgent / Planner 的模型 `reasoning_content` 会以 `LLM reasoning [...]` 形式写入该日志，便于排查模型为什么选择某个工具或路径。
 
@@ -688,9 +691,6 @@ ReAct / Plan task / SubAgent / Planner 的模型 `reasoning_content` 会以 `LLM
 ```bash
 # 指定记忆目录
 java -Dhaocli.memory.dir=/tmp/haocli-memory -jar target/haocli-1.0-SNAPSHOT.jar
-
-# 指定 RAG 索引目录
-java -Dhaocli.rag.dir=/tmp/haocli-rag -jar target/haocli-1.0-SNAPSHOT.jar
 
 # 指定日志目录与保留策略
 java -Dhaocli.log.dir=/tmp/haocli-logs \
@@ -856,7 +856,7 @@ Streamable HTTP server 现在支持 OAuth 2.1 Authorization Code + PKCE S256（�
 # 编译（默认跳过测试）
 mvn clean package
 
-# 运行（只有 search_code 语义检索需要本地 Ollama + nomic-embed-text；grep_code 会优先使用本机 ripgrep，未安装时自动回退）
+# 运行（grep_code 优先使用本机 ripgrep，未安装时用 Java 扫描）
 java -jar target/haocli-1.0-SNAPSHOT.jar
 ```
 
@@ -952,7 +952,6 @@ I
 - `grep_code` - 按关键字或正则实时搜索项目内代码，优先使用 ripgrep，返回文件、行号、可选上下文、partial 状态与 suggested_reads
 - `execute_command` - 在当前项目目录执行短时 Shell 命令（默认 60 秒超时，黑名单拦截破坏性命令）
 - `create_project` - 创建项目结构（java/python/node）
-- `search_code` - 语义检索代码库（自然语言查询，适合作为模糊语义或常规搜索无果时的辅助）
 - `web_search` - 在用户目标明确且需要联网时搜索互联网信息
 - `web_fetch` - 抓取当前顶层用户原文提供或本执行分支成功 `web_search` 结果发现的 URL，并提取正文 Markdown
 - `load_skill` - 加载 Skill 完整指引；带 `file` 时列出或读取 Skill 的 `references/`（内置 + 用户级补充）
@@ -1002,6 +1001,8 @@ I
 - `/mcp prompts <name>` - 查看 MCP server 暴露的 prompts（只查看，不注入对话）
 - `/policy` - 查看安全策略状态（路径围栏 / 命令黑名单 / 资源上限 / 审计目录）
 - `/audit [N]` - 查看今日最近 N 条危险工具审计记录（默认 10）
+- `/audit pending` - 查看当前项目正在执行或待核实的工具操作
+- `/audit resolve <操作 ID> --confirm` - 核实实际结果后解除该操作的重复执行限制
 - `/snapshot` - 查看最近 Side-Git 快照
 - `/snapshot status` - 查看 Side-Git 快照状态
 - `/snapshot clean` - 清理当前项目 Side-Git 快照目录
@@ -1012,16 +1013,16 @@ I
 - `/memory delete <id>` - 删除单条长期记忆
 - `/memory verify <id>` - 确认记忆仍然成立，刷新最后核实时间
 - `/memory replace <id> <新事实>` - 用新内容替换冲突或过时的记忆（新条目沿用旧条目作用域）
+- `/memory consolidate [N]` - 手动提炼当前项目历史会话中的经验，最多尝试 N 个待处理会话
 - `/memory clear` - 清空长期记忆
 - `/save <事实>` - 手动保存项目级关键事实到长期记忆；`/save --global <事实>` 保存跨项目通用偏好；`/save --force <事实>` 与已有记忆冲突时两条都保留
 - `save_memory` - Agent 内置工具，仅在用户明确要求保存长期偏好或稳定事实时调用；默认 `scope=project`，跨项目通用偏好才用 `scope=global`
 - `/init` - 生成精简项目级记忆 `HAO.md`；已存在时不覆盖，`/init --force` 可重写
 - `/export` - 导出当前 ReAct 会话对话记录为 Markdown（包含完整 system prompt），写入 `~/.haocli/exports/session-*.md`
 - `/resume` - 列出当前项目可以恢复的历史会话（最近 10 个，按最后使用时间排序）；`/resume <序号>` 恢复其中一个，接着那次对话继续提问。恢复的是普通对话（ReAct）的内容，会替换当前对话；最后一轮没跑完的部分不恢复，system prompt 按当前项目重新生成。只支持默认的 inline 命令行界面，只能恢复支持该命令的版本之后开始的会话
+- `/resume graph` - 在默认 CLI 或 TUI 中列出当前项目尚未结束的 Plan 和 Team 执行图。运行时会显示对应 ID。
+- `/resume graph <ID>` - 使用原有依赖关系继续。已完成的节点提供之前保存的结果。中断时结果待核实的节点及其下游会被跳过，独立分支仍可继续。恢复时沿用当前的工具审批，原会话发现的链接如需继续使用，应重新取得来源。输入已结束的执行图 ID 可以查看已保存的汇总。
 - `/better-harness [quick|normal] [--inline]` - 审查当前项目的 AI 编码工作流；默认在 `.haocli/better-harness/` 生成 Markdown、HTML 和 findings JSON
-- `/index [路径]` - 索引代码库（默认当前目录）；增量进行，只重新处理内容变了的文件，删掉的文件自动清出索引
-- `/search <查询>` - 语义检索代码（RAG 辅助路径）
-- `/graph <类名>` - 查看代码关系图谱
 - `/clear` - 清空当前 ReAct 对话历史（含已注入的 Skill 正文）、Session Memory 预计算状态和上一轮检索记忆注入；长期记忆保留
 - `/exit` / `/quit` - 退出程序
 
@@ -1085,9 +1086,8 @@ Tips for getting started:
 - OkHttp
 - Jackson
 - JLine 4（终端交互、Status、输入 widgets）
-- SQLite（向量与图谱持久化）
-- JavaParser（AST 分析）
-- Ollama（本地 Embedding）
+- SQLite（运行记录持久化）
+- JavaParser（Java 语法诊断）
 
 ## 项目结构
 
@@ -1131,15 +1131,6 @@ src/main/java/com/haocli
 │   ├── Task.java               # 任务定义
 │   ├── ExecutionPlan.java      # 执行计划
 │   └── Planner.java            # 规划器
-├── rag/
-│   ├── EmbeddingClient.java    # Embedding API 客户端
-│   ├── VectorStore.java        # SQLite 向量存储
-│   ├── CodeChunk.java          # 代码块模型
-│   ├── CodeChunker.java        # 代码分块器
-│   ├── CodeAnalyzer.java       # AST 关系分析
-│   ├── CodeRelation.java       # 代码关系模型
-│   ├── CodeIndex.java          # 索引管理器
-│   └── CodeRetriever.java      # 检索入口
 └── tool/
     └── ToolRegistry.java       # 工具注册表
 ```

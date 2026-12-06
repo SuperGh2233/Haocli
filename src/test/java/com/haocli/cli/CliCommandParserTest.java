@@ -2,6 +2,8 @@ package com.haocli.cli;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -128,7 +130,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider free-llm-api --base-url http://localhost:5173/v1 --api-key sk-test --model auto --default");
 
         assertNull(update.error());
@@ -141,7 +143,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesXfyunProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider xfyun --base-url https://maas-api.cn-huabei-1.xf-yun.com/v2 --api-key sk-test --model Qwen3.6-35B-A3B --lora-id 0 --default");
 
         assertNull(update.error());
@@ -155,7 +157,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesAgnesProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider agnes-ai --base-url https://apihub.agnes-ai.com/v1 --api-key sk-test --model agnes-2.0-flash --default");
 
         assertNull(update.error());
@@ -168,7 +170,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesHunyuanProviderConfigUpdateFromHy4Alias() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider hy4 --base-url https://tokenhub.tencentmaas.com/v1 --api-key sk-test --model hy4-preview --default");
 
         assertNull(update.error());
@@ -220,6 +222,10 @@ class CliCommandParserTest {
         assertNull(list.payload());
         assertEquals(CliCommandParser.CommandType.RESUME, pick.type());
         assertEquals("2", pick.payload());
+        assertNull(GraphResumeCommand.graphId(pick.payload()));
+        assertEquals("", GraphResumeCommand.graphId(CliCommandParser.parse("/resume graph").payload()));
+        assertEquals("graph_123",
+                GraphResumeCommand.graphId(CliCommandParser.parse("/resume graph graph_123").payload()));
     }
 
     @Test
@@ -327,19 +333,10 @@ class CliCommandParserTest {
     }
 
     @Test
-    void parsesSearchWithoutPayload() {
-        CliCommandParser.ParsedCommand command = CliCommandParser.parse("/search");
-
-        assertEquals(CliCommandParser.CommandType.SEARCH_CODE, command.type());
-        assertNull(command.payload());
-    }
-
-    @Test
-    void parsesGraphWithoutPayload() {
-        CliCommandParser.ParsedCommand command = CliCommandParser.parse("/graph");
-
-        assertEquals(CliCommandParser.CommandType.GRAPH_QUERY, command.type());
-        assertNull(command.payload());
+    void removedCodeIndexCommandsAreUnknown() {
+        for (String input : List.of("/index", "/search query", "/graph Main")) {
+            assertEquals(CliCommandParser.CommandType.UNKNOWN_COMMAND, CliCommandParser.parse(input).type());
+        }
     }
 
     @Test
@@ -547,6 +544,11 @@ class CliCommandParserTest {
         assertEquals("", bareVerify.payload());
         assertEquals(CliCommandParser.CommandType.UNKNOWN_COMMAND,
                 CliCommandParser.parse("/memory verifyall").type());
+        assertEquals(CliCommandParser.CommandType.MEMORY_CONSOLIDATE,
+                CliCommandParser.parse("/memory consolidate").type());
+        assertEquals("5", CliCommandParser.parse("/memory consolidate 5").payload());
+        assertEquals(CliCommandParser.CommandType.UNKNOWN_COMMAND,
+                CliCommandParser.parse("/memory consolidated").type());
     }
 
     @Test
@@ -555,5 +557,24 @@ class CliCommandParserTest {
 
         assertEquals(CliCommandParser.CommandType.MEMORY_SAVE, command.type());
         assertEquals("--force 项目使用 Java 21", command.payload());
+    }
+
+    @Test
+    void parsesCoordinatorCommand() {
+        var status = CliCommandParser.parse("/coordinator");
+        var on = CliCommandParser.parse("/coordinator ON");
+        assertEquals(CliCommandParser.CommandType.COORDINATOR, status.type());
+        assertEquals("", status.payload());
+        assertEquals(CliCommandParser.CommandType.COORDINATOR, on.type());
+        assertEquals("on", on.payload());
+    }
+
+    @Test
+    void parsesSkillConfigCommand() {
+        var show = CliCommandParser.parse("/skill config deploy");
+        var set = CliCommandParser.parse("/skill config deploy env=staging");
+        assertEquals(CliCommandParser.CommandType.SKILL_CONFIG, show.type());
+        assertEquals("deploy", show.payload());
+        assertEquals("deploy env=staging", set.payload());
     }
 }

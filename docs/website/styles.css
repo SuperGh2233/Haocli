@@ -827,7 +827,7 @@ img { max-width: 100%; }
 .arch-plan { background: #1a2a1a; border: 1px solid #2d6e2d; color: var(--green); }
 .arch-tool { background: #2a1a2a; border: 1px solid #6e2d6e; color: var(--purple); }
 .arch-memory { background: #1a262a; border: 1px solid #2d6e6e; color: var(--cyan); }
-.arch-rag { background: #2a241a; border: 1px solid #6e5e2d; color: var(--yellow); }
+.arch-code-search { background: #2a241a; border: 1px solid #6e5e2d; color: var(--yellow); }
 .arch-skill { background: #241a2a; border: 1px solid #5e2d6e; color: #c678dd; }
 .arch-hitl { background: #2a1a1e; border: 1px solid #6e2d3a; color: var(--red); }
 .arch-mcp { background: #1a202a; border: 1px solid #2d4a6e; color: var(--blue); }

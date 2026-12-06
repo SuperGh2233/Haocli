@@ -40,7 +40,12 @@ public final class SessionResume {
     public record RestoredConversation(String sessionId, long lastActiveMillis,
                                        List<LlmClient.Message> messages,
                                        int droppedTrailingMessages,
-                                       String lastQuestion) {
+                                       String lastQuestion, long lastModelRequestMillis) {
+        public RestoredConversation(String sessionId, long lastActiveMillis, List<LlmClient.Message> messages,
+                                    int droppedTrailingMessages, String lastQuestion) {
+            this(sessionId, lastActiveMillis, messages, droppedTrailingMessages, lastQuestion, 0L);
+        }
+
         public boolean isEmpty() {
             return messages.isEmpty();
         }
@@ -65,6 +70,18 @@ public final class SessionResume {
     /** 按最后活动时间倒序列出当前项目可以恢复的会话，排除正在使用的会话。 */
     public static List<SessionSummary> listSessions(Path directory, String projectPath,
                                                     String excludeSessionId, int limit) throws IOException {
+        return listSessions(directory, projectPath, excludeSessionId, limit, false);
+    }
+
+    /** 经验提炼也能处理只运行过 Plan 或 Team 的历史会话。 */
+    public static List<SessionSummary> listExperienceSessions(Path directory, String projectPath,
+                                                              String excludeSessionId, int limit) throws IOException {
+        return listSessions(directory, projectPath, excludeSessionId, limit, true);
+    }
+
+    private static List<SessionSummary> listSessions(Path directory, String projectPath,
+                                                     String excludeSessionId, int limit,
+                                                     boolean includePlanAndTeam) throws IOException {
         if (directory == null || !Files.isDirectory(directory) || limit <= 0) {
             return List.of();
         }
@@ -77,7 +94,8 @@ public final class SessionResume {
             }
             List<ConversationLedger.Entry> entries = ConversationLedger.readEntriesSkippingBrokenLines(file);
             RestoredConversation restored = rebuild(sessionId, entries);
-            if (restored.isEmpty()) {
+            if (restored.isEmpty() && (!includePlanAndTeam
+                    || entries.stream().noneMatch(SessionResume::isPlanOrTeamResult))) {
                 continue;
             }
             result.add(new SessionSummary(
@@ -91,6 +109,12 @@ public final class SessionResume {
             }
         }
         return result;
+    }
+
+    private static boolean isPlanOrTeamResult(ConversationLedger.Entry entry) {
+        return "run_result".equals(entry.source()) && entry.message() != null
+                && (("plan".equals(entry.mode()) && "plan-agent".equals(entry.actor()))
+                || ("team".equals(entry.mode()) && "orchestrator".equals(entry.actor())));
     }
 
     /**
@@ -132,22 +156,37 @@ public final class SessionResume {
     static RestoredConversation rebuild(String sessionId, List<ConversationLedger.Entry> entries) {
         List<LlmClient.Message> view = new ArrayList<>();
         long lastActive = 0L;
+        long lastModelRequestMillis = 0L;
+        long lastLegacyResponseMillis = 0L;
         for (ConversationLedger.Entry entry : entries) {
             lastActive = Math.max(lastActive, entry.timestamp());
             if (!"react".equals(entry.mode())) {
                 continue;
             }
             if (ConversationLedger.HISTORY_CLEAR_EVENT.equals(entry.event())) {
+                lastModelRequestMillis = 0L;
+                lastLegacyResponseMillis = 0L;
                 view.clear();
                 continue;
             }
             if (ConversationLedger.VIEW_CHECKPOINT_EVENT.equals(entry.event())) {
+                if (entry.metadata() != null && entry.metadata().get("lastModelRequestMillis") instanceof Number time) {
+                    lastModelRequestMillis = time.longValue();
+                    lastLegacyResponseMillis = 0L;
+                }
                 view.clear();
                 Object messages = entry.metadata() == null ? null : entry.metadata().get("messages");
                 ConversationLedger.messagesFromMetadata(messages).stream()
                         .filter(message -> message != null && !"system".equals(message.role()))
                         .forEach(view::add);
                 continue;
+            }
+            if (ConversationLedger.MODEL_REQUEST_EVENT.equals(entry.event()) && "agent".equals(entry.actor())) {
+                lastModelRequestMillis = entry.timestamp();
+                continue;
+            }
+            if ("llm_response".equals(entry.source()) && "agent".equals(entry.actor())) {
+                lastLegacyResponseMillis = entry.timestamp();
             }
             LlmClient.Message message = entry.message();
             if (message == null || !"agent".equals(entry.actor()) || "system".equals(message.role())) {
@@ -167,7 +206,8 @@ public final class SessionResume {
                 .map(SessionResume::asSent)
                 .toList();
         return new RestoredConversation(
-                sessionId, lastActive, kept, view.size() - kept.size(), lastQuestion(entries, kept));
+                sessionId, lastActive, kept, view.size() - kept.size(), lastQuestion(entries, kept),
+                lastModelRequestMillis > 0 ? lastModelRequestMillis : lastLegacyResponseMillis);
     }
 
     /** 与实时对话保持一致：最终回答不带思考内容，历史图片只留文字说明。 */

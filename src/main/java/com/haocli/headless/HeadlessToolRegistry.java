@@ -1,7 +1,5 @@
 package com.haocli.headless;
 
-import com.haocli.llm.LlmClient;
-import com.haocli.policy.AuditLog;
 import com.haocli.tool.ToolOutput;
 import com.haocli.tool.ToolRegistry;
 
@@ -9,7 +7,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 无界面模式的工具注册表：没有人能确认，所以按白名单放行，其余一律拒绝。
@@ -21,8 +18,10 @@ final class HeadlessToolRegistry extends ToolRegistry {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final Set<String> READ_ONLY_TOOLS = Set.of(
-            "read_file", "list_dir", "glob_files", "grep_code", "search_code",
-            "web_search", "web_fetch", "load_skill");
+            "read_file", "list_dir", "glob_files", "grep_code",
+            "web_search", "web_fetch", "load_skill", CONTEXT_SNIP_TOOL,
+            // 本身不碰文件和命令；子 Agent 的每个工具调用仍按这里的模式和白名单检查
+            SUB_AGENT_TOOL);
     static final Set<String> EDIT_TOOLS = Set.of("write_file", "edit_file", "create_project");
 
     private final HeadlessOptions.PermissionMode mode;
@@ -59,12 +58,12 @@ final class HeadlessToolRegistry extends ToolRegistry {
     }
 
     private boolean isExposed(String name) {
-        if (READ_ONLY_TOOLS.contains(name)) {
-            return true;
-        }
         Boolean embedderReadOnly = embedderTools.get(name);
         if (embedderReadOnly != null) {
             return embedderReadOnly || mode != HeadlessOptions.PermissionMode.READ_ONLY;
+        }
+        if (READ_ONLY_TOOLS.contains(name)) {
+            return true;
         }
         if (EDIT_TOOLS.contains(name)) {
             return mode != HeadlessOptions.PermissionMode.READ_ONLY;
@@ -76,14 +75,14 @@ final class HeadlessToolRegistry extends ToolRegistry {
     /** 允许时返回 null，否则返回给模型看的拒绝原因。 */
     String denialReason(String name, String argumentsJson) {
         String tool = name == null ? "" : name.trim();
-        if (READ_ONLY_TOOLS.contains(tool)) {
-            return null;
-        }
         Boolean embedderReadOnly = embedderTools.get(tool);
         if (embedderReadOnly != null) {
             return embedderReadOnly || mode != HeadlessOptions.PermissionMode.READ_ONLY
                     ? null
                     : "当前是 read-only 模式，不允许有副作用的工具 " + tool;
+        }
+        if (READ_ONLY_TOOLS.contains(tool)) {
+            return null;
         }
         if (EDIT_TOOLS.contains(tool)) {
             return mode != HeadlessOptions.PermissionMode.READ_ONLY

@@ -41,7 +41,6 @@ public class DeepSeekClient extends AbstractOpenAiCompatibleClient {
     private static final int MAX_DSML_CONTENT_CHARS = 256_000;
     private static final int MAX_DSML_TOOL_CALLS = 32;
     private static final int MAX_DSML_PARAMETERS = 64;
-    private static final int MAX_BENCHMARK_OUTPUT_TOKENS = 16_384;
     private final String apiKey;
     private final String model;
     private final String apiUrl;
@@ -186,14 +185,6 @@ public class DeepSeekClient extends AbstractOpenAiCompatibleClient {
     private boolean usesV4Protocol() {
         String normalized = model.trim().toLowerCase(Locale.ROOT);
         return normalized.equals("deepseek-flash") || normalized.startsWith("deepseek-v4-");
-    }
-
-    private static int requireBenchmarkMaxOutputTokens(int value) {
-        if (value <= 0 || value > MAX_BENCHMARK_OUTPUT_TOKENS) {
-            throw new IllegalArgumentException(
-                    "benchmarkMaxOutputTokens must be between 1 and 16384");
-        }
-        return value;
     }
 
     private boolean shouldFilterContentForDsml(List<Tool> tools, StreamListener listener) {
@@ -453,5 +444,4 @@ public class DeepSeekClient extends AbstractOpenAiCompatibleClient {
 
     private record DsmlParseResult(String content, List<ToolCall> toolCalls) {
     }
-
 }

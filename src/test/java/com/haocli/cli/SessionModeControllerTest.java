@@ -111,7 +111,7 @@ class SessionModeControllerTest {
     @Test
     void shiftTabDuringRawKeyReadingIsNotAStandaloneEscape() {
         // 计划审阅和任务运行中的 ESC 监听读的是原始按键；Shift+Tab 不能被当成取消
-        assertEquals(Main.EscapeSequenceType.CONTROL_SEQUENCE, Main.classifyEscapeSequence("[Z"));
+        assertEquals(TerminalKeyInput.EscapeSequenceType.CONTROL_SEQUENCE, TerminalKeyInput.classifyEscapeSequence("[Z"));
     }
 
     private static SwitchableHitlHandler interactiveHandler() {

@@ -137,4 +137,48 @@ class SkillCommandHandlerTest {
         registry.reload();
         return registry;
     }
+
+    @Test
+    void configCommandSetsShowsAndRemovesValues(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        java.nio.file.Path skillDir = tempDir.resolve("skills/web-access");
+        java.nio.file.Files.createDirectories(skillDir);
+        java.nio.file.Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: web-access\ndescription: d\n---\nbody");
+        var store = new com.haocli.skill.SkillStateStore(tempDir.resolve("skills.json"));
+        var registry = new com.haocli.skill.SkillRegistry(null, tempDir.resolve("skills"), null, store);
+        registry.reload();
+
+        assertTrue(SkillCommandHandler.config(registry, "").contains("用法"));
+        assertTrue(SkillCommandHandler.config(registry, "nope env=x").contains("未找到"));
+        assertTrue(SkillCommandHandler.config(registry, "web-access").contains("还没有配置"));
+        assertTrue(SkillCommandHandler.config(registry, "web-access env=staging").contains("已保存"));
+        assertTrue(SkillCommandHandler.config(registry, "web-access").contains("env = staging"));
+        assertTrue(SkillCommandHandler.config(registry, "web-access Bad=1").contains("❌"));
+        assertTrue(SkillCommandHandler.config(registry, "web-access env=").contains("已删除"));
+        assertTrue(store.config("web-access").isEmpty());
+    }
+
+    @Test
+    void listFlagsSkillsThatAreOftenListedButNeverLoaded(@TempDir Path tempDir) throws IOException {
+        for (String name : new String[] {"quiet-one", "busy-one", "new-one"}) {
+            Path skillDir = tempDir.resolve("skills").resolve(name);
+            Files.createDirectories(skillDir);
+            Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: " + name + "\ndescription: d\n---\nbody");
+        }
+        var store = new SkillStateStore(tempDir.resolve("skills.json"));
+        var registry = new SkillRegistry(null, tempDir.resolve("skills"), null, store);
+        registry.reload();
+        for (int i = 0; i < SkillCommandHandler.UNDERTRIGGER_MIN_SESSIONS; i++) {
+            store.recordExposure(java.util.List.of("quiet-one", "busy-one"));
+        }
+        store.recordExposure(java.util.List.of("new-one"));
+        store.recordLoad("busy-one");
+
+        String out = SkillCommandHandler.list(registry);
+
+        assertTrue(out.contains("触发不足"), out);
+        assertTrue(out.contains("quiet-one"), out);
+        assertTrue(out.indexOf("触发不足") < out.indexOf("详情"), "提示在列表之后");
+        String notice = out.substring(out.indexOf("触发不足"), out.indexOf("详情"));
+        assertFalse(notice.contains("busy-one") || notice.contains("new-one"), notice);
+    }
 }

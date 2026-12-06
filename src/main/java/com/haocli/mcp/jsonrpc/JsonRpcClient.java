@@ -143,6 +143,9 @@ public class JsonRpcClient implements AutoCloseable {
             throw e;
         } catch (Exception e) {
             pending.remove(id);
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             if (e.getCause() instanceof JsonRpcException jsonRpcException) {
                 throw jsonRpcException;
             }

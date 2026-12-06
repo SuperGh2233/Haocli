@@ -5,6 +5,7 @@ import com.haocli.context.ContextProfile;
 import com.haocli.context.TokenUsageFormatter;
 import com.haocli.history.ConversationLedger;
 import com.haocli.memory.AutoCompactionManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.memory.ExplicitMemoryHints;
 import com.haocli.memory.MemoryManager;
 import com.haocli.prompt.PromptAssembler;
@@ -28,7 +29,8 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -40,20 +42,13 @@ import java.util.function.Supplier;
  */
 public class Agent {
     private static final Logger log = LoggerFactory.getLogger(Agent.class);
-    /** 正文里残留了没被执行的工具调用文本时给用户的提示，三条执行路径共用。 */
-    static final String UNEXECUTED_TOOL_CALL_NOTICE =
-            "  ⚠ 上面有一段工具调用格式的文本没有被执行（本轮没有开放对应工具，或格式无法解析）；"
-                    + "如果它是你要求展示的示例，可以忽略这条提示";
-    private static final java.util.regex.Pattern RESTORED_WEB_COMMAND = java.util.regex.Pattern.compile(
-            "(?i)(?:^|[;&|\\s\"])(?:curl|wget|httpie|lynx)(?:$|[\\s\"])");
     private LlmClient llmClient;
     private final ToolRegistry toolRegistry;
-    /** 实际发给模型的对话，就是 {@code conversation.messages()} 这一份列表，不是副本。 */
-    private final List<LlmClient.Message> conversationHistory;
     private final MemoryManager memoryManager;
     private final AutoCompactionManager autoCompactionManager;
     private final ConversationContext conversation;
     private final AgentLoop loop;
+    private final HarnessFeatures harness;
     private Supplier<String> externalContextSupplier = () -> "";
     private SkillRegistry skillRegistry;
     private Renderer renderer;
@@ -77,20 +72,22 @@ public class Agent {
         this.llmClient = llmClient;
         this.toolRegistry = toolRegistry;
         this.memoryManager = new MemoryManager(llmClient);
-        this.autoCompactionManager = new AutoCompactionManager(llmClient);
+        this.autoCompactionManager = new AutoCompactionManager(llmClient,
+                new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()), null,
+                        () -> toolRegistry.agentRegistry().describeForRecovery(6)));
         this.conversation = new ConversationContext("react", "agent", autoCompactionManager,
                 this::estimateToolsSchemaTokens);
-        this.conversationHistory = conversation.messages();
-        HarnessFeatures harness = HarnessFeatures.fromSystem();
+        this.harness = HarnessFeatures.fromSystem();
         this.toolRegistry.setContextOffloadEnabled(harness.contextOffload());
-        this.loop = new AgentLoop(toolRegistry, conversation, harness);
+        this.toolRegistry.setCoordinatorMode(coordinatorFromSystem());
+        this.loop = new AgentLoop(toolRegistry, conversation, DefaultTurnHooks.supplier(harness, toolRegistry));
         this.toolRegistry.setContextProfile(memoryManager.getContextProfile());
         this.toolRegistry.setCurrentModel(llmClient.getProviderName(), llmClient.getModelName());
         this.memoryManager.setProjectPath(this.toolRegistry.getProjectPath());
         this.memoryManager.setExternalContextTracker(this.toolRegistry.getExternalContextTracker());
         this.toolRegistry.setMemoryWriter((fact, scope, replaceId, keepBoth) ->
                 memoryManager.storeFact(fact, scope, replaceId, keepBoth).describe());
-        conversationHistory.add(LlmClient.Message.system(buildSystemPrompt("")));
+        conversation.append(LlmClient.Message.system(buildSystemPrompt("")), "system_prompt");
     }
 
     /**
@@ -125,6 +122,17 @@ public class Agent {
 
     public void setExternalContextSupplier(Supplier<String> externalContextSupplier) {
         this.externalContextSupplier = externalContextSupplier == null ? () -> "" : externalContextSupplier;
+    }
+
+    /** /skill use：把 Skill 正文作为内部消息放进当前对话。返回空串表示成功，否则是不能加载的原因。 */
+    public String loadSkillForUser(com.haocli.skill.Skill skill) {
+        com.haocli.tool.LoadedSkillMessages.UserLoad load =
+                com.haocli.tool.LoadedSkillMessages.forUser(skill, skillRegistry, conversation.messages());
+        if (load.message().isEmpty()) {
+            return load.reason();
+        }
+        conversation.append(LlmClient.Message.user(load.message()), "skill_injection");
+        return "";
     }
 
     public void setSkillRegistry(SkillRegistry skillRegistry) {
@@ -189,7 +197,7 @@ public class Agent {
      * the text the user actually submitted.
      */
     public String run(String userInput, String submittedUserInput) {
-        return runInternal(userInput, submittedUserInput, false);
+        return runInternal(userInput, submittedUserInput, false, false, AgentLoop.Checkpoints.NONE);
     }
 
     /**
@@ -198,10 +206,30 @@ public class Agent {
      * bare-title actionability heuristic is bypassed.
      */
     public String runExplicitTask(String userInput, String submittedUserInput) {
-        return runInternal(userInput, submittedUserInput, true);
+        return runInternal(userInput, submittedUserInput, true, false, AgentLoop.Checkpoints.NONE);
     }
 
-    private String runInternal(String userInput, String submittedUserInput, boolean explicitTaskEnvelope) {
+    public enum CheckpointPoint { BEFORE_MODEL, BEFORE_FINALIZATION, BEFORE_TOOLS, AFTER_TOOLS }
+
+    /**
+     * Background tasks may restore an already delivered prompt and require a committed
+     * checkpoint before advancing. A persistence exception stops the turn.
+     */
+    public String runCheckpointed(String prompt, String taskId, List<LlmClient.Message> restored,
+                                  Consumer<CheckpointPoint> checkpoint) {
+        Objects.requireNonNull(checkpoint, "checkpoint");
+        boolean continuing = !restored.isEmpty();
+        if (continuing) resumeConversation(taskId, restored);
+        AgentLoop.Checkpoints checkpoints = new AgentLoop.Checkpoints(
+                () -> checkpoint.accept(CheckpointPoint.BEFORE_MODEL),
+                () -> checkpoint.accept(CheckpointPoint.BEFORE_FINALIZATION),
+                () -> checkpoint.accept(CheckpointPoint.BEFORE_TOOLS),
+                () -> checkpoint.accept(CheckpointPoint.AFTER_TOOLS));
+        return runInternal(prompt, prompt, false, continuing, checkpoints);
+    }
+
+    private String runInternal(String userInput, String submittedUserInput, boolean explicitTaskEnvelope,
+                               boolean continuing, AgentLoop.Checkpoints checkpoints) {
         log.info("ReAct run started: inputLength={}", userInput == null ? 0 : userInput.length());
         TurnToolPolicy turnToolPolicy = explicitTaskEnvelope
                 ? TurnToolPolicy.forExplicitTask(
@@ -216,9 +244,11 @@ public class Agent {
             renderer().stream().println(AnsiStyle.subtle(
                     "  ℹ 这句输入看起来是标题或摘录，本轮未开放联网工具；需要搜索或抓取时请说明要做什么"));
         }
-        pruneHistoricalImagePayloads();
-        recordExpandedMcpResources(userInput, submittedUserInput);
-        storeExplicitBrowserMemoryHint(userInput);
+        conversation.pruneHistoricalImages("before_next_turn");
+        if (!continuing) {
+            recordExpandedMcpResources(userInput, submittedUserInput);
+            storeExplicitBrowserMemoryHint(userInput);
+        }
 
         // 检索相关长期记忆，注入到 system prompt
         ContextProfile contextProfile = memoryManager.getContextProfile();
@@ -227,25 +257,39 @@ public class Agent {
         taskHint = userInput == null ? "" : userInput;
         updateSystemPromptWithMemory(memoryContext);
 
-        conversation.append(ImageReferenceParser.userMessage(
-                userInput,
-                Path.of(toolRegistry.getProjectPath())), "user_input");
+        if (!continuing) {
+            conversation.append(ImageReferenceParser.userMessage(
+                    userInput, Path.of(toolRegistry.getProjectPath())), "user_input");
+        }
 
         // 终端和外部订阅者（无界面模式、Runtime API）看的是同一串事件；终端先画，订阅者后收。
         TerminalEventRenderer terminal = new TerminalEventRenderer(renderer(), this::pushStatus);
         com.haocli.agent.event.AgentEventListener external = eventListener;
+        com.haocli.agent.event.AgentEventListener events = event -> {
+            deliver(terminal, event);
+            deliver(external, event);
+        };
         AgentLoop.Turn turn = new AgentLoop.Turn(
                 llmClient,
                 turnToolPolicy,
                 steeringSafePoint,
                 new ReActHost(submittedUserInput, terminal),
                 () -> memoryManager.getContextProfile().compressionTriggerTokens(),
-                event -> {
-                    deliver(terminal, event);
-                    deliver(external, event);
-                },
-                runLimits);
-        return loop.run(turn).text();
+                events,
+                runLimits, true, checkpoints);
+        // 主 Agent 这一轮可以通过 agent 工具派子 Agent。带检查点的后台任务不开放：子 Agent 的中间步骤没有检查点。
+        SubAgentRunner subAgents = harness.subAgents() && checkpoints == AgentLoop.Checkpoints.NONE
+                ? new SubAgentRunner(llmClient, toolRegistry, turnToolPolicy, conversation.ledger(), harness,
+                        () -> memoryManager.getContextProfile().compressionTriggerTokens(),
+                        this::subAgentSystemPrompt, events)
+                : null;
+        ToolRegistry.SubAgentLauncher outerLauncher = toolRegistry.bindSubAgentLauncher(subAgents);
+        try {
+            return loop.run(turn).text();
+        } finally {
+            toolRegistry.bindSubAgentLauncher(outerLauncher);
+            if (subAgents != null) subAgents.close();
+        }
     }
 
     /** 一个订阅者出错不能影响另一个，也不能打断任务。 */
@@ -262,18 +306,9 @@ public class Agent {
      * 清空对话历史并重建基础系统提示，不影响长期记忆条目
      */
     public void clearHistory() {
-        autoCompactionManager.clear(conversationHistory);
         memoryManager.getExternalContextTracker().reset();
-        conversation.ledger().appendEvent(
-                ConversationLedger.HISTORY_CLEAR_EVENT,
-                "react",
-                "agent",
-                "slash_clear",
-                java.util.Map.of("discardedViewMessages", conversationHistory.size()));
-        conversationHistory.clear();
-        conversation.append(
-                LlmClient.Message.system(buildSystemPrompt("")),
-                "history_reset");
+        conversation.clearHistory("slash_clear");
+        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt("")), "history_reset");
     }
 
     /**
@@ -281,17 +316,14 @@ public class Agent {
      * 恢复后的对话会作为检查点写进本次会话记录，所以本次会话之后也能再被恢复。
      */
     public void resumeConversation(String fromSessionId, List<LlmClient.Message> messages) {
-        autoCompactionManager.clear(conversationHistory);
+        resumeConversation(fromSessionId, messages, 0L);
+    }
+
+    public void resumeConversation(String fromSessionId, List<LlmClient.Message> messages, long lastModelRequestMillis) {
         memoryManager.getExternalContextTracker().reset();
-        conversationHistory.clear();
-        conversation.append(
-                LlmClient.Message.system(buildSystemPrompt("")),
-                "history_reset");
-        if (messages != null) {
-            conversationHistory.addAll(messages);
-        }
-        recordRestoredExternalContext(conversationHistory);
-        conversation.recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId));
+        conversation.restoreHistory(LlmClient.Message.system(buildSystemPrompt("")), messages, fromSessionId,
+                lastModelRequestMillis);
+        recordRestoredExternalContext(conversation.messages());
     }
 
     /** 恢复的对话里读过网页、浏览器、MCP 或 curl 结果时，照样暂停自动写记忆。 */
@@ -312,9 +344,8 @@ public class Agent {
                 }
                 String name = toolCall.function().name();
                 if (!tracker.recordToolResult(name)
-                        && "execute_command".equals(name)
-                        && toolCall.function().arguments() != null
-                        && RESTORED_WEB_COMMAND.matcher(toolCall.function().arguments()).find()) {
+                        && com.haocli.memory.ExternalContextTracker.isRecordedWebCommand(
+                                name, toolCall.function().arguments())) {
                     tracker.record("execute_command(curl/wget)");
                 }
             }
@@ -354,14 +385,47 @@ public class Agent {
     }
 
     /**
-     * 将记忆上下文注入到 system prompt 中（替换 conversationHistory[0]）
+     * 将记忆上下文注入到 system prompt 中。
      */
     private void updateSystemPromptWithMemory(String memoryContext) {
         LlmClient.Message systemMessage = LlmClient.Message.system(buildSystemPrompt(memoryContext));
         conversation.replaceSystemPrompt(systemMessage, "memory_context_refresh");
     }
 
+    /** 子 Agent 的系统提示词：同样的项目规则和 Skill 索引，不带主对话的长期记忆；不改 /context 显示的组成。 */
+    private String subAgentSystemPrompt() {
+        List<com.haocli.prompt.ContextBlock> shown = lastPromptBlocks;
+        try {
+            return buildBaseSystemPrompt("");
+        } finally {
+            lastPromptBlocks = shown;
+        }
+    }
+
+    /** 系统属性 haocli.coordinator=on 时启动就是协调者模式。 */
+    public static final String COORDINATOR_PROPERTY = "haocli.coordinator";
+
+    private static boolean coordinatorFromSystem() {
+        String value = System.getProperty(COORDINATOR_PROPERTY);
+        return value != null && java.util.Set.of("on", "true", "1", "yes").contains(value.trim().toLowerCase());
+    }
+
+    public boolean coordinatorMode() {
+        return toolRegistry.coordinatorMode();
+    }
+
+    /** 切换协调者模式并重建系统提示词（会让提示缓存前缀失效一次；记忆上下文在下一轮开始时补回）。 */
+    public void setCoordinatorMode(boolean on) {
+        if (toolRegistry.coordinatorMode() == on) return;
+        toolRegistry.setCoordinatorMode(on);
+        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt("")), "coordinator_mode");
+    }
+
     private String buildSystemPrompt(String memoryContext) {
+        return buildBaseSystemPrompt(memoryContext) + (toolRegistry.coordinatorMode() ? CoordinatorPrompt.TEXT : "");
+    }
+
+    private String buildBaseSystemPrompt(String memoryContext) {
         List<com.haocli.prompt.ContextBlock> blocks = promptAssembler.assembleBlocks(PromptMode.AGENT,
                 PromptContext.builder()
                         .projectMemoryContext(buildProjectMemoryContext())
@@ -390,32 +454,21 @@ public class Agent {
         }
     }
 
-    private void pruneHistoricalImagePayloads() {
-        int messageCount = 0;
-        int imageCount = 0;
-        for (int i = 0; i < conversationHistory.size(); i++) {
-            LlmClient.Message message = conversationHistory.get(i);
-            int images = message.imagePartCount();
-            if (images <= 0) {
-                continue;
-            }
-            conversationHistory.set(i, message.withoutImageContent());
-            messageCount++;
-            imageCount += images;
-        }
-        if (imageCount > 0) {
-            log.info("Pruned historical image payloads before new ReAct turn: messages={}, images={}",
-                    messageCount, imageCount);
-        }
-    }
-
     /** 当前这轮用户输入（渐进加载排序用）；还没输入时为空。 */
     private String taskHint = "";
+
+    private boolean skillExposureRecorded;
 
     private String buildSkillIndex() {
         if (skillRegistry == null) return "";
         try {
-            return SkillIndexFormatter.format(skillRegistry.enabledSkills(), taskHint);
+            String index = SkillIndexFormatter.format(skillRegistry.enabledSkills(), taskHint);
+            if (!skillExposureRecorded && skillRegistry.stateStore() != null) {
+                skillExposureRecorded = true;
+                skillRegistry.stateStore().recordExposure(skillRegistry.enabledSkills().stream()
+                        .map(com.haocli.skill.Skill::name).filter(index::contains).toList());
+            }
+            return index;
         } catch (Exception e) {
             log.warn("Failed to build skill index", e);
             return "";
@@ -448,7 +501,7 @@ public class Agent {
      * 获取对话历史（用于调试）
      */
     public List<LlmClient.Message> getConversationHistory() {
-        return new ArrayList<>(conversationHistory);
+        return new ArrayList<>(conversation.messages());
     }
 
     public ConversationLedger getConversationLedger() {
@@ -483,7 +536,7 @@ public class Agent {
                     memoryManager.getExternalContextTracker().sources());
             return;
         }
-        List<String> recentTexts = conversationHistory.stream()
+        List<String> recentTexts = conversation.messages().stream()
                 .map(LlmClient.Message::content)
                 .filter(content -> content != null && !content.isBlank())
                 .toList();
@@ -511,7 +564,7 @@ public class Agent {
         // 分类估算 token 占用
         int systemTokens = 0, userTokens = 0, assistantTokens = 0, toolTokens = 0;
         int systemCount = 0, userCount = 0, assistantCount = 0, toolCount = 0;
-        for (LlmClient.Message msg : conversationHistory) {
+        for (LlmClient.Message msg : conversation.messages()) {
             int t = com.haocli.memory.TokenBudget.estimateMessagesTokens(java.util.List.of(msg));
             switch (msg.role()) {
                 case "system" -> { systemTokens += t; systemCount++; }
@@ -548,11 +601,13 @@ public class Agent {
                 formatTokens(triggerTokens),
                 (int) (profile.compressionTriggerRatio() * 100),
                 formatTokens(triggerRemaining)));
-        int clearTrigger = autoCompactionManager.toolResultClearTriggerTokens(triggerTokens);
-        sb.append("  旧工具结果清理: ")
-                .append(clearTrigger > 0
-                        ? formatTokens(clearTrigger) + " 触发，保留最近 "
-                                + autoCompactionManager.toolResultClearingConfig().keepRecent() + " 条"
+        sb.append("  Micro-Compact（空闲清理）  ")
+                .append(harness.contextFold() ? "距上次调用超过 60 分钟，保留最近 5 条可重新获取的结果" : "关闭")
+                .append("\n");
+        sb.append("  Context Collapse（请求投影）  ")
+                .append(harness.contextClearing() && autoCompactionManager.toolResultClearingConfig().enabled()
+                        ? formatTokens((int) Math.ceil(triggerTokens * 0.90)) + " 触发，"
+                          + formatTokens((int) Math.ceil(triggerTokens * 0.95)) + " 升级"
                         : "关闭")
                 .append("\n");
         sb.append("  自动压缩: ")
@@ -560,10 +615,35 @@ public class Agent {
                         ? "Session Memory 优先，完整摘要回退"
                         : "完整摘要（Session Memory 实验开关关闭）")
                 .append("\n");
+        if (conversation.summaryFailures() > 0) {
+            sb.append("  自动摘要熔断: 连续失败 ").append(conversation.summaryFailures()).append("/")
+                    .append(ConversationContext.SUMMARY_FAILURE_LIMIT)
+                    .append(conversation.summaryBreakerOpen() ? "，已暂停自动摘要（/compact 手动压缩成功后恢复）" : "")
+                    .append("\n");
+        }
         sb.append("  MCP resources 自动索引: ")
                 .append(profile.mcpResourceIndexEnabled() ? "开启" : "关闭（window 不足 32k）")
                 .append("\n");
         sb.append("  prompt cache: ").append(profile.promptCacheMode()).append("\n");
+        sb.append("  协调者模式: ").append(toolRegistry.coordinatorMode()
+                ? "开（主 Agent 只派活和只读，/coordinator off 关闭）" : "关（/coordinator on 开启）").append("\n");
+        sb.append("  子 Agent: 同一轮最多并行 ").append(SubAgentRunner.maxParallel()).append(" 个只读子 Agent，自定义类型 ")
+                .append(toolRegistry.agentDefinitions().all().size()).append(" 个，后台运行中 ")
+                .append(toolRegistry.agentRegistry().activeBackground()).append(" 个（/agents 查看）\n");
+        long injectedRules = com.haocli.prompt.NestedProjectMemory.loadedPaths(conversation.messages()).stream()
+                .filter(path -> path.startsWith(com.haocli.prompt.ProjectRules.DIR + "/")).count();
+        sb.append("  路径规则: ").append(com.haocli.prompt.ProjectRules.count(Path.of(toolRegistry.getProjectPath())))
+                .append(" 个（").append(com.haocli.prompt.ProjectRules.DIR)
+                .append("/，读写匹配的文件时注入一次），本会话上下文里已有 ").append(injectedRules).append(" 个\n");
+        List<String> ruleWarnings = com.haocli.prompt.ProjectRules.warnings(Path.of(toolRegistry.getProjectPath()));
+        if (!ruleWarnings.isEmpty()) {
+            sb.append("  规则提示: ").append(ruleWarnings.size()).append(" 条（只提示，不影响加载）\n");
+            ruleWarnings.stream().limit(3).forEach(w -> sb.append("    - ").append(w).append("\n"));
+        }
+        com.haocli.tool.DeferredToolConfig deferred = com.haocli.tool.DeferredToolConfig.fromSystem();
+        sb.append("  MCP 工具延迟加载: ").append(deferred.enabled()
+                ? "开启（工具定义超过输入预算 " + deferred.enablePercent() + "% 时生效，生效后用 tool_search 加载）"
+                : "关闭（-Dhaocli.tools.defer=on 开启）").append("\n");
         sb.append("\n");
         sb.append(memoryManager.getSystemStatus());
         return sb.toString();

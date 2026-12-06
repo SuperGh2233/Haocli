@@ -13,4 +13,18 @@ public interface TaskRunner {
     default String run(String prompt, AgentEventListener events) throws Exception {
         return run(prompt);
     }
+
+    /** Opts in to restart recovery and binds new tasks to this project and permission configuration. */
+    default String recoveryScope() {
+        return null;
+    }
+
+    default String run(DurableTask task, TaskExecution execution) throws Exception {
+        return run(task.prompt());
+    }
+
+    /** A recoverable turn can forward Agent events while using the same execution checkpoints. */
+    default String run(DurableTask task, TaskExecution execution, AgentEventListener events) throws Exception {
+        return run(task, execution);
+    }
 }

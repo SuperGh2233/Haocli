@@ -12,7 +12,7 @@ public class AgnesClient extends AbstractOpenAiCompatibleClient {
     public AgnesClient(String apiKey, String model, String baseUrl) {
         this.apiKey = apiKey;
         this.model = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
-        this.apiUrl = toChatCompletionsUrl(baseUrl);
+        this.apiUrl = chatCompletionsUrl(baseUrl, DEFAULT_BASE_URL);
     }
 
     @Override
@@ -43,14 +43,5 @@ public class AgnesClient extends AbstractOpenAiCompatibleClient {
     @Override
     public int maxContextWindow() {
         return 1_000_000;
-    }
-
-    private static String toChatCompletionsUrl(String baseUrl) {
-        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : DEFAULT_BASE_URL;
-        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
-        if (withoutTrailingSlash.endsWith("/chat/completions")) {
-            return withoutTrailingSlash;
-        }
-        return withoutTrailingSlash + "/chat/completions";
     }
 }

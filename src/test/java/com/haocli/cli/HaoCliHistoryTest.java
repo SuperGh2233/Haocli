@@ -39,7 +39,7 @@ class HaoCliHistoryTest {
     void configuresPersistentHistoryFileAndOptions() throws Exception {
         LineReader lineReader = newLineReader();
 
-        Main.configureHistory(lineReader, tempDir);
+        InputHistory.configureHistory(lineReader, tempDir);
 
         Path expected = tempDir.resolve(".haocli").resolve("history").resolve("input.history")
                 .toAbsolutePath().normalize();
@@ -56,12 +56,12 @@ class HaoCliHistoryTest {
     @Test
     void clearsPersistentHistory() throws Exception {
         LineReader lineReader = newLineReader();
-        Main.configureHistory(lineReader, tempDir);
+        InputHistory.configureHistory(lineReader, tempDir);
         History history = lineReader.getHistory();
         history.add("第一条");
         history.save();
 
-        Main.clearLineReaderHistory(lineReader);
+        InputHistory.clearLineReaderHistory(lineReader);
 
         assertTrue(history.isEmpty());
         Path expected = tempDir.resolve(".haocli").resolve("history").resolve("input.history")
@@ -74,7 +74,7 @@ class HaoCliHistoryTest {
         Path dir = Files.createDirectory(tempDir.resolve("history-dir"));
 
         assertEquals(dir.resolve("input.history").toAbsolutePath().normalize(),
-                Main.normalizeHistoryFile(dir));
+                InputHistory.normalizeHistoryFile(dir));
     }
 
     private static LineReader newLineReader() throws Exception {

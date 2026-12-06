@@ -11,7 +11,7 @@ date: 2026-04-24
 
 
 
-Hao CLI 已经更新到第7期了，ReAct、Plan-and-Execute、Memory、RAG、Multi-Agent、HITL，该有的都有了。
+Hao CLI 已经更新到第7期了，ReAct、Plan-and-Execute、Memory、代码搜索、Multi-Agent、HITL，该有的都有了。
 
 但有一个问题一直没解决——串行。
 
@@ -197,7 +197,7 @@ LLM 返回 `tool_calls` 的时候是有顺序的，Agent 需要按照同样的�
 
 这一节是 2026 年 9 月补的。第 7 期上线时，同一批次的所有工具都丢进线程池并行跑，后来代码审查发现一个问题：模型在同一轮对同一个文件发起多次 `edit_file`，每次编辑都是“读文件、改一处、整文件写回”，并行执行时后写的会把先写的改动盖掉。实测 50 轮里有 49 轮丢了改动，工具却都报告成功。
 
-现在的规则是按工具性质区分。`read_file`、`list_dir`、`glob_files`、`grep_code`、`search_code`、`web_search`、`web_fetch`、`load_skill` 这些只读工具放进白名单，可以并行；写文件、执行命令、MCP 调用、写记忆、回滚以及不在白名单里的工具，一律按模型给出的顺序逐个执行：
+现在的规则是按工具性质区分。`read_file`、`list_dir`、`glob_files`、`grep_code`、`web_search`、`web_fetch`、`load_skill` 这些只读工具放进白名单，可以并行；写文件、执行命令、MCP 调用、写记忆、回滚以及不在白名单里的工具，一律按模型给出的顺序逐个执行：
 
 ```java
 List<ToolExecutionResult> results = new ArrayList<>(invocations.size());
@@ -625,7 +625,7 @@ private boolean isDisallowedBroadScan(String command) {
 
 LLM 有时候为了“全面了解项目”会试图扫描整个磁盘，这在串行时就很烦（一个 `find /` 能跑好几分钟），并行时更不能忍。四个线程同时 `find /`，IO 直接打满，系统卡成狗。
 
-被拦截的命令会返回一个友好的错误信息，引导 LLM 用 `read_file`、`list_dir`、`search_code` 这些工具替代。
+被拦截的命令会返回一个友好的错误信息，引导 LLM 用 `read_file`、`list_dir`、`grep_code` 这些工具替代。
 
 ## 11、跑一遍看效果
 
@@ -699,7 +699,7 @@ Multi-Agent 模式更明显。`/team` 模式下，编排器发现两个独立步
 
 **项目名称**：Hao CLI — Java Agent CLI
 
-**项目简介**：基于 ReAct 范式从零实现的 Java Agent 命令行工具，集成 Plan-and-Execute、Memory、RAG、Multi-Agent、HITL 人工审批和异步并行执行，完整覆盖 AI Agent 核心技术栈。
+**项目简介**：基于 ReAct 范式从零实现的 Java Agent 命令行工具，集成 Plan-and-Execute、Memory、代码搜索、Multi-Agent、HITL 人工审批和异步并行执行，完整覆盖 AI Agent 核心技术栈。
 
 **核心职责**：
 

@@ -17,7 +17,7 @@ import java.util.Map;
  * <ul>
  *   <li>某个文件的 read_file 结果：之后同一范围又被读取过，或同一文件被写入、编辑过</li>
  *   <li>某条 execute_command 的输出：之后同一条命令又执行过</li>
- *   <li>list_dir / glob_files / grep_code / search_code：之后又用完全相同的参数调用过</li>
+ *   <li>list_dir / glob_files / grep_code：之后又用完全相同的参数调用过</li>
  * </ul>
  *
  * <p>以后面的结果为准，前面那次只留一行说明。只替换内容、不删消息；最近 {@value #KEEP_RECENT_TOOL_RESULTS}
@@ -137,7 +137,7 @@ public final class LocalFolder {
                     String command = args.path("command").asText("").trim();
                     yield new Call(tool, command.isEmpty() ? null : "cmd:" + command, null, abbreviate(command));
                 }
-                case "list_dir", "glob_files", "grep_code", "search_code" -> {
+                case "list_dir", "glob_files", "grep_code" -> {
                     String canonical = args.isObject() ? args.toString() : String.valueOf(argumentsJson);
                     yield new Call(tool, "call:" + tool + ":" + canonical, null, abbreviate(canonical));
                 }

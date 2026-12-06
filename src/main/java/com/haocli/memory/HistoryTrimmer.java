@@ -94,7 +94,7 @@ public final class HistoryTrimmer {
             int omitted = content.length() - HEAD_CHARS - TAIL_CHARS;
             String reduced = content.substring(0, HEAD_CHARS)
                     + "\n…\n" + MARKER + " 这次工具输出中间约 " + omitted
-                    + " 字符已从上下文省略以节省空间；需要完整内容时重新调用工具。\n…\n"
+                    + " 字符已从上下文省略以节省空间；需要更多信息时用只读工具核实。\n…\n"
                     + content.substring(content.length() - TAIL_CHARS);
             history.set(index, LlmClient.Message.tool(message.toolCallId(), reduced));
             trimmed++;

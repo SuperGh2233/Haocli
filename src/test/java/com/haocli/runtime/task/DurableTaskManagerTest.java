@@ -28,7 +28,7 @@ class DurableTaskManagerTest {
     }
 
     @Test
-    void recoversRunningTasksAsEnqueued(@TempDir Path tempDir) throws Exception {
+    void runningTasksWithoutCheckpointsRequireReview(@TempDir Path tempDir) throws Exception {
         Path db = tempDir.resolve("tasks.db");
         try (DurableTaskManager manager = new DurableTaskManager(db, prompt -> "never", 1)) {
             DurableTask task = manager.enqueue("resume me");
@@ -36,7 +36,9 @@ class DurableTaskManagerTest {
         }
 
         try (DurableTaskManager recovered = new DurableTaskManager(db, prompt -> "ok", 1)) {
-            assertEquals(TaskStatus.ENQUEUED, recovered.find(recovered.list(1).get(0).id()).orElseThrow().status());
+            DurableTask failed = recovered.list(1).get(0);
+            assertEquals(TaskStatus.FAILED, failed.status());
+            assertTrue(failed.error().contains("核实"));
         }
     }
 
@@ -85,10 +87,8 @@ class DurableTaskManagerTest {
     }
 
     private static void markRunning(DurableTaskManager manager, String id) throws Exception {
-        var field = DurableTaskManager.class.getDeclaredField("connection");
-        field.setAccessible(true);
-        java.sql.Connection connection = (java.sql.Connection) field.get(manager);
-        try (java.sql.PreparedStatement ps = connection.prepareStatement(
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + manager.dbPath());
+             var ps = connection.prepareStatement(
                 "UPDATE runtime_tasks SET status = 'running' WHERE id = ?")) {
             ps.setString(1, id);
             ps.executeUpdate();

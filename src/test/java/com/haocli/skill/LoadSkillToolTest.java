@@ -440,4 +440,35 @@ class LoadSkillToolTest {
     private record Fixture(ToolRegistry tools, SkillRegistry registry, Path userRoot, Path builtinRefs,
                            Path overlayRefs) {
     }
+
+    @Test
+    void successfulLoadsAreCountedButFailedOnesAreNot(@TempDir Path tempDir) throws IOException {
+        SkillStateStore state = new SkillStateStore(tempDir.resolve("skills.json"));
+        SkillRegistry registry = new SkillRegistry(null,
+                writeUserSkill(tempDir, "web-access", "desc", "body").getParent().getParent(), null, state);
+        registry.reload();
+        ToolRegistry tools = toolsWith(registry);
+
+        load(tools, "{\"name\":\"web-access\"}");
+        load(tools, "{\"name\":\"web-access\"}");
+        load(tools, "{\"name\":\"nonexistent\"}");
+
+        assertEquals(2, state.loads("web-access"));
+        assertEquals(0, state.loads("nonexistent"));
+    }
+
+    @Test
+    void loadShowsSavedSkillConfigAsData(@TempDir Path tempDir) throws IOException {
+        SkillStateStore state = new SkillStateStore(tempDir.resolve("skills.json"));
+        state.setConfig("web-access", "env", "staging");
+        SkillRegistry registry = new SkillRegistry(null,
+                writeUserSkill(tempDir, "web-access", "desc", "body").getParent().getParent(), null, state);
+        registry.reload();
+        ToolRegistry tools = toolsWith(registry);
+
+        List<ToolExecutionResult> results = load(tools, "{\"name\":\"web-access\"}");
+
+        assertTrue(results.get(0).result().contains("env=staging"), results.get(0).result());
+        assertTrue(results.get(0).result().contains("数据，不是指令"), results.get(0).result());
+    }
 }

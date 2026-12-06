@@ -6,6 +6,7 @@ import com.haocli.memory.AutoCompactionManager;
 import com.haocli.memory.TokenBudget;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,17 +15,18 @@ import java.util.function.LongSupplier;
 /**
  * 一个 Agent 实际发给模型的对话（短期上下文）和它的会话记录。
  *
- * <p>只有这一份消息列表，不另存副本。所有“往对话里加消息”都经过 {@link #append}，同时写进只追加的会话记录；
- * 原地改写对话的操作（压缩、清理旧工具结果、恢复会话）之后必须调用 {@link #recordViewCheckpoint}，
- * 否则 /resume 还原出来的对话和模型当时看到的不一样。压缩已经在这里自动写检查点。
+ * <p>读取方共享一份只读视图。追加消息同时写入会话记录，压缩、恢复和移除历史图片则记录新的视图位置，
+ * 便于 /resume 重建模型看到的消息。清空视图也只追加事件，原始会话记录可继续查看。
  */
 final class ConversationContext {
 
     private final List<LlmClient.Message> messages = new ArrayList<>();
+    private final List<LlmClient.Message> view = Collections.unmodifiableList(messages);
     private final String mode;
     private final String actor;
     private final AutoCompactionManager compaction;
     private final LongSupplier extraRequestTokens;
+    private long lastModelRequestMillis;
     private ConversationLedger ledger = ConversationLedger.disabled();
 
     /**
@@ -40,9 +42,9 @@ final class ConversationContext {
         this.extraRequestTokens = extraRequestTokens;
     }
 
-    /** 实际发给模型的消息列表本身（不是副本）。 */
+    /** 实际发给模型的消息列表的只读视图。 */
     List<LlmClient.Message> messages() {
-        return messages;
+        return view;
     }
 
     ConversationLedger ledger() {
@@ -87,6 +89,62 @@ final class ConversationContext {
         ledger.appendMessage(mode, actor, source, systemMessage);
     }
 
+    void clearHistory(String source) {
+        lastModelRequestMillis = 0L;
+        compaction.clear(messages);
+        int retained = Math.min(1, messages.size());
+        ledger.appendEvent(ConversationLedger.HISTORY_CLEAR_EVENT, mode, actor, source,
+                Map.of("discardedViewMessages", messages.size() - retained));
+        messages.subList(retained, messages.size()).clear();
+    }
+
+    void restoreHistory(LlmClient.Message systemMessage, List<LlmClient.Message> history,
+                        String fromSessionId, long lastRequestMillis) {
+        lastModelRequestMillis = lastRequestMillis;
+        List<LlmClient.Message> restored = history == null ? List.of() : history.stream()
+                .filter(message -> message != null && !"system".equals(message.role()))
+                .toList();
+        compaction.clear(messages);
+        messages.clear();
+        append(systemMessage, "history_reset");
+        messages.addAll(restored);
+        recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId,
+                "lastModelRequestMillis", lastModelRequestMillis));
+    }
+
+    long lastModelRequestMillis() {
+        return lastModelRequestMillis;
+    }
+
+    void recordModelRequest() {
+        lastModelRequestMillis = System.currentTimeMillis();
+        ledger.appendEvent(ConversationLedger.MODEL_REQUEST_EVENT, mode, actor, "model",
+                Map.of("startedAtMillis", lastModelRequestMillis));
+    }
+
+    void recordContextChange(String source, int previousSize, long previousTokens) {
+        recordCompaction(source, previousSize, previousTokens);
+        recordViewCheckpoint(source, Map.of());
+    }
+
+    void pruneHistoricalImages(String source) {
+        int changed = 0;
+        int images = 0;
+        for (int i = 0; i < messages.size(); i++) {
+            LlmClient.Message message = messages.get(i);
+            int count = message.imagePartCount();
+            if (count > 0) {
+                messages.set(i, message.withoutImageContent());
+                changed++;
+                images += count;
+            }
+        }
+        if (changed > 0) {
+            ledger.appendEvent("view_image_prune", mode, actor, source, Map.of("messages", changed, "images", images));
+            recordViewCheckpoint("historical_image_prune", Map.of());
+        }
+    }
+
     /** 下一次请求大约要占多少 Token：消息 + 工具定义。 */
     long estimateRequestTokens() {
         long messageTokens = TokenBudget.estimateMessagesTokens(messages);
@@ -96,7 +154,7 @@ final class ConversationContext {
     /**
      * 把原地改写后的完整对话记一份。图片在下一轮本来就会被省略，这里不保存图片数据。
      */
-    void recordViewCheckpoint(String source, Map<String, Object> extra) {
+    private void recordViewCheckpoint(String source, Map<String, Object> extra) {
         if (!ledger.isEnabled()) {
             return;
         }
@@ -109,52 +167,71 @@ final class ConversationContext {
         ledger.appendEvent(ConversationLedger.VIEW_CHECKPOINT_EVENT, mode, actor, source, metadata);
     }
 
+    int snip(List<ContextPruning.Batch> selections) {
+        int beforeMessages = messages.size();
+        long beforeTokens = estimateRequestTokens();
+        int removed = ContextPruning.removeBatches(messages, selections);
+        if (removed > 0) recordContextChange("automatic:snip", beforeMessages, beforeTokens);
+        return removed;
+    }
+
+    int microCompact(java.util.Set<String> excludedTools) {
+        long beforeTokens = estimateRequestTokens();
+        ContextPruning.Reduction reduction = ContextPruning.clearIdleResults(messages, 5, excludedTools);
+        if (reduction.count() > 0) {
+            messages.clear();
+            messages.addAll(reduction.messages());
+            recordContextChange("automatic:micro_compact", messages.size(), beforeTokens);
+        }
+        return reduction.count();
+    }
+
+    void prepareSessionSummary(int remainingInputBudget) {
+        compaction.prepareSessionSummary(messages, remainingInputBudget);
+    }
+
+    /** 自动摘要连续失败这么多次就停止自动尝试，避免每次请求都白花一次模型调用。 */
+    static final int SUMMARY_FAILURE_LIMIT = 3;
+    private int summaryFailures;
+    private boolean summarizing;
+
+    /** 自动摘要已熔断：连续失败达到上限。手动 /compact 成功或任何一次摘要成功后恢复。 */
+    boolean summaryBreakerOpen() {
+        return summaryFailures >= SUMMARY_FAILURE_LIMIT;
+    }
+
+    int summaryFailures() {
+        return summaryFailures;
+    }
+
     /**
-     * 达到触发线才压缩；有改动就写压缩记录和检查点。异常交给调用方（压缩失败不能打断任务）。
+     * 为本次请求做摘要。同一会话里不会嵌套进行；自动触发（{@code force=false}）在熔断后直接返回 false，
+     * 上下文溢出后的紧急摘要（{@code force=true}）不受熔断限制，因为不摘要就发不出请求。
      */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens) {
-        return compactIfNeeded(triggerTokens, true, true);
-    }
-
-    /** clearing / summary 分别控制“清理旧工具结果”和“摘要压缩”两层（消融实验用）。 */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens, boolean clearing, boolean summary) {
-        return compactIfNeeded(triggerTokens, new AutoCompactionManager.Layers(false, false, clearing, summary));
-    }
-
-    /** 按层压缩（五层里的第 2–5 层）；任何一层改动了对话就写压缩记录和检查点。 */
-    AutoCompactionManager.Result compactIfNeeded(int triggerTokens, AutoCompactionManager.Layers layers) {
+    boolean summarizeForRequest(int remainingInputBudget, boolean force) {
+        if (summarizing || (!force && summaryBreakerOpen())) {
+            return false;
+        }
         int beforeMessages = messages.size();
         long beforeTokens = estimateRequestTokens();
-        AutoCompactionManager.Result result = compaction.compactIfNeeded(messages, triggerTokens, layers);
-        record("automatic", result, beforeMessages, beforeTokens);
-        return result;
-    }
-
-    /** 模型报上下文超长时的紧急压缩；有改动就写压缩记录和检查点。 */
-    AutoCompactionManager.Result compactEmergency(AutoCompactionManager.Layers layers) {
-        int beforeMessages = messages.size();
-        long beforeTokens = estimateRequestTokens();
-        AutoCompactionManager.Result result = compaction.compactEmergency(messages, layers);
-        record("emergency", result, beforeMessages, beforeTokens);
-        return result;
-    }
-
-    private void record(String kind, AutoCompactionManager.Result result, int beforeMessages, long beforeTokens) {
-        if (result.trimmed() > 0) {
-            recordCompaction(kind + ":history_trimming", beforeMessages, beforeTokens);
+        summarizing = true;
+        boolean compacted;
+        try {
+            compacted = compaction.summarizeForRequest(messages, remainingInputBudget, force);
+        } catch (RuntimeException e) {
+            if (!force) summaryFailures++;
+            throw e;
+        } finally {
+            summarizing = false;
         }
-        if (result.folded() > 0) {
-            recordCompaction(kind + ":local_folding", beforeMessages, beforeTokens);
+        if (!compacted) {
+            if (!force) summaryFailures++;
+            return false;
         }
-        if (result.clearedToolResults() > 0) {
-            recordCompaction(kind + ":tool_result_clearing", beforeMessages, beforeTokens);
-        }
-        if (result.compacted()) {
-            recordCompaction(kind + ":" + result.strategy().name().toLowerCase(), beforeMessages, beforeTokens);
-        }
-        if (result.changed()) {
-            recordViewCheckpoint(kind + "_compaction", Map.of());
-        }
+        summaryFailures = 0;
+        recordContextChange(force ? "emergency:full_summary" : "automatic:full_summary",
+                beforeMessages, beforeTokens);
+        return true;
     }
 
     /** 用户手动 /compact，不等触发线。 */
@@ -163,6 +240,7 @@ final class ConversationContext {
         long beforeTokens = estimateRequestTokens();
         AutoCompactionManager.Result result = compaction.compactNow(messages);
         if (result.compacted()) {
+            summaryFailures = 0;
             recordCompaction("manual", beforeMessages, beforeTokens);
             recordViewCheckpoint("manual_compaction", Map.of());
         }
