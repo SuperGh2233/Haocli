@@ -5,8 +5,6 @@ import com.haocli.agent.event.AgentEventListener;
 import com.haocli.history.ConversationLedger;
 import com.haocli.llm.LlmClient;
 import com.haocli.render.ToolCallSummary;
-import com.haocli.llm.LlmTraceLogger;
-import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.memory.AutoCompactionManager;
 import com.haocli.memory.ContextRecovery;
 import com.haocli.context.ContextProfile;
@@ -16,11 +14,8 @@ import com.haocli.prompt.PromptMode;
 import com.haocli.prompt.ProjectMemoryLoader;
 import com.haocli.skill.SkillIndexFormatter;
 import com.haocli.skill.SkillRegistry;
-import com.haocli.tool.LoadedSkillMessages;
 import com.haocli.tool.ToolRegistry;
-import com.haocli.tool.ToolResultBoundary;
 import com.haocli.tool.ToolRegistry.ToolExecutionResult;
-import com.haocli.tool.ToolRegistry.ToolInvocation;
 import com.haocli.tool.TurnToolPolicy;
 import com.haocli.util.AnsiStyle;
 import com.haocli.util.TerminalMarkdownRenderer;
@@ -28,7 +23,6 @@ import com.haocli.image.ImageReferenceParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -139,13 +133,6 @@ public class SubAgent {
         } catch (Exception e) {
             log.warn("[{}] failed to build skill index", name, e);
             return "";
-        }
-    }
-
-    /** load_skill 成功后，同一任务的下一次 LLM 请求前就把 Skill 正文追加进历史。 */
-    private void appendLoadedSkillMessage(String skills) {
-        if (!skills.isEmpty()) {
-            conversation.append(LlmClient.Message.user(skills), "skill_injection");
         }
     }
 

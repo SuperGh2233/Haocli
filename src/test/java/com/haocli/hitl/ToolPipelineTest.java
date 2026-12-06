@@ -1,6 +1,5 @@
 package com.haocli.hitl;
 
-import com.haocli.policy.AuditLog;
 import com.haocli.tool.ToolOutput;
 import com.haocli.tool.ToolRegistry;
 import com.haocli.tool.ToolStatus;

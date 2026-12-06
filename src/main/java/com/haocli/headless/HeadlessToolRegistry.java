@@ -1,7 +1,5 @@
 package com.haocli.headless;
 
-import com.haocli.llm.LlmClient;
-import com.haocli.policy.AuditLog;
 import com.haocli.tool.ToolOutput;
 import com.haocli.tool.ToolRegistry;
 
@@ -9,7 +7,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 无界面模式的工具注册表：没有人能确认，所以按白名单放行，其余一律拒绝。

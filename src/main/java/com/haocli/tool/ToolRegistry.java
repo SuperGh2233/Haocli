@@ -51,8 +51,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.Locale;
-import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * 工具注册表 - 管理所有可用工具
@@ -1013,10 +1011,6 @@ public class ToolRegistry {
         } catch (NumberFormatException e) {
             return fallback;
         }
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(value, max));
     }
 
     private static boolean parseBoolean(String value, boolean fallback) {
@@ -2207,10 +2201,6 @@ public class ToolRegistry {
                 ? "MCP server 提供的外部工具"
                 : descriptor.description();
         return base + " (MCP server: " + descriptor.serverName() + ", tool: " + descriptor.name() + ")";
-    }
-
-    private String executeCommand(String command) {
-        return executeCommandOutput(command).text();
     }
 
     private ToolOutput executeCommandOutput(String command) {

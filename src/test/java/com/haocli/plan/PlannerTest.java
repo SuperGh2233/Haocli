@@ -1,7 +1,6 @@
 package com.haocli.plan;
 
 import com.haocli.llm.GLMClient;
-import com.haocli.llm.LlmClient;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
