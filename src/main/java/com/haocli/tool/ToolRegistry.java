@@ -14,7 +14,6 @@ import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.lsp.LspManager;
 import com.haocli.mcp.protocol.McpToolDescriptor;
 import com.haocli.policy.AuditLog;
-import com.haocli.policy.CommandGuard;
 import com.haocli.policy.PathGuard;
 import com.haocli.policy.PolicyException;
 import com.haocli.runtime.CancellationContext;
@@ -37,9 +36,6 @@ import com.haocli.web.WebFetcher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.InputStreamReader;
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -62,9 +58,6 @@ public class ToolRegistry {
     private static final int DEFAULT_COMMAND_TIMEOUT_SECONDS = 60;
     private static final int DEFAULT_TOOL_BATCH_TIMEOUT_SECONDS = 90;
     private static final int MAX_PARALLEL_TOOLS = 4;
-    private static final int MAX_COMMAND_OUTPUT_CHARS = 8_000;
-    // 开启工具输出卸载时，命令输出先完整捕获到这个上限，超过 MAX_COMMAND_OUTPUT_CHARS 的部分写入会话文件而不是丢弃。
-    private static final int MAX_COMMAND_CAPTURE_CHARS = 2_000_000;
     private static final String STEP_SEARCH_SERVER = "step_search";
     private static final String STEP_SEARCH_TOOL = "mcp__" + STEP_SEARCH_SERVER + "__web_search";
     private static final String STEP_FETCH_TOOL = "mcp__" + STEP_SEARCH_SERVER + "__web_fetch";
@@ -97,7 +90,7 @@ public class ToolRegistry {
     /** Fair lifecycle lock: an invocation runs against one registration while replacement/revocation waits. */
     private final java.util.concurrent.locks.ReentrantReadWriteLock mcpToolLock =
             new java.util.concurrent.locks.ReentrantReadWriteLock(true);
-    private final long commandTimeoutSeconds;
+    private final ShellCommandRunner commandRunner;
     private final long toolBatchTimeoutSeconds;
     private static final int DEFAULT_FETCH_MAX_CHARS = 8_000;
     private String projectPath = System.getProperty("user.dir");
@@ -133,15 +126,8 @@ public class ToolRegistry {
     private boolean customSnapshotService;
     private ToolResultOffloader toolResultOffloader = ToolResultOffloader.fromConfiguration(Path.of(projectPath));
     private volatile boolean contextOffloadEnabled = true;
-    private boolean sanitizeCommandEnvironment;
-    private volatile CommandSandbox commandSandbox;
     /** 交互式沙箱模式；null 表示未经 {@link #configureCommandSandbox} 配置（例如基准评测入口）。 */
     private volatile CommandSandboxMode commandSandboxMode;
-    /** REQUIRED 模式下沙箱不可用的原因；非 null 时 execute_command 拒绝执行。 */
-    private volatile String commandSandboxRequiredFailure;
-    private volatile CommandExecutionObserver commandExecutionObserver;
-    private final java.util.concurrent.atomic.AtomicLong commandInvocationIds = new java.util.concurrent.atomic.AtomicLong();
-    private final java.util.concurrent.atomic.AtomicLong commandObservationFailures = new java.util.concurrent.atomic.AtomicLong();
     private volatile String currentProvider = "";
     private volatile String currentModel = "";
 
@@ -249,7 +235,7 @@ public class ToolRegistry {
     }
 
     ToolRegistry(long commandTimeoutSeconds, long toolBatchTimeoutSeconds) {
-        this.commandTimeoutSeconds = commandTimeoutSeconds;
+        this.commandRunner = new ShellCommandRunner(commandTimeoutSeconds, () -> projectPath, () -> toolResultOffloader);
         this.toolBatchTimeoutSeconds = toolBatchTimeoutSeconds;
         // 注册内置工具
         registerFileTools();
@@ -381,16 +367,16 @@ public class ToolRegistry {
      * prevent model-authentication credentials from leaking into evaluated shells.
      */
     public void setSanitizeCommandEnvironment(boolean sanitizeCommandEnvironment) {
-        this.sanitizeCommandEnvironment = sanitizeCommandEnvironment;
+        commandRunner.setSanitizeEnvironment(sanitizeCommandEnvironment);
     }
 
     /** Optional diagnostics only; observer exceptions never change command policy or results. */
     public void setCommandExecutionObserver(CommandExecutionObserver observer) {
-        this.commandExecutionObserver = observer;
+        commandRunner.setObserver(observer);
     }
 
     public long getCommandObservationFailures() {
-        return commandObservationFailures.get();
+        return commandRunner.observationFailures();
     }
 
     /**
@@ -400,7 +386,7 @@ public class ToolRegistry {
      * Normal interactive behavior is unchanged until this method is called.
      */
     public void setCommandSandboxRoot(Path workspaceRoot) {
-        this.commandSandbox = CommandSandbox.enable(workspaceRoot);
+        commandRunner.setSandbox(CommandSandbox.enable(workspaceRoot));
     }
 
     /**
@@ -414,13 +400,13 @@ public class ToolRegistry {
 
     CommandSandboxStatus applyCommandSandbox(CommandSandboxMode mode, CommandSandboxDetector.Activation activation) {
         this.commandSandboxMode = mode == null ? CommandSandboxMode.OFF : mode;
-        this.commandSandbox = activation.sandbox();
-        this.commandSandboxRequiredFailure = activation.requiredFailure();
+        commandRunner.setSandbox(activation.sandbox());
+        commandRunner.setRequiredSandboxFailure(activation.requiredFailure());
         return activation.status();
     }
 
     boolean isCommandSandboxEnabled() {
-        return commandSandbox != null;
+        return commandRunner.sandbox() != null;
     }
 
     public void setContextProfile(ContextProfile contextProfile) {
@@ -692,7 +678,7 @@ public class ToolRegistry {
                 "execute_command",
                 "在当前项目目录中执行短时 Shell 命令（默认 60 秒超时，不允许全盘扫描）",
                 createParameters(new Param("command", "string", "要执行的命令", true)),
-                args -> executeCommandOutput(args.get("command"))
+                args -> commandRunner.run(args.get("command"))
         ));
     }
 
@@ -2201,227 +2187,6 @@ public class ToolRegistry {
                 ? "MCP server 提供的外部工具"
                 : descriptor.description();
         return base + " (MCP server: " + descriptor.serverName() + ", tool: " + descriptor.name() + ")";
-    }
-
-    private ToolOutput executeCommandOutput(String command) {
-        String normalized = command == null ? "" : command.trim();
-        CommandExecutionObserver observer = commandExecutionObserver;
-        CommandObservation observation = observer == null ? null
-                : new CommandObservation(commandInvocationIds.incrementAndGet(), observer, normalized, projectPath);
-        if (normalized.isEmpty()) {
-            observeCommand(observation, CommandExecutionObserver.Phase.REJECTED,
-                    CommandExecutionObserver.Outcome.EMPTY_COMMAND, null);
-            return ToolOutput.failure("执行命令失败: 命令不能为空");
-        }
-        String denyReason = CommandGuard.check(normalized);
-        if (denyReason != null) {
-            observeCommand(observation, CommandExecutionObserver.Phase.REJECTED,
-                    CommandExecutionObserver.Outcome.POLICY_DENIED, null);
-            // 抛 PolicyException 让外层 executeTool 统一写 audit 并格式化拒绝消息，
-            // 命令围栏与路径围栏的拒绝路径走同一个出口。
-            throw new PolicyException(denyReason, PolicyException.Kind.COMMAND);
-        }
-        String sandboxFailure = commandSandboxRequiredFailure;
-        if (commandSandbox == null && sandboxFailure != null) {
-            observeCommand(observation, CommandExecutionObserver.Phase.REJECTED,
-                    CommandExecutionObserver.Outcome.POLICY_DENIED, null);
-            throw new PolicyException("命令沙箱不可用（" + sandboxFailure + "），"
-                    + CommandSandboxMode.ENV + "=required 时不在宿主直接执行命令", PolicyException.Kind.COMMAND);
-        }
-
-        ExecutorService outputReaderExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread thread = new Thread(r, "haocli-command-output");
-            thread.setDaemon(true);
-            return thread;
-        });
-
-        Process process = null;
-        try {
-            CommandSandbox activeSandbox = commandSandbox;
-            CommandSandbox.Invocation sandboxInvocation = activeSandbox == null
-                    ? null
-                    : activeSandbox.prepare(Path.of(projectPath), normalized);
-            ProcessBuilder pb = sandboxInvocation == null
-                    ? new ProcessBuilder("bash", "-c", normalized)
-                    : new ProcessBuilder(sandboxInvocation.arguments());
-            pb.directory(sandboxInvocation == null
-                    ? new File(projectPath)
-                    : sandboxInvocation.workingDirectory().toFile());
-            pb.redirectErrorStream(true);
-            if (sanitizeCommandEnvironment || activeSandbox != null) {
-                removeSensitiveCommandEnvironment(pb.environment());
-            }
-            if (activeSandbox != null) {
-                activeSandbox.configureEnvironment(pb.environment());
-            }
-            if (observation != null) observation.arguments = List.copyOf(pb.command());
-            process = pb.start();
-            if (observation != null) observation.processId = process.pid();
-            observeCommand(observation, CommandExecutionObserver.Phase.STARTED,
-                    CommandExecutionObserver.Outcome.NONE, null);
-
-            Process runningProcess = process;
-            Future<String> outputFuture = outputReaderExecutor.submit(() -> readProcessOutput(runningProcess));
-
-            boolean finished = waitForCommand(process);
-            if (!finished) {
-                boolean cancelled = CancellationContext.isCancelled();
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
-                outputFuture.cancel(true);
-                ToolOutput result = ToolOutput.unknown(
-                        cancelled ? "命令启动后被取消，副作用待核实。"
-                                : "命令执行超时（" + commandTimeoutSeconds + "秒），已请求强制终止");
-                if (observation != null && !process.isAlive()) observation.exitCode = process.exitValue();
-                observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
-                        cancelled ? CommandExecutionObserver.Outcome.INTERRUPTED
-                                : CommandExecutionObserver.Outcome.TIMED_OUT, result);
-                return result;
-            }
-
-            String output = getCommandOutput(outputFuture);
-            int exitCode = process.exitValue();
-            String result = String.format("命令执行完成 (exit code: %d)\n%s", exitCode, output);
-            ToolOutput toolOutput = exitCode == 0 ? ToolOutput.text(result) : ToolOutput.failure(result);
-            if (observation != null) observation.exitCode = exitCode;
-            observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
-                    CommandExecutionObserver.Outcome.EXITED, toolOutput);
-            return toolOutput;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (process != null) {
-                process.destroyForcibly();
-            }
-            ToolOutput result = process == null ? ToolOutput.skipped("命令启动前被取消。")
-                    : ToolOutput.unknown("命令启动后被取消，副作用待核实。");
-            observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
-                    CommandExecutionObserver.Outcome.INTERRUPTED, result);
-            return result;
-        } catch (Exception e) {
-            if (process != null) {
-                process.destroyForcibly();
-            }
-            ToolOutput result = process == null ? ToolOutput.failure("执行命令失败: " + e.getMessage())
-                    : ToolOutput.unknown("命令已启动，但未能取得完整结果: " + e.getMessage());
-            observeCommand(observation, CommandExecutionObserver.Phase.FINISHED,
-                    CommandExecutionObserver.Outcome.FAILED, result);
-            return result;
-        } finally {
-            outputReaderExecutor.shutdownNow();
-        }
-    }
-
-    private boolean waitForCommand(Process process) throws InterruptedException {
-        long started = System.nanoTime();
-        long budget = TimeUnit.SECONDS.toNanos(commandTimeoutSeconds);
-        long poll = TimeUnit.MILLISECONDS.toNanos(100);
-        while (!CancellationContext.isCancelled()) {
-            long remaining = budget - (System.nanoTime() - started);
-            if (remaining <= 0) {
-                break;
-            }
-            if (process.waitFor(Math.min(remaining, poll), TimeUnit.NANOSECONDS)) {
-                return true;
-            }
-        }
-        return !process.isAlive();
-    }
-
-    private void observeCommand(CommandObservation observation, CommandExecutionObserver.Phase phase,
-                                CommandExecutionObserver.Outcome outcome, ToolOutput output) {
-        if (observation == null) return;
-        try {
-            String hash = output == null ? "" : java.util.HexFormat.of().formatHex(
-                    java.security.MessageDigest.getInstance("SHA-256").digest(output.text().getBytes(StandardCharsets.UTF_8)));
-            observation.observer.onEvent(new CommandExecutionObserver.Event(observation.id, phase,
-                    observation.command, observation.workingDirectory, observation.arguments,
-                    observation.processId, System.currentTimeMillis(), observation.exitCode, outcome,
-                    hash, output == null ? 0 : output.text().length()));
-        } catch (Throwable failure) {
-            if (failure instanceof VirtualMachineError fatal) throw fatal;
-            if (failure instanceof ThreadDeath stopped) throw stopped;
-            commandObservationFailures.incrementAndGet();
-        }
-    }
-
-    private static final class CommandObservation {
-        final long id;
-        final CommandExecutionObserver observer;
-        final String command, workingDirectory;
-        List<String> arguments = List.of();
-        long processId;
-        Integer exitCode;
-        CommandObservation(long id, CommandExecutionObserver observer, String command, String workingDirectory) {
-            this.id = id; this.observer = observer; this.command = command; this.workingDirectory = workingDirectory;
-        }
-    }
-
-    static void removeSensitiveCommandEnvironment(Map<String, String> environment) {
-        if (environment == null || environment.isEmpty()) {
-            return;
-        }
-        environment.keySet().removeIf(ToolRegistry::isSensitiveEnvironmentName);
-    }
-
-    static boolean isSensitiveEnvironmentName(String name) {
-        if (name == null || name.isBlank()) {
-            return false;
-        }
-        String normalized = name.trim().toUpperCase(Locale.ROOT);
-        return normalized.endsWith("_API_KEY")
-                || normalized.endsWith("_AUTH_TOKEN")
-                || normalized.endsWith("_ACCESS_TOKEN")
-                || normalized.endsWith("_REFRESH_TOKEN")
-                || normalized.endsWith("_SECRET")
-                || normalized.endsWith("_PASSWORD")
-                || normalized.contains("PRIVATE_KEY")
-                || normalized.contains("SECRET_ACCESS_KEY")
-                || normalized.contains("CLIENT_SECRET")
-                || normalized.equals("ANTHROPIC_AUTH_TOKEN")
-                || normalized.equals("AUTHORIZATION");
-    }
-
-    private String readProcessOutput(Process process) throws Exception {
-        boolean offload = toolResultOffloader.isEnabled();
-        int captureLimit = offload ? MAX_COMMAND_CAPTURE_CHARS : MAX_COMMAND_OUTPUT_CHARS;
-        StringBuilder output = new StringBuilder();
-        boolean overflow = false;
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                if (output.length() < captureLimit) {
-                    int remaining = captureLimit - output.length();
-                    if (line.length() > remaining) {
-                        output.append(line, 0, remaining);
-                        overflow = true;
-                    } else {
-                        output.append(line);
-                    }
-                    output.append("\n");
-                } else {
-                    overflow = true;
-                }
-            }
-        }
-        if (output.length() <= MAX_COMMAND_OUTPUT_CHARS) {
-            return output.toString();
-        }
-        if (offload) {
-            String full = overflow
-                    ? output + "...(超过 " + MAX_COMMAND_CAPTURE_CHARS + " 字符的部分未保存)\n"
-                    : output.toString();
-            return toolResultOffloader.offload("execute_command", full, MAX_COMMAND_OUTPUT_CHARS);
-        }
-        return output.substring(0, MAX_COMMAND_OUTPUT_CHARS) + "\n...(输出已截断)";
-    }
-
-    private String getCommandOutput(Future<String> outputFuture) throws Exception {
-        try {
-            return outputFuture.get(2, TimeUnit.SECONDS);
-        } catch (TimeoutException e) {
-            outputFuture.cancel(true);
-            return "(命令已结束，但输出读取超时)";
-        }
     }
 
     // 记录定义
