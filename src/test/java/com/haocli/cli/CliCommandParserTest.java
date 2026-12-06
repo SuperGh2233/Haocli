@@ -130,7 +130,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider free-llm-api --base-url http://localhost:5173/v1 --api-key sk-test --model auto --default");
 
         assertNull(update.error());
@@ -143,7 +143,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesXfyunProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider xfyun --base-url https://maas-api.cn-huabei-1.xf-yun.com/v2 --api-key sk-test --model Qwen3.6-35B-A3B --lora-id 0 --default");
 
         assertNull(update.error());
@@ -157,7 +157,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesAgnesProviderConfigUpdate() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider agnes-ai --base-url https://apihub.agnes-ai.com/v1 --api-key sk-test --model agnes-2.0-flash --default");
 
         assertNull(update.error());
@@ -170,7 +170,7 @@ class CliCommandParserTest {
 
     @Test
     void parsesHunyuanProviderConfigUpdateFromHy4Alias() {
-        Main.ProviderConfigUpdate update = Main.parseProviderConfigUpdate(
+        ConfigCommand.ProviderConfigUpdate update = ConfigCommand.parseProviderConfigUpdate(
                 "provider hy4 --base-url https://tokenhub.tencentmaas.com/v1 --api-key sk-test --model hy4-preview --default");
 
         assertNull(update.error());
