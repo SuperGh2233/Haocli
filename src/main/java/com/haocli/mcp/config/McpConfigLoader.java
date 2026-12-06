@@ -1,12 +1,11 @@
 package com.haocli.mcp.config;
 
+import com.haocli.config.DotEnv;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
-import java.io.BufferedReader;
-import java.io.FileReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -257,24 +256,11 @@ public class McpConfigLoader {
     }
 
     private static String readFromDotEnv(Path file, String key) {
-        if (file == null || Files.notExists(file)) {
-            return null;
-        }
-        try (BufferedReader reader = new BufferedReader(new FileReader(file.toFile()))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty() || line.startsWith("#")) {
-                    continue;
-                }
-                if (line.startsWith(key + "=")) {
-                    return stripOptionalQuotes(line.substring((key + "=").length()).trim());
-                }
-            }
+        try {
+            return stripOptionalQuotes(DotEnv.read(file, key));
         } catch (IOException error) {
             throw new IllegalArgumentException("MCP 环境配置不可读取");
         }
-        return null;
     }
 
     private static String stripOptionalQuotes(String value) {

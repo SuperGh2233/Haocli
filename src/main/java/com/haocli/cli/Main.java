@@ -9,6 +9,7 @@ import com.haocli.browser.BrowserGuard;
 import com.haocli.browser.BrowserMode;
 import com.haocli.browser.BrowserSession;
 import com.haocli.browser.SensitivePagePolicy;
+import com.haocli.config.DotEnv;
 import com.haocli.config.HaoCliConfig;
 import com.haocli.hitl.HitlHandler;
 import com.haocli.hitl.HitlToolRegistry;
@@ -76,9 +77,7 @@ import org.jline.widget.AutopairWidgets;
 import org.jline.console.CmdDesc;
 import org.jline.keymap.KeyMap;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -116,7 +115,6 @@ import java.util.regex.Pattern;
  */
 public class Main {
     public static final String VERSION = "16.1.0";
-    private static final String ENV_FILE = ".env";
     private static final String LOG_DIR_PROPERTY = "haocli.log.dir";
     private static final String LOG_LEVEL_PROPERTY = "haocli.log.level";
     private static final String LOG_MAX_HISTORY_PROPERTY = "haocli.log.maxHistory";
@@ -3110,41 +3108,12 @@ public class Main {
             return envValue.trim();
         }
 
-        File currentEnv = new File(ENV_FILE);
-        if (currentEnv.exists()) {
-            String value = readValueFromFile(currentEnv, key);
-            if (value != null && !value.isBlank()) {
-                return value.trim();
-            }
-        }
-
-        File homeEnv = new File(System.getProperty("user.home"), ENV_FILE);
-        if (homeEnv.exists()) {
-            String value = readValueFromFile(homeEnv, key);
-            if (value != null && !value.isBlank()) {
-                return value.trim();
-            }
+        String dotEnvValue = DotEnv.lookupNonBlank(key);
+        if (dotEnvValue != null) {
+            return dotEnvValue.trim();
         }
 
         return defaultValue;
-    }
-
-    private static String readValueFromFile(File file, String key) {
-        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty() || line.startsWith("#")) {
-                    continue;
-                }
-                if (line.startsWith(key + "=")) {
-                    return line.substring((key + "=").length()).trim();
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("读取 .env 文件失败: " + e.getMessage());
-        }
-        return null;
     }
 
     static ModelSelection resolveModelSelection(String raw, HaoCliConfig config) {
