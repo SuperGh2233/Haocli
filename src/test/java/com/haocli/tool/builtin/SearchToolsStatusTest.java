@@ -6,6 +6,7 @@ import com.haocli.tool.ToolStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -91,6 +92,17 @@ class SearchToolsStatusTest {
         ToolOutput broken = registry.executeToolOutput("grep_code", "{\"pattern\":\"(unclosed\",\"regex\":true}");
         assertEquals(ToolStatus.FAILED, broken.status(), broken.text());
         assertTrue(broken.text().startsWith("代码搜索失败: "), broken.text());
+    }
+
+    @Test
+    void ripgrepPathsDropDotSlashPrefix() {
+        assertEquals("A.java", RipgrepCodeSearchEngine.projectRelative("./A.java"));
+        assertEquals("src/B.java", RipgrepCodeSearchEngine.projectRelative("./src/B.java"));
+        String dotBackslashPath = ".\\A.java";
+        String expected = File.separatorChar == '\\' ? "A.java" : dotBackslashPath;
+        assertEquals(expected, RipgrepCodeSearchEngine.projectRelative(dotBackslashPath));
+        assertEquals("src/B.java", RipgrepCodeSearchEngine.projectRelative("src/B.java"));
+        assertEquals(".hidden/C.java", RipgrepCodeSearchEngine.projectRelative(".hidden/C.java"));
     }
 
     @Test
