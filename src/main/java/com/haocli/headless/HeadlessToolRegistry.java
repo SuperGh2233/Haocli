@@ -21,7 +21,7 @@ final class HeadlessToolRegistry extends ToolRegistry {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     static final Set<String> READ_ONLY_TOOLS = Set.of(
-            "read_file", "list_dir", "glob_files", "grep_code", "search_code",
+            "read_file", "list_dir", "glob_files", "grep_code",
             "web_search", "web_fetch", "load_skill", CONTEXT_SNIP_TOOL,
             // 本身不碰文件和命令；子 Agent 的每个工具调用仍按这里的模式和白名单检查
             SUB_AGENT_TOOL);

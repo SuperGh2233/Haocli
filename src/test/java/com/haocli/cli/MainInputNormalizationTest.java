@@ -249,14 +249,14 @@ class MainInputNormalizationTest {
     }
 
     @Test
-    void slashCommandHintsIncludeRagSlashCommands() {
+    void slashCommandHintsExcludeRemovedCodeIndexCommands() {
         List<String> commands = Main.slashCommandHints().stream()
                 .map(Main.SlashCommandHint::display)
                 .toList();
 
-        assertTrue(commands.contains("/index [路径]"));
-        assertTrue(commands.contains("/search <查询>"));
-        assertTrue(commands.contains("/graph <类名>"));
+        assertFalse(commands.contains("/index [路径]"));
+        assertFalse(commands.contains("/search <查询>"));
+        assertFalse(commands.contains("/graph <类名>"));
         assertTrue(commands.contains("/compact"));
         assertTrue(commands.contains("/better-harness"));
     }

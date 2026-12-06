@@ -40,12 +40,8 @@ import com.haocli.mcp.McpServerManager;
 import com.haocli.mcp.McpServerStatus;
 import com.haocli.mcp.mention.AtMentionExpander;
 import com.haocli.plan.ExecutionPlan;
-import com.haocli.rag.CodeIndex;
 import com.haocli.hitl.ApprovalPolicy;
 import com.haocli.policy.AuditLog;
-import com.haocli.rag.CodeRetriever;
-import com.haocli.rag.CodeRelation;
-import com.haocli.rag.SearchResultFormatter;
 import com.haocli.runtime.CancellationContext;
 import com.haocli.runtime.CancellationToken;
 import com.haocli.runtime.graph.GraphRunStore;
@@ -109,7 +105,7 @@ import java.util.regex.Pattern;
 
 /**
  * Hao CLI v16.1.0 - Terminal-First Agent IDE
- * 支持 ReAct、Plan-and-Execute、Memory、RAG、Multi-Agent、HITL、并行工具调用、多模型切换、MCP、CDP 会话复用
+ * 支持 ReAct、Plan-and-Execute、Memory、Multi-Agent、HITL、并行工具调用、多模型切换、MCP、CDP 会话复用
  * 第 15 期新增：Skill 系统（三层加载 + load_skill 工具 + 同轮正文注入）、内置 web-access skill
  * 第 16 期新增：TUI 界面（Lanterna 3）、文件树浏览、代码高亮、对话历史可视化、配置管理面板
  * 第 16.1 期形态修正：抽出 Renderer 接口 + 三个实现（inline/lanterna/plain），默认形态切换为 inline 流式 TUI（Claude Code 风格）
@@ -1127,76 +1123,6 @@ public class Main {
                         renderer.updateStatus(statusInfo(reactAgent, mcpServerManager, skillRegistry, "idle"));
                         continue;
                     }
-                    case INDEX_CODE -> {
-                        String indexPath = command.payload() != null ? command.payload() : ".";
-                        CodeIndex indexer = new CodeIndex(ui::println);
-                        indexer.index(indexPath);
-                        ui.println();
-
-                        // 同步项目路径到 ToolRegistry，让 search_code 工具可以正常工作
-                        String absPath = new File(indexPath).getAbsolutePath();
-                        reactAgent.getToolRegistry().setProjectPath(absPath);
-                        reactAgent.getMemoryManager().setProjectPath(absPath);
-                        continue;
-                    }
-                    case SEARCH_CODE -> {
-                        String query = command.payload();
-                        if (query == null || query.isEmpty()) {
-                            ui.println("❌ 请提供检索关键词，例如 /search 用户登录实现\n");
-                            continue;
-                        }
-                        ui.println("🔍 检索: " + query);
-                        try (CodeRetriever retriever = new CodeRetriever(".")) {
-                            var stats = retriever.getStats();
-                            if (stats.chunkCount() == 0) {
-                                ui.println("⚠️ 代码库尚未索引，请先使用 /index 命令\n");
-                                continue;
-                            }
-                            List<com.haocli.rag.VectorStore.SearchResult> results = retriever.hybridSearch(query, 5);
-                            if (results.isEmpty()) {
-                                ui.println("📭 未找到相关代码\n");
-                            } else {
-                                ui.println(SearchResultFormatter.formatForCli(query, results) + "\n");
-                            }
-                        } catch (Exception e) {
-                            ui.println("❌ 检索失败: " + e.getMessage() + "\n");
-                        }
-                        continue;
-                    }
-                    case GRAPH_QUERY -> {
-                        String className = command.payload();
-                        if (className == null || className.isEmpty()) {
-                            ui.println("❌ 请提供类名，例如 /graph Main\n");
-                            continue;
-                        }
-                        ui.println("🕸️ 查询类关系图谱: " + className);
-                        try (CodeRetriever retriever = new CodeRetriever(".")) {
-                            var stats = retriever.getStats();
-                            if (stats.chunkCount() == 0) {
-                                ui.println("⚠️ 代码库尚未索引，请先使用 /index 命令\n");
-                                continue;
-                            }
-                            List<CodeRelation> relations = retriever.getRelationGraph(className);
-                            if (relations.isEmpty()) {
-                                ui.println("📭 未找到相关关系\n");
-                            } else {
-                                ui.println("📋 找到 " + relations.size() + " 条关系:\n");
-                                for (CodeRelation rel : relations) {
-                                    String arrow = rel.relationType().equals("contains") ? "├── contains -->"
-                                            : rel.relationType().equals("extends") ? "└── extends -->"
-                                            : rel.relationType().equals("implements") ? "└── implements -->"
-                                            : rel.relationType().equals("calls") ? "├── calls -->"
-                                            : "├── " + rel.relationType() + " -->";
-                                    ui.printf("   %s %s [%s]%n", rel.fromName(), arrow,
-                                            rel.toName() != null ? rel.toName() : "unknown");
-                                }
-                                ui.println();
-                            }
-                        } catch (Exception e) {
-                            ui.println("❌ 查询失败: " + e.getMessage() + "\n");
-                        }
-                        continue;
-                    }
                     case NONE -> {
                     }
                 }
@@ -1958,10 +1884,6 @@ public class Main {
                 new SlashCommandHint("/snapshot status", "/snapshot status", "查看 Side-Git 快照状态"),
                 new SlashCommandHint("/snapshot clean", "/snapshot clean", "清理当前项目 Side-Git 快照"),
                 new SlashCommandHint("/restore ", "/restore <N>", "恢复到最近第 N 个 pre-turn 快照"),
-                new SlashCommandHint("/index", "/index", "索引当前代码库"),
-                new SlashCommandHint("/index ", "/index [路径]", "索引指定路径代码库"),
-                new SlashCommandHint("/search ", "/search <查询>", "语义检索代码（RAG 辅助）"),
-                new SlashCommandHint("/graph ", "/graph <类名>", "查看代码关系图谱"),
                 new SlashCommandHint("/clear", "/clear", "清空当前对话历史"),
                 new SlashCommandHint("/compact", "/compact", "手动压缩当前对话历史"),
                 new SlashCommandHint("/init", "/init", "生成项目级记忆 HAO.md"),
@@ -3330,7 +3252,7 @@ public class Main {
                 ? "0 skills"
                 : info.skillsEnabled() + "/" + info.skillsTotal() + " skills";
         String ready = "Model " + model + " (" + provider + ")";
-        String capabilities = "ReAct · Plan · MCP · Browser · Image · Tools · Memory · RAG";
+        String capabilities = "ReAct · Plan · MCP · Browser · Image · Tools · Memory · Code Search";
         String state = mcp + " · " + skills + " · ReAct";
         List<String> lines = new ArrayList<>(brandHeaderLines(terminalColumns()));
         lines.addAll(List.of(

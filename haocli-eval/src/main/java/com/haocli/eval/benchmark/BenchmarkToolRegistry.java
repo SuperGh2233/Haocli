@@ -1,5 +1,6 @@
 package com.haocli.eval.benchmark;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.haocli.llm.LlmClient;
 import com.haocli.tool.ToolOutput;
 import com.haocli.hitl.HitlToolRegistry;
@@ -9,9 +10,11 @@ import com.haocli.hitl.ApprovalResult;
 import com.haocli.mcp.McpClient;
 import com.haocli.mcp.protocol.McpToolDescriptor;
 
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
-import java.io.IOException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -132,9 +135,32 @@ final class BenchmarkToolRegistry extends HitlToolRegistry {
 
     @Override
     public List<LlmClient.Tool> getToolDefinitions() {
-        return super.getToolDefinitions().stream()
-                .filter(tool -> allowedTools().contains(tool.name()))
+        Set<String> allowed = allowedTools();
+        List<LlmClient.Tool> definitions = super.getToolDefinitions().stream()
+                .filter(tool -> allowed.contains(tool.name()))
                 .toList();
+        if (!allowed.contains("search_code")) {
+            return definitions;
+        }
+        var withFrozenSearch = new ArrayList<>(definitions);
+        withFrozenSearch.add(frozenCodeSearchDefinition());
+        withFrozenSearch.sort(Comparator.comparing(LlmClient.Tool::name));
+        return List.copyOf(withFrozenSearch);
+    }
+
+    /** The frozen profile's semantic lookup is supplied by the evaluation fixture. */
+    private static LlmClient.Tool frozenCodeSearchDefinition() {
+        var schema = JsonNodeFactory.instance.objectNode();
+        schema.put("type", "object");
+        var properties = schema.putObject("properties");
+        properties.putObject("query").put("type", "string")
+                .put("description", "自然语言查询描述，例如'用户登录的实现'");
+        properties.putObject("top_k").put("type", "integer")
+                .put("description", "返回结果数量（默认 5，上限 30）");
+        schema.putArray("required").add("query");
+        return new LlmClient.Tool("search_code",
+                "RAG 语义辅助检索代码库，根据自然语言描述查找相关代码块；精确符号/字符串定位请优先用 grep_code/glob_files/read_file；默认 top_k=5，可显式指定（上限 30）",
+                schema);
     }
 
     @Override

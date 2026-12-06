@@ -16,7 +16,7 @@ import java.util.Set;
 /** Identifies complete tool batches before editing a conversation or projecting a request. */
 final class ContextPruning {
     static final Set<String> READ_RESULTS = Set.of("read_file", "grep_code", "glob_files",
-            "list_dir", "search_code", "web_search", "web_fetch");
+            "list_dir", "web_search", "web_fetch");
     static final Set<String> RECOVERABLE_RESULTS = Set.of("read_file", "grep_code", "glob_files",
             "web_search", "execute_command", "edit_file", "write_file");
 
