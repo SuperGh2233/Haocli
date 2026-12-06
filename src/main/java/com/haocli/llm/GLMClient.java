@@ -7,7 +7,6 @@ public class GLMClient extends AbstractOpenAiCompatibleClient {
     private static final String CODING_API_URL = "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions";
     private static final String MULTIMODAL_API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
     private static final String DEFAULT_MODEL = "glm-5.1";
-    private static final int MAX_BENCHMARK_OUTPUT_TOKENS = 16_384;
     private final String apiKey;
     private final String model;
     private final String apiUrl;
@@ -134,13 +133,5 @@ public class GLMClient extends AbstractOpenAiCompatibleClient {
 
     private boolean isGlm53() {
         return model != null && model.trim().toLowerCase().startsWith("glm-5.3");
-    }
-
-    private static int requireBenchmarkMaxOutputTokens(int value) {
-        if (value <= 0 || value > MAX_BENCHMARK_OUTPUT_TOKENS) {
-            throw new IllegalArgumentException(
-                    "benchmarkMaxOutputTokens must be between 1 and 16384");
-        }
-        return value;
     }
 }

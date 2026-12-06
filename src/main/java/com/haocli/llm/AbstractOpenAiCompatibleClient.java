@@ -35,6 +35,30 @@ public abstract class AbstractOpenAiCompatibleClient implements LlmClient {
             .retryOnConnectionFailure(false)
             .build();
 
+    /** 评测冻结的单次输出上限不能超过这个值。 */
+    protected static final int MAX_BENCHMARK_OUTPUT_TOKENS = 16_384;
+
+    /**
+     * OpenAI 兼容接口的完整请求地址：baseUrl 为空时用 defaultBaseUrl，去掉末尾斜杠，
+     * 已经以 /chat/completions 结尾就原样使用，否则补上。
+     */
+    protected static String chatCompletionsUrl(String baseUrl, String defaultBaseUrl) {
+        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : defaultBaseUrl;
+        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
+        if (withoutTrailingSlash.endsWith("/chat/completions")) {
+            return withoutTrailingSlash;
+        }
+        return withoutTrailingSlash + "/chat/completions";
+    }
+
+    protected static int requireBenchmarkMaxOutputTokens(int value) {
+        if (value <= 0 || value > MAX_BENCHMARK_OUTPUT_TOKENS) {
+            throw new IllegalArgumentException(
+                    "benchmarkMaxOutputTokens must be between 1 and " + MAX_BENCHMARK_OUTPUT_TOKENS);
+        }
+        return value;
+    }
+
     private ModelProfile modelProfile;
     private String configuredModel;
 

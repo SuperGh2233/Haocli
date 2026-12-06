@@ -18,7 +18,7 @@ public class MagpieClient extends AbstractOpenAiCompatibleClient {
     public MagpieClient(String apiKey, String model, String baseUrl) {
         this.apiKey = apiKey;
         this.model = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
-        this.apiUrl = toChatCompletionsUrl(baseUrl);
+        this.apiUrl = chatCompletionsUrl(baseUrl, DEFAULT_BASE_URL);
     }
 
     @Override
@@ -49,14 +49,5 @@ public class MagpieClient extends AbstractOpenAiCompatibleClient {
     @Override
     public int maxContextWindow() {
         return 128_000;
-    }
-
-    private static String toChatCompletionsUrl(String baseUrl) {
-        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : DEFAULT_BASE_URL;
-        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
-        if (withoutTrailingSlash.endsWith("/chat/completions")) {
-            return withoutTrailingSlash;
-        }
-        return withoutTrailingSlash + "/chat/completions";
     }
 }
