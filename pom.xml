@@ -14,8 +14,10 @@
     <description>Hao CLI - a Java-first extensible Agent Harness</description>
 
     <properties>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
+        <!-- release 同时限定语法和可用的 JDK API：用 21/25 编译时也不会误用 17 没有的方法 -->
+        <maven.compiler.release>17</maven.compiler.release>
+        <!-- javac 警告：关掉 serial（异常类不做 Java 序列化）和 try（try-with-resources 只为持有锁、不读变量是有意的写法）；JDK 21+ 见 profile jdk21-lint -->
+        <haocli.lint>-Xlint:all,-serial,-try</haocli.lint>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!-- 日常打包优先给手工验收产物；回归测试用 mvn test -Pquick / -Pphase16-smoke / -DskipTests=false 显式触发。 -->
         <skipTests>true</skipTests>
@@ -128,6 +130,17 @@
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <showWarnings>true</showWarnings>
+                    <compilerArgs>
+                        <arg>${haocli.lint}</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
                 <version>3.3.0</version>
                 <configuration>
@@ -183,6 +196,17 @@
     </build>
 
     <profiles>
+        <!-- JDK 21 起 javac 多了 this-escape 检查；Lanterna 组件在构造函数里配置自己、HitlToolRegistry 在构造时装审批阶段，都是有意的 -->
+        <profile>
+            <id>jdk21-lint</id>
+            <activation>
+                <jdk>[21,)</jdk>
+            </activation>
+            <properties>
+                <haocli.lint>-Xlint:all,-serial,-try,-this-escape</haocli.lint>
+            </properties>
+        </profile>
+
         <profile>
             <id>quick</id>
             <properties>

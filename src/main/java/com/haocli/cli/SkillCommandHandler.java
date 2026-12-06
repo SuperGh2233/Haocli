@@ -142,10 +142,6 @@ final class SkillCommandHandler {
         return "⏸️ 已禁用 skill: " + name + "（已写入 ~/.haocli/skills.json，下一轮 LLM 调用生效）";
     }
 
-    /**
-     * 项目级 Skill 随仓库分发，信任前正文只作为不可信数据交给模型。用户先用 /skill show 看过正文再信任，
-     * 信任绑定当前正文指纹，仓库更新改动正文后需要重新信任。
-     */
     /** /skill config <name> [key=value | key=]：查看、设置或删除（值留空）一个 Skill 的用户配置。 */
     static String config(SkillRegistry registry, String payload) {
         String[] parts = payload == null ? new String[0] : payload.trim().split("\\s+", 2);
@@ -184,6 +180,10 @@ final class SkillCommandHandler {
                 : "❌ " + problem;
     }
 
+    /**
+     * 项目级 Skill 随仓库分发，信任前正文只作为不可信数据交给模型。用户先用 /skill show 看过正文再信任，
+     * 信任绑定当前正文指纹，仓库更新改动正文后需要重新信任。
+     */
     static String trust(SkillRegistry registry, String name) {
         if (name == null || name.isBlank()) {
             return "❌ 请提供 skill 名称，例如 /skill trust deploy-checklist";

@@ -496,12 +496,12 @@ public final class TurnToolPolicy {
         }
     }
 
-    /** 当前分支是否已接触外部内容（含会话中更早的轮次）；供测试和诊断使用。 */
     /** 本轮是否因为输入只是标题 / 摘录而收掉了联网工具；调用方据此提示用户补充意图。 */
     public boolean headlineOnly() {
         return headlineOnly;
     }
 
+    /** 当前分支是否已接触外部内容（含会话中更早的轮次）；供测试和诊断使用。 */
     public boolean hasConsumedExternalContent() {
         return externalContentConsumed.get();
     }

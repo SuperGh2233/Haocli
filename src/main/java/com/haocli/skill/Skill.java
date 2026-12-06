@@ -10,6 +10,9 @@ import java.util.List;
  * 时由调用方紧跟工具结果注入同一轮上下文（见 LoadedSkillMessages）。
  *
  * source 标记加载来源，用于 /skill list 展示与三层覆盖的可观测性。
+ *
+ * @param modelInvocationDisabled SKILL.md 里写了 {@code disable-model-invocation: true}：不进系统提示词索引，
+ *                                模型不能 load_skill，只有用户能 /skill use
  */
 public record Skill(
         String name,
@@ -21,7 +24,6 @@ public record Skill(
         String body,
         Path skillMdPath,
         Path referencesDir,
-        /** SKILL.md 里写了 disable-model-invocation: true：不进系统提示词索引，模型不能 load_skill，只有用户能 /skill use。 */
         boolean modelInvocationDisabled
 ) {
 
