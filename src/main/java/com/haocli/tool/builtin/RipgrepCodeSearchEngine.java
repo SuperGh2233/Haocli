@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -179,7 +180,15 @@ final class RipgrepCodeSearchEngine implements CodeSearchEngine {
     }
 
     private String pathText(JsonNode data) {
-        return data.path("path").path("text").asText();
+        return projectRelative(data.path("path").path("text").asText());
+    }
+
+    /** 去掉 rg 搜索项目根时带上的当前目录前缀，保留文件名里的反斜杠。 */
+    static String projectRelative(String path) {
+        if (path.startsWith("./") || (File.separatorChar == '\\' && path.startsWith(".\\"))) {
+            return path.substring(2);
+        }
+        return path;
     }
 
     private boolean isRipgrepAvailable() {
