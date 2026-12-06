@@ -71,10 +71,8 @@ import org.jline.reader.History;
 import org.jline.reader.UserInterruptException;
 import org.jline.reader.Reference;
 import org.jline.utils.NonBlockingReader;
-import org.jline.utils.AttributedString;
 import org.jline.widget.AutosuggestionWidgets;
 import org.jline.widget.AutopairWidgets;
-import org.jline.console.CmdDesc;
 import org.jline.keymap.KeyMap;
 
 import java.io.File;
@@ -1954,17 +1952,6 @@ public class Main {
         // JLine TailTipWidgets 会通过 Status 预留多行底部区域；如果在首屏前 enable，
         // banner 前会出现大段空白，输入行下方也会长期空出一块。命令说明后续用
         // 不预留布局的方式展示，避免破坏 Claude Code / Qoder 风格的 inline 体验。
-    }
-
-    static LinkedHashMap<String, CmdDesc> slashCommandTailTips() {
-        LinkedHashMap<String, CmdDesc> tips = new LinkedHashMap<>();
-        for (SlashCommandHint hint : slashCommandHints()) {
-            tips.computeIfAbsent(hint.insertText(), key ->
-                    new CmdDesc().mainDesc(List.of(new AttributedString(hint.description()))));
-            tips.computeIfAbsent(hint.display(), key ->
-                    new CmdDesc().mainDesc(List.of(new AttributedString(hint.description()))));
-        }
-        return tips;
     }
 
     /**

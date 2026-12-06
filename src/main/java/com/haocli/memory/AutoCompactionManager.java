@@ -182,9 +182,8 @@ public class AutoCompactionManager {
         return sessionMemoryCompactor.isEnabled();
     }
 
-    /** 第 2–5 层各自开不开（第 1 层落盘不在这里）。 */
     /**
-     * 各层开关。字段名沿用旧的四层（为了兼容已有调用和 {@code --harness-disable} 旧开关），
+     * 第 2–5 层各自开不开（第 1 层落盘不在这里）。字段名沿用旧的四层（为了兼容已有调用和 {@code --harness-disable} 旧开关），
      * 运行时的含义见下面三个同义方法：trim = 第 2 层 Snip，fold = 第 3 层 Micro-Compact，
      * clearing = 第 4 层 Context Collapse。新代码请用同义方法。
      */

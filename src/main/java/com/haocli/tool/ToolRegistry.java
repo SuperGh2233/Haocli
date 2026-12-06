@@ -1577,14 +1577,6 @@ public class ToolRegistry {
     }
 
     /**
-     * 执行工具调用
-     *
-     * 危险工具（write_file / edit_file / execute_command / create_project / revert_turn）会写一行审计：
-     * - 策略拦截（PathGuard / CommandGuard / 文件大小上限）→ deny
-     * - 普通异常 → error
-     * - 其他情况 → allow（仅表示工具调用真的发生过，工具内部的业务错误仍以返回字符串呈现给 LLM）
-     */
-    /**
      * 审批阶段：需要权限规则或人工审批的调用在这里裁决，批准后由阶段自己调用受保护的执行方法
      * （{@link #doExecuteTool}、{@link #doExecuteToolWithBeforeInvoke}、{@link #doExecuteMcpToolBound}），
      * 这样“审批时看到的 MCP 注册”和“实际执行的”保持一致。默认不审批，直接执行（无人值守入口、SDK、测试）。
@@ -1631,6 +1623,14 @@ public class ToolRegistry {
         return executeThroughPipeline(name, argumentsJson);
     }
 
+    /**
+     * 调度层：执行工具调用（检查链和审批阶段之后，由管道或审批阶段调用）。
+     *
+     * 危险工具（write_file / edit_file / execute_command / create_project / revert_turn）会写一行审计：
+     * - 策略拦截（PathGuard / CommandGuard / 文件大小上限）→ deny
+     * - 普通异常 → error
+     * - 其他情况 → allow（仅表示工具调用真的发生过，工具内部的业务错误仍以返回字符串呈现给 LLM）
+     */
     protected ToolOutput doExecuteTool(String name, String argumentsJson) {
         if (name != null && name.startsWith("mcp__")) {
             mcpToolLock.readLock().lock();
@@ -2446,9 +2446,6 @@ public class ToolRegistry {
         }
     }
 
-    /**
-     * 还没迁移成独立类的内置工具和 MCP 工具：执行器只返回文字，状态按前缀推断（甲阶段迁完后删除）。
-     */
     /**
      * 自己报告状态的内置工具：执行器直接返回 {@link ToolOutput}，调度层不再按文字前缀猜成败
      * （甲阶段过渡：还没搬成独立类的工具先在这里如实报告）。
