@@ -6,12 +6,10 @@ import com.haocli.agent.PlanExecuteAgent;
 import com.haocli.browser.BrowserAuditMetadata;
 import com.haocli.browser.BrowserConnectivityCheck;
 import com.haocli.browser.BrowserGuard;
-import com.haocli.browser.BrowserMode;
 import com.haocli.browser.BrowserSession;
 import com.haocli.browser.SensitivePagePolicy;
 import com.haocli.config.DotEnv;
 import com.haocli.config.HaoCliConfig;
-import com.haocli.hitl.HitlHandler;
 import com.haocli.hitl.HitlToolRegistry;
 import com.haocli.hitl.SwitchableHitlHandler;
 import com.haocli.hitl.RendererHitlHandler;
@@ -55,10 +53,8 @@ import com.haocli.snapshot.RestoreResult;
 import com.haocli.snapshot.SnapshotService;
 import com.haocli.snapshot.TurnSnapshot;
 import com.haocli.skill.SkillRegistry;
-import com.haocli.tool.ToolRegistry;
 import com.haocli.util.AnsiStyle;
 import com.haocli.util.TerminalInputLock;
-import com.haocli.util.TerminalTable;
 import com.haocli.util.TerminalMarkdownRenderer;
 import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
@@ -67,10 +63,8 @@ import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.MaskingCallback;
 import org.jline.reader.EndOfFileException;
-import org.jline.reader.History;
 import org.jline.reader.UserInterruptException;
 import org.jline.reader.Reference;
-import org.jline.utils.NonBlockingReader;
 import org.jline.widget.AutosuggestionWidgets;
 import org.jline.widget.AutopairWidgets;
 import org.jline.keymap.KeyMap;
@@ -81,8 +75,6 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -118,16 +110,6 @@ public class Main {
     private static final String LOG_MAX_HISTORY_PROPERTY = "haocli.log.maxHistory";
     private static final String LOG_MAX_FILE_SIZE_PROPERTY = "haocli.log.maxFileSize";
     private static final String LOG_TOTAL_SIZE_CAP_PROPERTY = "haocli.log.totalSizeCap";
-    private static final String HISTORY_FILE_PROPERTY = "haocli.history.file";
-    private static final String HISTORY_SIZE_PROPERTY = "haocli.history.size";
-    private static final String HISTORY_FILE_SIZE_PROPERTY = "haocli.history.fileSize";
-    private static final String DEFAULT_HISTORY_FILE_NAME = "input.history";
-    private static final String BRACKETED_PASTE_BEGIN = "[200~";
-    private static final String BRACKETED_PASTE_END = "\u001b[201~";
-    private static final String ARROW_UP = "[A";
-    private static final String ARROW_DOWN = "[B";
-    private static final String APP_ARROW_UP = "OA";
-    private static final String APP_ARROW_DOWN = "OB";
     private static final Pattern SENSITIVE_FLAG_VALUE = Pattern.compile(
             "(?i)(--?(?:api[_-]?key|authorization|password|passwd|secret|token)\\s+)(\\S+)");
     private static final Pattern SENSITIVE_ASSIGNMENT = Pattern.compile(
@@ -203,13 +185,6 @@ public class Main {
             }
             """;
 
-    enum EscapeSequenceType {
-        STANDALONE_ESC,
-        BRACKETED_PASTE,
-        CONTROL_SEQUENCE,
-        OTHER
-    }
-
     private record PromptInput(String text, boolean canceled) {
         static PromptInput submitted(String text) {
             return new PromptInput(text, false);
@@ -218,50 +193,6 @@ public class Main {
         static PromptInput canceledInput() {
             return new PromptInput("", true);
         }
-    }
-
-    private record PrefillResult(String seedBuffer, boolean canceled, boolean submitted) {
-        static PrefillResult canceledInput() {
-            return new PrefillResult("", true, false);
-        }
-
-        static PrefillResult submittedInput() {
-            return new PrefillResult("", false, true);
-        }
-
-        static PrefillResult seed(String seedBuffer) {
-            return new PrefillResult(seedBuffer, false, false);
-        }
-    }
-
-    private record KeyReadResult(Integer key, boolean ignoredControlSequence, String pastedText) {
-        static KeyReadResult keyPressed(int key) {
-            return new KeyReadResult(key, false, null);
-        }
-
-        static KeyReadResult ignoredSequence() {
-            return new KeyReadResult(null, true, null);
-        }
-
-        static KeyReadResult unavailable() {
-            return new KeyReadResult(null, false, null);
-        }
-
-        static KeyReadResult pasted(String text) {
-            return new KeyReadResult(null, false, text);
-        }
-    }
-
-    private record StartupScreenInfo(
-            String model,
-            String provider,
-            long mcpReady,
-            int mcpTotal,
-            int mcpTools,
-            int skillsEnabled,
-            int skillsTotal,
-            String note
-    ) {
     }
 
     public static void main(String[] args) {
@@ -343,19 +274,19 @@ public class Main {
             hitlToolRegistry.setBrowserConnector(new com.haocli.browser.BrowserConnector() {
                 @Override
                 public String status() {
-                    return handleBrowserCommand("status", browserSession, browserConnectivityCheck,
+                    return BrowserCommand.handleBrowserCommand("status", browserSession, browserConnectivityCheck,
                             mcpServerManager, hitlToolRegistry, hitlHandler);
                 }
 
                 @Override
                 public String connectDefault() {
-                    return handleBrowserCommand("connect", browserSession, browserConnectivityCheck,
+                    return BrowserCommand.handleBrowserCommand("connect", browserSession, browserConnectivityCheck,
                             mcpServerManager, hitlToolRegistry, hitlHandler);
                 }
 
                 @Override
                 public String disconnect() {
-                    return handleBrowserCommand("disconnect", browserSession, browserConnectivityCheck,
+                    return BrowserCommand.handleBrowserCommand("disconnect", browserSession, browserConnectivityCheck,
                             mcpServerManager, hitlToolRegistry, hitlHandler);
                 }
             });
@@ -389,8 +320,8 @@ public class Main {
             lineReader.option(LineReader.Option.BRACKETED_PASTE, true);
             lineReader.option(LineReader.Option.AUTO_LIST, true);
             lineReader.option(LineReader.Option.AUTO_MENU, true);
-            configureHistory(lineReader, Path.of(System.getProperty("user.home")));
-            configureSlashCommandHint(lineReader);
+            InputHistory.configureHistory(lineReader, Path.of(System.getProperty("user.home")));
+            SlashCommands.configureSlashCommandHint(lineReader);
             configureJLineInteractiveWidgets(lineReader);
 
             // JLine-first：启动输出、命令输出、Agent 流式内容都走同一条 Renderer.stream() 通道。
@@ -487,11 +418,11 @@ public class Main {
             DurableTaskManager taskManager = openTaskManager(llmClientRef);
             taskManager.start();
             Runtime.getRuntime().addShutdownHook(new Thread(taskManager::close, "haocli-task-shutdown"));
-            StartupScreenInfo startupScreenInfo = startupScreenInfo(llmClient, mcpServerManager, skillRegistry, startupNote);
+            StartupScreen.StartupScreenInfo startupScreenInfo = startupScreenInfo(llmClient, mcpServerManager, skillRegistry, startupNote);
             if (renderer instanceof InlineRenderer inline) {
-                inline.installStartupScreen(startupScreenLines(startupScreenInfo));
+                inline.installStartupScreen(StartupScreen.startupScreenLines(startupScreenInfo));
             } else {
-                printStartupScreen(ui, startupScreenInfo);
+                StartupScreen.printStartupScreen(ui, startupScreenInfo);
             }
             boolean nextTaskUsePlanMode = false;
             boolean nextTaskUseTeamMode = false;
@@ -589,7 +520,7 @@ public class Main {
                 switch (command.type()) {
                     case UNKNOWN_COMMAND -> {
                         ui.println("❌ 未知命令: " + command.payload());
-                        printSlashCommandHelp(ui);
+                        SlashCommands.printSlashCommandHelp(ui);
                         continue;
                     }
                     case EXIT -> {
@@ -636,7 +567,7 @@ public class Main {
                         continue;
                     }
                     case HISTORY_CLEAR -> {
-                        clearLineReaderHistory(lineReader);
+                        InputHistory.clearLineReaderHistory(lineReader);
                         ui.println("🧹 输入历史已清空\n");
                         continue;
                     }
@@ -861,9 +792,9 @@ public class Main {
                     }
                     case CONFIG -> {
                         if (command.payload() == null || command.payload().isBlank()) {
-                            handleConfigPalette(renderer, config, llmClient, hitlHandler, skillRegistry);
+                            ConfigCommand.handleConfigPalette(renderer, config, llmClient, hitlHandler, skillRegistry);
                         } else {
-                            ui.println(handleConfigCommand(config, command.payload()));
+                            ui.println(ConfigCommand.handleConfigCommand(config, command.payload()));
                             renderer.updateStatus(statusInfo(reactAgent, mcpServerManager, skillRegistry, "idle"));
                         }
                         continue;
@@ -928,7 +859,7 @@ public class Main {
                         continue;
                     }
                     case BROWSER -> {
-                        printMcpCommandResult(ui, handleBrowserCommand(
+                        printMcpCommandResult(ui, BrowserCommand.handleBrowserCommand(
                                 command.payload(),
                                 browserSession,
                                 browserConnectivityCheck,
@@ -1067,7 +998,7 @@ public class Main {
                         continue;
                     }
                     case EXPORT -> {
-                        handleExportCommand(ui, reactAgent);
+                        ConversationExport.handleExportCommand(ui, reactAgent);
                         continue;
                     }
                     case RESUME -> {
@@ -1361,7 +1292,7 @@ public class Main {
                 }
             }
             while (!future.isDone()) {
-                if (original != null && pollEscCancel(terminal)) {
+                if (original != null && TerminalKeyInput.pollEscCancel(terminal)) {
                     token.cancel();
                     future.cancel(true);
                     executor.shutdownNow();
@@ -1397,66 +1328,6 @@ public class Main {
         }
     }
 
-    /** 计划审阅、工具审批正在读终端时跳过本轮 ESC 监听，否则两边会互相抢按键。 */
-    private static boolean pollEscCancel(Terminal terminal) {
-        if (!TerminalInputLock.tryAcquire()) {
-            return false;
-        }
-        try {
-            return readEscCancel(terminal);
-        } finally {
-            TerminalInputLock.release();
-        }
-    }
-
-    /**
-     * 任务运行期间监听 ESC 按键。raw mode 下 ESC 字节是 0x1b（27）。
-     *
-     * 关键陷阱：方向键 / Home / End 等由 ESC + 控制序列组成（如 ESC[A），不能误判为单 ESC 取消。
-     * 复用 {@link #readInputBurst} + {@link #classifyEscapeSequence}：
-     * - STANDALONE_ESC（孤立的 ESC）→ 用户取消
-     * - CONTROL_SEQUENCE / BRACKETED_PASTE / OTHER → 丢弃，不取消
-     */
-    static boolean readEscCancel(Terminal terminal) {
-        if (terminal == null) {
-            return false;
-        }
-        try {
-            NonBlockingReader reader = terminal.reader();
-            int next = reader.read(50);
-            if (next == NonBlockingReader.READ_EXPIRED || next < 0) {
-                return false;
-            }
-            String escTail = next == 27 ? readInputBurst(terminal, 80, 20, 120) : null;
-            if (next != 27) {
-                // 非 ESC 输入，drain 这一轮残余字节避免堆积，但不触发取消。
-                while (true) {
-                    int more = reader.read(1);
-                    if (more == NonBlockingReader.READ_EXPIRED || more < 0) {
-                        break;
-                    }
-                }
-            }
-            return decideEscCancel(next, escTail);
-        } catch (Exception ignored) {
-            // 监听是 best-effort；失败不能影响任务执行。
-            return false;
-        }
-    }
-
-    /**
-     * ESC 取消判断的纯函数版（不依赖终端 IO，便于单测）。
-     *
-     * @param firstByte ESC=27 触发判断；其他字节直接返回 false
-     * @param escTail  紧跟 ESC 之后的字节序列（不含 ESC 本身）；null / 空 → 单 ESC 取消
-     */
-    static boolean decideEscCancel(int firstByte, String escTail) {
-        if (firstByte != 27) {
-            return false;
-        }
-        return classifyEscapeSequence(escTail) == EscapeSequenceType.STANDALONE_ESC;
-    }
-
     private static PromptInput readPromptInput(Terminal terminal,
                                                LineReader lineReader,
                                                Renderer renderer,
@@ -1488,7 +1359,7 @@ public class Main {
                 renderer.stream().flush();
             }
 
-            PrefillResult prefill = readPrefillInputFromTerminal(terminal, lineReader);
+            TerminalKeyInput.PrefillResult prefill = TerminalKeyInput.readPrefillInputFromTerminal(terminal, lineReader);
             if (prefill == null) {
                 return PromptInput.submitted(lineReader.readLine("", rightPrompt, (MaskingCallback) null, null));
             }
@@ -1536,7 +1407,7 @@ public class Main {
         return SENSITIVE_ASSIGNMENT.matcher(redacted).replaceAll("$1***");
     }
 
-    private static int terminalColumns() {
+    static int terminalColumns() {
         String configured = System.getProperty("haocli.render.columns");
         if (configured != null && !configured.isBlank()) {
             try {
@@ -1593,7 +1464,7 @@ public class Main {
         out.println("   - I：输入补充要求，在当前计划上修改\n");
 
         while (true) {
-            KeyReadResult keyReadResult = readSingleKeyFromTerminal(terminal);
+            TerminalKeyInput.KeyReadResult keyReadResult = TerminalKeyInput.readSingleKeyFromTerminal(terminal);
             if (keyReadResult.ignoredControlSequence()) {
                 continue;
             }
@@ -1661,286 +1532,6 @@ public class Main {
             PlanReviewInputParser.Decision decision = PlanReviewInputParser.parse(decisionInput);
             return mapReviewDecision(decision);
         }
-    }
-
-    private static KeyReadResult readSingleKeyFromTerminal(Terminal terminal) {
-        try {
-            terminal.flush();
-            Attributes originalAttributes = terminal.enterRawMode();
-            try {
-                int key = terminal.reader().read();
-                if (key < 0) {
-                    return KeyReadResult.unavailable();
-                }
-
-                if (key == 27) {
-                    String escapeSequence = readInputBurst(terminal, 80, 20, 120);
-                    EscapeSequenceType escapeSequenceType = classifyEscapeSequence(escapeSequence);
-                    if (escapeSequenceType == EscapeSequenceType.STANDALONE_ESC) {
-                        return KeyReadResult.keyPressed(27);
-                    }
-                    if (escapeSequenceType == EscapeSequenceType.BRACKETED_PASTE) {
-                        return pastedOrIgnored(readBracketedPaste(terminal, escapeSequence));
-                    }
-                    if (escapeSequenceType == EscapeSequenceType.CONTROL_SEQUENCE) {
-                        return KeyReadResult.ignoredSequence();
-                    }
-                }
-
-                // 人手按键之间远大于 20ms；紧跟着还有输入，说明是没开 bracketed paste 时的粘贴
-                String burst = readInputBurst(terminal, 20, 25, 500);
-                if (!burst.isEmpty()) {
-                    return pastedOrIgnored(Character.toString((char) key) + burst);
-                }
-                return KeyReadResult.keyPressed(key);
-            } finally {
-                terminal.setAttributes(originalAttributes);
-            }
-        } catch (Exception e) {
-            return KeyReadResult.unavailable();
-        }
-    }
-
-    private static PrefillResult readPrefillInputFromTerminal(Terminal terminal, LineReader lineReader) {
-        try {
-            terminal.flush();
-            Attributes originalAttributes = terminal.enterRawMode();
-            try {
-                int key = terminal.reader().read();
-                if (key < 0) {
-                    return null;
-                }
-
-                if (key == 27) {
-                    return readEscapeInput(terminal, lineReader);
-                }
-
-                if (isSubmitKey(key)) {
-                    return PrefillResult.submittedInput();
-                }
-
-                String rawInput = switch (key) {
-                    case 8, 127 -> "";
-                    default -> Character.toString((char) key);
-                };
-
-                rawInput += readInputBurst(terminal, 20, 25, 250);
-                return PrefillResult.seed(prepareSeedBuffer(rawInput));
-            } finally {
-                terminal.setAttributes(originalAttributes);
-            }
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private static PrefillResult readEscapeInput(Terminal terminal, LineReader lineReader)
-            throws IOException, InterruptedException {
-        String sequence = readInputBurst(terminal, 80, 20, 300);
-        EscapeSequenceType escapeSequenceType = classifyEscapeSequence(sequence);
-        if (escapeSequenceType == EscapeSequenceType.STANDALONE_ESC) {
-            return PrefillResult.canceledInput();
-        }
-
-        if (escapeSequenceType == EscapeSequenceType.BRACKETED_PASTE) {
-            return PrefillResult.seed(prepareSeedBuffer(readBracketedPaste(terminal, sequence)));
-        }
-
-        if (escapeSequenceType == EscapeSequenceType.CONTROL_SEQUENCE) {
-            return PrefillResult.seed(seedBufferForHistoryNavigation(lineReader, sequence));
-        }
-
-        return PrefillResult.canceledInput();
-    }
-
-    /** 读完一次 bracketed paste（可能跨多个输入突发），返回去掉首尾标记的原文。 */
-    private static String readBracketedPaste(Terminal terminal, String sequence)
-            throws IOException, InterruptedException {
-        String pastedText = sequence.substring(BRACKETED_PASTE_BEGIN.length());
-        while (!pastedText.contains(BRACKETED_PASTE_END)) {
-            String burst = readInputBurst(terminal, 30, 25, 500);
-            if (burst.isEmpty()) {
-                break;
-            }
-            pastedText += burst;
-        }
-        return stripBracketedPasteEndMarker(pastedText);
-    }
-
-    /** 粘贴内容去掉末尾换行后作为补充要求预填；只粘了空白就当没按键。 */
-    private static KeyReadResult pastedOrIgnored(String rawPaste) {
-        String text = prepareSeedBuffer(rawPaste).stripTrailing();
-        return text.isBlank() ? KeyReadResult.ignoredSequence() : KeyReadResult.pasted(text);
-    }
-
-    private static String readInputBurst(Terminal terminal, long firstWaitMs, long idleWaitMs, long maxWaitMs)
-            throws IOException, InterruptedException {
-        NonBlockingReader reader = terminal.reader();
-        StringBuilder buffer = new StringBuilder();
-        long start = System.currentTimeMillis();
-        long waitMs = firstWaitMs;
-
-        while (System.currentTimeMillis() - start < maxWaitMs) {
-            int next = reader.read(waitMs);
-            if (next == NonBlockingReader.READ_EXPIRED || next < 0) {
-                break;
-            }
-            buffer.append((char) next);
-            waitMs = idleWaitMs;
-        }
-
-        return buffer.toString();
-    }
-
-    static String prepareSeedBuffer(String rawInput) {
-        if (rawInput == null || rawInput.isEmpty()) {
-            return "";
-        }
-        return normalizeLineEndings(rawInput);
-    }
-
-    static List<String> startupHints() {
-        return List.of(
-                "输入你的问题或任务",
-                "输入 '/' 后按 Tab 补全命令",
-                "输入 '@server:protocol://path' 可显式引用 MCP resource",
-                "任务运行中按 ESC 取消当前任务",
-                "默认模式是 ReAct"
-        );
-    }
-
-    record SlashCommandHint(String insertText, String display, String description) {
-    }
-
-    static List<SlashCommandHint> slashCommandHints() {
-        return List.of(
-                new SlashCommandHint("/model", "/model", "查看当前模型"),
-                new SlashCommandHint("/model list", "/model list", "查看模型列表与能力"),
-                new SlashCommandHint("/model info ", "/model info [模型ID]", "查看模型详细配置"),
-                new SlashCommandHint("/model refresh ", "/model refresh <provider>", "手动刷新模型列表"),
-                new SlashCommandHint("/model add ", "/model add <provider> <模型ID>", "添加或更新模型能力"),
-                new SlashCommandHint("/model deepseek-flash", "/model deepseek-flash", "切换到 DeepSeek V4.1 Flash（默认，支持图片）"),
-                new SlashCommandHint("/model glm-5.3-flash", "/model glm-5.3-flash", "切换到 GLM-5.3-Flash"),
-                new SlashCommandHint("/model glm-5.1", "/model glm-5.1", "切换到 GLM-5.1"),
-                new SlashCommandHint("/model glm-5v-turbo", "/model glm-5v-turbo", "切换到 GLM-5V-Turbo 多模态"),
-                new SlashCommandHint("/model deepseek", "/model deepseek", "切换到 DeepSeek（读取配置模型）"),
-                new SlashCommandHint("/model hunyuan", "/model hunyuan", "切换到混元（读取配置模型）"),
-                new SlashCommandHint("/model hy4-preview", "/model hy4-preview", "切换到混元 Hy4 preview"),
-                new SlashCommandHint("/model step", "/model step", "切换到 StepFun（读取配置模型）"),
-                new SlashCommandHint("/model kimi", "/model kimi", "切换到 Kimi（读取配置模型）"),
-                new SlashCommandHint("/model freellmapi", "/model freellmapi", "切换到本地 FreeLLMAPI（读取配置模型）"),
-                new SlashCommandHint("/model xfyun", "/model xfyun", "切换到讯飞星辰 MaaS（读取配置模型）"),
-                new SlashCommandHint("/model agnes", "/model agnes", "切换到 Agnes 2.0 Flash（读取配置模型）"),
-                new SlashCommandHint("/config provider freellmapi ", "/config provider freellmapi <选项>", "配置本地 FreeLLMAPI provider"),
-                new SlashCommandHint("/config provider hunyuan ", "/config provider hunyuan <选项>", "配置混元 provider"),
-                new SlashCommandHint("/config provider xfyun ", "/config provider xfyun <选项>", "配置讯飞星辰 MaaS provider"),
-                new SlashCommandHint("/config provider agnes ", "/config provider agnes <选项>", "配置 Agnes provider"),
-                new SlashCommandHint("/plan", "/plan", "下一条任务使用 Plan-and-Execute 模式"),
-                new SlashCommandHint("/plan ", "/plan <任务内容>", "直接用计划模式执行这条任务"),
-                new SlashCommandHint("/team", "/team", "下一条任务使用 Multi-Agent 协作模式"),
-                new SlashCommandHint("/team ", "/team <任务内容>", "直接用多 Agent 协作执行这条任务"),
-                new SlashCommandHint("/mode", "/mode", "查看模式（Shift+Tab 循环切换）"),
-                new SlashCommandHint("/mode auto", "/mode auto", "自动审查，低风险命令直接执行（默认）"),
-                new SlashCommandHint("/mode plan", "/mode plan", "每条输入先规划，审阅后执行"),
-                new SlashCommandHint("/mode ask", "/mode ask", "审批：全部危险操作都确认"),
-                new SlashCommandHint("/hitl", "/hitl", "查看 HITL 状态"),
-                new SlashCommandHint("/hitl on", "/hitl on", "全部危险操作都确认"),
-                new SlashCommandHint("/hitl default", "/hitl default", "切回 auto（默认）"),
-                new SlashCommandHint("/browser", "/browser", "查看浏览器会话状态"),
-                new SlashCommandHint("/browser connect", "/browser connect", "复用已允许远程调试的登录态 Chrome"),
-                new SlashCommandHint("/browser connect ", "/browser connect <port>", "旧式 CDP 端口连接"),
-                new SlashCommandHint("/browser status", "/browser status", "查看浏览器会话状态"),
-                new SlashCommandHint("/browser tabs", "/browser tabs", "查看 shared 模式真实 Chrome tab"),
-                new SlashCommandHint("/browser disconnect", "/browser disconnect", "切回 isolated 浏览器模式"),
-                new SlashCommandHint("/task", "/task", "查看后台任务列表"),
-                new SlashCommandHint("/task add ", "/task add <任务内容>", "提交后台任务"),
-                new SlashCommandHint("/task cancel ", "/task cancel <task_id>", "取消后台任务"),
-                new SlashCommandHint("/task log ", "/task log <task_id>", "查看后台任务结果"),
-                new SlashCommandHint("/mcp login ", "/mcp login <name>", "登录 HTTP MCP OAuth"),
-                new SlashCommandHint("/mcp logout ", "/mcp logout <name>", "注销并停用 HTTP MCP"),
-                new SlashCommandHint("/mcp", "/mcp", "查看 MCP server 状态"),
-                new SlashCommandHint("/mcp restart ", "/mcp restart <name>", "重启 MCP server"),
-                new SlashCommandHint("/mcp logs ", "/mcp logs <name>", "查看 MCP server 日志"),
-                new SlashCommandHint("/mcp disable ", "/mcp disable <name>", "禁用 MCP server"),
-                new SlashCommandHint("/mcp enable ", "/mcp enable <name>", "启用 MCP server"),
-                new SlashCommandHint("/mcp trust ", "/mcp trust <name>", "确认并启动项目级 MCP server"),
-                new SlashCommandHint("/mcp untrust ", "/mcp untrust <name>", "撤销项目级 MCP server 信任并停止服务"),
-                new SlashCommandHint("/mcp resources ", "/mcp resources <name>", "查看 MCP resources"),
-                new SlashCommandHint("/mcp prompts ", "/mcp prompts <name>", "查看 MCP prompts"),
-                new SlashCommandHint("/policy", "/policy", "查看安全策略状态"),
-                new SlashCommandHint("/permissions", "/permissions", "查看当前项目的永久授权规则"),
-                new SlashCommandHint("/permissions revoke ", "/permissions revoke <rule-id>", "撤销当前项目的一条永久授权规则"),
-                new SlashCommandHint("/permissions clear --confirm", "/permissions clear --confirm", "清除当前项目的全部永久授权规则"),
-                new SlashCommandHint("/config", "/config", "打开配置 palette（只读视图 + 切换提示）"),
-                new SlashCommandHint("/audit", "/audit", "查看今日最近 10 条危险工具审计"),
-                new SlashCommandHint("/audit ", "/audit [N]", "查看今日最近 N 条危险工具审计"),
-                new SlashCommandHint("/audit pending", "/audit pending", "查看待核实的工具操作"),
-                new SlashCommandHint("/audit resolve ", "/audit resolve <操作 ID> --confirm", "核实后解除重复执行限制"),
-                new SlashCommandHint("/snapshot", "/snapshot", "查看最近 Side-Git 快照"),
-                new SlashCommandHint("/snapshot status", "/snapshot status", "查看 Side-Git 快照状态"),
-                new SlashCommandHint("/snapshot clean", "/snapshot clean", "清理当前项目 Side-Git 快照"),
-                new SlashCommandHint("/restore ", "/restore <N>", "恢复到最近第 N 个 pre-turn 快照"),
-                new SlashCommandHint("/clear", "/clear", "清空当前对话历史"),
-                new SlashCommandHint("/compact", "/compact", "手动压缩当前对话历史"),
-                new SlashCommandHint("/init", "/init", "生成项目级记忆 HAO.md"),
-                new SlashCommandHint("/init --force", "/init --force", "重写项目级记忆 HAO.md"),
-                new SlashCommandHint("/history clear", "/history clear", "清空本机输入历史"),
-                new SlashCommandHint("/context", "/context", "查看上下文和记忆状态"),
-                new SlashCommandHint("/memory", "/memory", "查看记忆状态"),
-                new SlashCommandHint("/memory list", "/memory list", "查看长期记忆列表"),
-                new SlashCommandHint("/memory search ", "/memory search <关键词>", "搜索当前项目可见长期记忆"),
-                new SlashCommandHint("/memory delete ", "/memory delete <id>", "删除单条长期记忆"),
-                new SlashCommandHint("/memory verify ", "/memory verify <id>", "确认记忆仍然成立，刷新核实时间"),
-                new SlashCommandHint("/memory replace ", "/memory replace <id> <新事实>", "用新内容替换冲突或过时的记忆"),
-                new SlashCommandHint("/memory consolidate", "/memory consolidate [N]", "从过去的会话提炼经验"),
-                new SlashCommandHint("/memory clear", "/memory clear", "清空长期记忆"),
-                new SlashCommandHint("/save ", "/save [--global] [--force] <事实内容>", "手动保存项目级或全局长期记忆"),
-                new SlashCommandHint("/agents", "/agents", "查看子 Agent 类型和运行记录"),
-                new SlashCommandHint("/agents stop ", "/agents stop <id|all>", "停止后台子 Agent"),
-                new SlashCommandHint("/skill", "/skill", "查看 skill 列表"),
-                new SlashCommandHint("/skill list", "/skill list", "查看 skill 列表"),
-                new SlashCommandHint("/skill show ", "/skill show <name>", "查看 SKILL.md 全文"),
-                new SlashCommandHint("/skill on ", "/skill on <name>", "启用 skill"),
-                new SlashCommandHint("/skill off ", "/skill off <name>", "禁用 skill"),
-                new SlashCommandHint("/skill trust ", "/skill trust <name>", "信任当前项目的项目级 skill"),
-                new SlashCommandHint("/skill reload", "/skill reload", "重新扫描 skill 目录"),
-                new SlashCommandHint("/better-harness", "/better-harness", "审查当前项目的 AI 编码工作流"),
-                new SlashCommandHint("/better-harness quick", "/better-harness quick", "快速生成 Better Harness 报告"),
-                new SlashCommandHint("/better-harness normal", "/better-harness normal", "完整生成 Better Harness 报告"),
-                new SlashCommandHint("/better-harness --inline", "/better-harness --inline", "只在终端输出，不写报告文件"),
-                new SlashCommandHint("/export", "/export", "导出当前会话对话记录为 Markdown"),
-                new SlashCommandHint("/resume", "/resume", "列出当前项目可以恢复的历史会话"),
-                new SlashCommandHint("/resume ", "/resume <序号>", "恢复一次历史会话，接着之前的对话继续"),
-                new SlashCommandHint("/resume graph", "/resume graph", "列出待恢复的 Plan 和 Team 执行图"),
-                new SlashCommandHint("/exit", "/exit", "退出 Hao CLI"),
-                new SlashCommandHint("/quit", "/quit", "退出 Hao CLI")
-        );
-    }
-
-    private static void printSlashCommandHelp() {
-        printSlashCommandHelp(System.out);
-    }
-
-    private static void printSlashCommandHelp(PrintStream out) {
-        out.println("可用命令：");
-        for (SlashCommandHint hint : slashCommandHints()) {
-            out.println("   " + hint.display() + " - " + hint.description());
-        }
-        out.println();
-    }
-
-    static void configureSlashCommandHint(LineReader lineReader) {
-        if (lineReader == null) {
-            return;
-        }
-        lineReader.getWidgets().put("haocli-slash-command-hint", () -> {
-            lineReader.getBuffer().write("/");
-            return true;
-        });
-        Reference slashHint = new Reference("haocli-slash-command-hint");
-        bindSlashWidget(lineReader, LineReader.MAIN, slashHint);
-        bindSlashWidget(lineReader, LineReader.EMACS, slashHint);
-        bindSlashWidget(lineReader, LineReader.VIINS, slashHint);
     }
 
     static void configureJLineInteractiveWidgets(LineReader lineReader) {
@@ -2028,268 +1619,6 @@ public class Main {
         }
     }
 
-    private static void bindSlashWidget(LineReader lineReader, String keyMapName, Reference slashHint) {
-        KeyMap<org.jline.reader.Binding> keyMap = lineReader.getKeyMaps().get(keyMapName);
-        if (keyMap != null) {
-            keyMap.bind(slashHint, "/");
-        }
-    }
-
-    static String formatSlashCommandChoices(int terminalWidth) {
-        List<String> commands = slashCommandHints().stream()
-                .map(SlashCommandHint::display)
-                .distinct()
-                .toList();
-        int maxLen = commands.stream().mapToInt(String::length).max().orElse(12);
-        int colWidth = Math.min(Math.max(maxLen + 4, 18), Math.max(18, terminalWidth));
-        int columns = Math.max(1, Math.min(4, terminalWidth / colWidth));
-        int rows = (int) Math.ceil(commands.size() / (double) columns);
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("可用命令（Tab 补全，Enter 执行）：\n");
-        for (int row = 0; row < rows; row++) {
-            for (int col = 0; col < columns; col++) {
-                int index = col * rows + row;
-                if (index >= commands.size()) {
-                    continue;
-                }
-                String command = commands.get(index);
-                sb.append(command);
-                if (col < columns - 1) {
-                    sb.append(" ".repeat(Math.max(2, colWidth - command.length())));
-                }
-            }
-            sb.append('\n');
-        }
-        return sb.toString();
-    }
-
-    /**
-     * /config 命令处理：用 renderer.openPalette 展示当前配置项列表。
-     * 当前是只读视图——选中一项后提示对应的 CLI 命令，由用户自己执行。
-     */
-    private static void handleConfigPalette(Renderer renderer,
-                                            HaoCliConfig config,
-                                            LlmClient llmClient,
-                                            SwitchableHitlHandler hitlHandler,
-                                            com.haocli.skill.SkillRegistry skillRegistry) {
-        var items = java.util.List.of(
-                "模型: " + (llmClient == null ? "(none)" : llmClient.getModelName() + " / " + llmClient.getProviderName()),
-                "默认 Provider: " + (config == null ? "(none)" : config.getDefaultProvider()),
-                "HITL: " + hitlHandler.confirmationModeLabel(),
-                "Skill 启用数: " + (skillRegistry == null ? 0 : skillRegistry.enabledSkills().size()),
-                "渲染器: " + renderer.getClass().getSimpleName(),
-                "配置文件: ~/.haocli/config.json (只读视图，编辑请用编辑器)"
-        );
-        int selected = renderer.openPalette("配置 / config", items);
-        if (selected < 0) {
-            renderer.stream().println("(已关闭)");
-            return;
-        }
-        String hint = switch (selected) {
-            case 0, 1 -> "💡 GLM: /model glm-5.3-flash / /model glm-5.1 / /model glm-5v-turbo；其它: /model deepseek|hunyuan|step|kimi|freellmapi|xfyun|agnes 读取配置模型";
-            case 2 -> "💡 切换 HITL: /hitl on / /hitl off";
-            case 3 -> "💡 管理 Skill: /skill list / /skill on <name> / /skill off <name>";
-            case 4 -> "💡 切换渲染器（重启后生效）: HAOCLI_RENDERER=inline|lanterna|plain";
-            case 5 -> "💡 当前不在 TUI 内编辑 config.json，建议在编辑器里改完重启";
-            default -> "(unknown)";
-        };
-        renderer.stream().println(hint);
-    }
-
-    static String handleConfigCommand(HaoCliConfig config, String payload) {
-        ProviderConfigUpdate update = parseProviderConfigUpdate(payload);
-        if (update.error() != null) {
-            return "❌ " + update.error() + "\n" + providerConfigUsage();
-        }
-
-        HaoCliConfig.ProviderConfig providerConfig = ensureProviderConfig(config, update.provider());
-        if (update.apiKey() != null) {
-            providerConfig.setApiKey(update.apiKey());
-        }
-        if (update.baseUrl() != null) {
-            providerConfig.setBaseUrl(update.baseUrl());
-        }
-        if (update.model() != null) {
-            providerConfig.setModel(update.model());
-        }
-        if (update.loraId() != null) {
-            providerConfig.setLoraId(update.loraId());
-        }
-        if (update.setDefault()) {
-            config.setDefaultProvider(update.provider());
-        }
-        config.save();
-
-        StringBuilder out = new StringBuilder();
-        out.append("✅ 已保存 provider 配置: ").append(update.provider()).append('\n');
-        out.append("   model: ").append(providerConfig.getModel() == null || providerConfig.getModel().isBlank()
-                ? "(默认)" : providerConfig.getModel()).append('\n');
-        out.append("   baseUrl: ").append(providerConfig.getBaseUrl() == null || providerConfig.getBaseUrl().isBlank()
-                ? "(默认)" : providerConfig.getBaseUrl()).append('\n');
-        out.append("   apiKey: ").append(maskSecret(providerConfig.getApiKey())).append('\n');
-        if ("xfyun".equals(update.provider())) {
-            out.append("   loraId: ").append(providerConfig.getLoraId() == null || providerConfig.getLoraId().isBlank()
-                    ? "(未配置)" : providerConfig.getLoraId()).append('\n');
-        }
-        if (update.setDefault()) {
-            out.append("   默认 provider 已设为 ").append(update.provider()).append('\n');
-        }
-        out.append("   立即切换: /model ").append(update.provider());
-        return out.toString();
-    }
-
-    static ProviderConfigUpdate parseProviderConfigUpdate(String payload) {
-        List<String> args = splitArgs(payload);
-        if (args.size() < 2 || !"provider".equalsIgnoreCase(args.get(0))) {
-            return ProviderConfigUpdate.error("用法不正确");
-        }
-
-        String provider = normalizeProviderName(args.get(1));
-        if (!isSupportedProvider(provider)) {
-            return ProviderConfigUpdate.error("暂不支持 provider: " + args.get(1));
-        }
-
-        String apiKey = null;
-        String baseUrl = null;
-        String model = null;
-        String loraId = null;
-        boolean setDefault = false;
-        for (int i = 2; i < args.size(); i++) {
-            String token = args.get(i);
-            if ("--default".equalsIgnoreCase(token) || "--set-default".equalsIgnoreCase(token)) {
-                setDefault = true;
-                continue;
-            }
-
-            String key;
-            String value;
-            int equals = token.indexOf('=');
-            if (equals > 0) {
-                key = token.substring(0, equals);
-                value = token.substring(equals + 1);
-            } else {
-                key = token;
-                if (i + 1 >= args.size()) {
-                    return ProviderConfigUpdate.error("缺少 " + key + " 的值");
-                }
-                value = args.get(++i);
-            }
-
-            switch (normalizeConfigKey(key)) {
-                case "api-key" -> apiKey = value;
-                case "base-url" -> baseUrl = value;
-                case "model" -> model = value;
-                case "lora-id" -> loraId = value;
-                default -> {
-                    return ProviderConfigUpdate.error("未知配置项: " + key);
-                }
-            }
-        }
-
-        if (loraId != null && !"xfyun".equals(provider)) {
-            return ProviderConfigUpdate.error("--lora-id 仅支持 xfyun provider");
-        }
-
-        if (apiKey == null && baseUrl == null && model == null && loraId == null && !setDefault) {
-            return ProviderConfigUpdate.error("至少提供一个配置项");
-        }
-        return new ProviderConfigUpdate(provider, apiKey, baseUrl, model, loraId, setDefault, null);
-    }
-
-    private static String providerConfigUsage() {
-        return """
-                用法:
-                  /config provider freellmapi --base-url http://localhost:5173/v1 --api-key <key> --model auto
-                  /config provider freellmapi --model qwen/qwen3-coder:free --default
-                  /config provider hunyuan --base-url https://tokenhub.tencentmaas.com/v1 --api-key <key> --model hy4-preview --default
-                  /config provider xfyun --base-url https://maas-api.cn-huabei-1.xf-yun.com/v2 --api-key <key> --model Qwen3.6-35B-A3B --default
-                  /config provider xfyun --lora-id <resourceId>
-                  /config provider agnes --api-key <key> --model agnes-2.0-flash --default
-                  /model freellmapi
-                  /model hunyuan
-                  /model xfyun
-                  /model agnes
-                """.stripTrailing();
-    }
-
-    private static List<String> splitArgs(String value) {
-        if (value == null || value.isBlank()) {
-            return List.of();
-        }
-        List<String> args = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        char quote = 0;
-        for (int i = 0; i < value.length(); i++) {
-            char ch = value.charAt(i);
-            if (quote != 0) {
-                if (ch == quote) {
-                    quote = 0;
-                } else {
-                    current.append(ch);
-                }
-                continue;
-            }
-            if (ch == '\'' || ch == '"') {
-                quote = ch;
-                continue;
-            }
-            if (Character.isWhitespace(ch)) {
-                if (!current.isEmpty()) {
-                    args.add(current.toString());
-                    current.setLength(0);
-                }
-                continue;
-            }
-            current.append(ch);
-        }
-        if (!current.isEmpty()) {
-            args.add(current.toString());
-        }
-        return args;
-    }
-
-    private static String normalizeConfigKey(String raw) {
-        String key = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        while (key.startsWith("-")) {
-            key = key.substring(1);
-        }
-        return switch (key) {
-            case "apikey", "api_key", "key" -> "api-key";
-            case "baseurl", "base_url", "url" -> "base-url";
-            case "loraid", "lora_id", "resourceid", "resource_id" -> "lora-id";
-            default -> key;
-        };
-    }
-
-    private static String normalizeProviderName(String raw) {
-        String provider = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        return switch (provider) {
-            case "stepfun", "step-fun" -> "step";
-            case "hy4", "hy4-preview", "tokenhub", "tencent-hunyuan", "tencent_hunyuan" -> "hunyuan";
-            case "moonshot", "moonshotai", "moonshot-ai" -> "kimi";
-            case "free-llm-api", "free_llm_api", "freellm", "free-llm" -> "freellmapi";
-            case "xfyun-maas", "xfyun_maas", "iflytek", "iflytek-maas", "iflytek_maas", "maas" -> "xfyun";
-            case "agnes-ai", "agnes_ai", "sapiens", "sapiens-ai", "sapiens_ai" -> "agnes";
-            default -> provider;
-        };
-    }
-
-    private static boolean isSupportedProvider(String provider) {
-        return List.of("glm", "deepseek", "hunyuan", "step", "kimi", "freellmapi", "xfyun", "agnes", "magpie").contains(provider);
-    }
-
-    private static String maskSecret(String value) {
-        if (value == null || value.isBlank()) {
-            return "(未配置)";
-        }
-        String trimmed = value.trim();
-        if (trimmed.length() <= 8) {
-            return "****";
-        }
-        return trimmed.substring(0, 4) + "..." + trimmed.substring(trimmed.length() - 4);
-    }
-
     static void bindCtrlOToFoldableBlocks(LineReader lineReader, InlineRenderer inline) {
         if (lineReader == null || inline == null) {
             return;
@@ -2368,155 +1697,6 @@ public class Main {
         lineReader.getBuffer().clear();
     }
 
-    private static void handleExportCommand(PrintStream out, Agent reactAgent) {
-        List<LlmClient.Message> history = reactAgent.getConversationHistory();
-        if (!hasExportableMessages(history)) {
-            out.println("📭 当前没有对话记录可导出\n");
-            return;
-        }
-
-        Path exportsDir = Path.of(System.getProperty("user.home"), ".haocli", "exports");
-        try {
-            Files.createDirectories(exportsDir);
-        } catch (IOException e) {
-            out.println("❌ 创建导出目录失败: " + e.getMessage() + "\n");
-            return;
-        }
-
-        String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"));
-        Path exportFile = exportsDir.resolve("session-" + timestamp + ".md");
-
-        String markdown = renderConversationExport(history, LocalDateTime.now());
-
-        try {
-            Files.writeString(exportFile, markdown);
-            out.println("✅ 对话记录已导出: " + exportFile.toAbsolutePath());
-            out.println("   共 " + countExportedMessages(history) + " 条消息\n");
-        } catch (IOException e) {
-            out.println("❌ 写入导出文件失败: " + e.getMessage() + "\n");
-        }
-    }
-
-    static boolean hasExportableMessages(List<LlmClient.Message> history) {
-        return history != null && history.stream()
-                .anyMatch(msg -> msg != null);
-    }
-
-    static long countExportedMessages(List<LlmClient.Message> history) {
-        if (history == null) {
-            return 0;
-        }
-        return history.stream()
-                .filter(msg -> msg != null)
-                .count();
-    }
-
-    static String renderConversationExport(List<LlmClient.Message> history, LocalDateTime exportedAt) {
-        StringBuilder md = new StringBuilder();
-        md.append("# Hao CLI 会话导出\n\n");
-        md.append("**导出时间**: ").append(exportedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))).append("\n\n");
-        md.append("---\n\n");
-
-        for (int i = 0; i < history.size(); i++) {
-            LlmClient.Message msg = history.get(i);
-            if (msg == null) {
-                continue;
-            }
-            String role = msg.role();
-
-            md.append("## ").append(capitalizeRole(role)).append("\n\n");
-
-            // reasoning content
-            if (msg.reasoningContent() != null && !msg.reasoningContent().isBlank()) {
-                md.append("> **思考过程**:\n> \n");
-                for (String line : msg.reasoningContent().replace("\r\n", "\n").split("\n")) {
-                    md.append("> ").append(line).append("\n");
-                }
-                md.append("\n");
-            }
-
-            // tool calls
-            if (msg.toolCalls() != null && !msg.toolCalls().isEmpty()) {
-                md.append("**工具调用**:\n\n");
-                for (LlmClient.ToolCall tc : msg.toolCalls()) {
-                    String toolName = tc.function() != null ? tc.function().name() : "unknown";
-                    String toolArgs = tc.function() != null ? tc.function().arguments() : "{}";
-                    md.append("- **").append(toolName).append("**:\n");
-                    appendFencedBlock(md, formatJsonArg(toolArgs), "json", "  ");
-                    md.append("\n");
-                }
-            }
-
-            // content
-            if (msg.content() != null && !msg.content().isBlank()) {
-                if ("tool".equals(role)) {
-                    String content = msg.content();
-                    if (content.length() > 8000) {
-                        content = content.substring(0, 8000) + "\n... (已截断，原始长度 " + msg.content().length() + " 字符)";
-                    }
-                    appendFencedBlock(md, content, "", "");
-                    md.append("\n");
-                } else {
-                    md.append(msg.content()).append("\n\n");
-                }
-            }
-        }
-        return md.toString();
-    }
-
-    private static void appendFencedBlock(StringBuilder md, String content, String info, String indent) {
-        String fence = markdownFenceFor(content);
-        md.append(indent).append(fence);
-        if (info != null && !info.isBlank()) {
-            md.append(info);
-        }
-        md.append('\n');
-        String normalized = content == null ? "" : content.replace("\r\n", "\n").replace('\r', '\n');
-        for (String line : normalized.split("\n", -1)) {
-            md.append(indent).append(line).append('\n');
-        }
-        md.append(indent).append(fence).append("\n");
-    }
-
-    static String markdownFenceFor(String content) {
-        int longest = 0;
-        int current = 0;
-        String text = content == null ? "" : content;
-        for (int i = 0; i < text.length(); i++) {
-            if (text.charAt(i) == '`') {
-                current++;
-                longest = Math.max(longest, current);
-            } else {
-                current = 0;
-            }
-        }
-        return "`".repeat(Math.max(3, longest + 1));
-    }
-
-    private static String capitalizeRole(String role) {
-        return switch (role) {
-            case "user" -> "User";
-            case "assistant" -> "Assistant";
-            case "tool" -> "Tool Result";
-            case "system" -> "System";
-            default -> role.substring(0, 1).toUpperCase() + role.substring(1);
-        };
-    }
-
-    private static String formatJsonArg(String json) {
-        if (json == null || json.isBlank()) {
-            return "{}";
-        }
-        try {
-            return new com.fasterxml.jackson.databind.ObjectMapper()
-                    .writerWithDefaultPrettyPrinter()
-                    .writeValueAsString(
-                            new com.fasterxml.jackson.databind.ObjectMapper().readTree(json));
-        } catch (Exception e) {
-            return json;
-        }
-    }
-
     private static void printPolicyStatus(PrintStream out, Agent reactAgent) {
         out.println("🛡️ 安全策略状态：");
         out.println("   项目根: " + reactAgent.getToolRegistry().getProjectPath());
@@ -2527,155 +1707,6 @@ public class Main {
         out.println("   命令执行上限: 60 秒，输出 8KB（截断）");
         out.println("   审计目录: " + reactAgent.getToolRegistry().getAuditLog().getAuditDir());
         out.println();
-    }
-
-    static String handleBrowserCommand(String payload,
-                                       BrowserSession browserSession,
-                                       BrowserConnectivityCheck connectivityCheck,
-                                       McpServerManager mcpServerManager,
-                                       HitlToolRegistry registry,
-                                       HitlHandler hitlHandler) {
-        String normalized = payload == null || payload.isBlank() ? "status" : payload.trim();
-        String[] parts = normalized.split("\\s+");
-        String subCommand = parts[0].toLowerCase();
-        return switch (subCommand) {
-            case "status" -> browserStatus(browserSession, connectivityCheck, mcpServerManager);
-            case "connect" -> {
-                if (parts.length >= 2) {
-                    int port = parseBrowserPort(parts[1]);
-                    yield browserConnectByPort(port, browserSession, connectivityCheck, mcpServerManager, hitlHandler);
-                }
-                yield browserAutoConnect(browserSession, mcpServerManager, hitlHandler);
-            }
-            case "disconnect" -> browserDisconnect(browserSession, mcpServerManager, hitlHandler);
-            case "tabs" -> browserTabs(browserSession, registry);
-            default -> """
-                    ❌ 未知 /browser 子命令: %s
-                    可用命令：
-                      /browser status
-                      /browser connect [port]
-                      /browser disconnect
-                      /browser tabs
-                    """.formatted(normalized).trim();
-        };
-    }
-
-    private static String browserStatus(BrowserSession browserSession,
-                                        BrowserConnectivityCheck connectivityCheck,
-                                        McpServerManager mcpServerManager) {
-        BrowserConnectivityCheck.ProbeResult probe = connectivityCheck.probe(9222);
-        McpServer server = mcpServerManager.server("chrome-devtools");
-        String serverStatus = server == null
-                ? "未配置"
-                : server.status() == McpServerStatus.READY
-                ? "● ready (" + server.tools().size() + " tools)"
-                : server.status().name().toLowerCase() + (server.errorMessage() == null ? "" : " - " + server.errorMessage());
-        String mode = browserSession.mode() == BrowserMode.SHARED
-                ? "shared（复用 " + browserSession.browserUrl() + "）"
-                : "isolated（临时 user-data-dir，无登录态）";
-        return """
-                🌐 浏览器会话
-                  当前模式: %s
-                  chrome-devtools server: %s
-                  旧式 /json/version 探活: %s
-                  自动连接: Chrome 144+ 可在 chrome://inspect/#remote-debugging 勾选 Allow remote debugging 后使用 /browser connect
-                """.formatted(mode, serverStatus, probe.ok() ? "✅ " + probe.browserUrl() : "⚠️ " + probe.message()).trim();
-    }
-
-    private static String browserAutoConnect(BrowserSession browserSession,
-                                             McpServerManager mcpServerManager,
-                                             HitlHandler hitlHandler) {
-        McpServer server = mcpServerManager.server("chrome-devtools");
-        if (server == null) {
-            return "❌ 未配置 chrome-devtools MCP server，请先检查 ~/.haocli/mcp.json";
-        }
-        List<String> oldArgs = List.copyOf(server.config().getArgs());
-        List<String> autoConnectArgs = List.of("-y", "chrome-devtools-mcp@latest", "--autoConnect");
-        String result = mcpServerManager.restartWithArgs("chrome-devtools", autoConnectArgs);
-        McpServer restarted = mcpServerManager.server("chrome-devtools");
-        if (restarted != null && restarted.status() == McpServerStatus.READY) {
-            browserSession.switchToShared("autoConnect");
-            hitlHandler.clearApprovedAllForServer("chrome-devtools");
-            return "🔄 已用 --autoConnect 连接 Chrome（需已在 chrome://inspect/#remote-debugging 允许远程调试）\n" + result;
-        }
-        mcpServerManager.restartWithArgs("chrome-devtools", oldArgs);
-        return "❌ autoConnect 连接失败，已回滚 chrome-devtools 启动参数：\n" + result
-                + "\n\n请确认 Chrome 144+ 已打开 chrome://inspect/#remote-debugging，并勾选 Allow remote debugging for this browser instance。";
-    }
-
-    private static String browserConnectByPort(int port,
-                                               BrowserSession browserSession,
-                                               BrowserConnectivityCheck connectivityCheck,
-                                               McpServerManager mcpServerManager,
-                                               HitlHandler hitlHandler) {
-        if (port < 1024 || port > 65535) {
-            return "❌ /browser connect 端口必须在 1024-65535 之间。默认 /browser connect 使用 --autoConnect；旧式 CDP 端口连接可用 /browser connect 9222。";
-        }
-        BrowserConnectivityCheck.ProbeResult probe = connectivityCheck.probe(port);
-        if (!probe.ok()) {
-            return "❌ 未检测到 Chrome 调试端口 127.0.0.1:" + port + "：" + probe.message() + "\n\n"
-                    + chromeLaunchHelp(port);
-        }
-
-        McpServer server = mcpServerManager.server("chrome-devtools");
-        if (server == null) {
-            return "❌ 未配置 chrome-devtools MCP server，请先检查 ~/.haocli/mcp.json";
-        }
-        List<String> oldArgs = List.copyOf(server.config().getArgs());
-        List<String> sharedArgs = List.of("-y", "chrome-devtools-mcp@latest", "--browser-url=" + probe.browserUrl());
-        String result = mcpServerManager.restartWithArgs("chrome-devtools", sharedArgs);
-        McpServer restarted = mcpServerManager.server("chrome-devtools");
-        if (restarted != null && restarted.status() == McpServerStatus.READY) {
-            browserSession.switchToShared(probe.browserUrl());
-            hitlHandler.clearApprovedAllForServer("chrome-devtools");
-            return "🔄 切换 chrome-devtools server 到 shared 模式 (" + probe.browserUrl() + ")\n" + result;
-        }
-        mcpServerManager.restartWithArgs("chrome-devtools", oldArgs);
-        return "❌ shared 模式切换失败，已回滚 chrome-devtools 启动参数：\n" + result;
-    }
-
-    private static String browserDisconnect(BrowserSession browserSession,
-                                            McpServerManager mcpServerManager,
-                                            HitlHandler hitlHandler) {
-        McpServer server = mcpServerManager.server("chrome-devtools");
-        if (server == null) {
-            browserSession.switchToIsolated();
-            return "❌ 未配置 chrome-devtools MCP server，已清理本地浏览器会话状态";
-        }
-        String result = mcpServerManager.restartWithArgs(
-                "chrome-devtools",
-                List.of("-y", "chrome-devtools-mcp@latest", "--isolated=true"));
-        browserSession.switchToIsolated();
-        hitlHandler.clearApprovedAllForServer("chrome-devtools");
-        return "🔄 已切回 isolated 浏览器模式\n" + result;
-    }
-
-    private static String browserTabs(BrowserSession browserSession, HitlToolRegistry registry) {
-        if (browserSession.mode() != BrowserMode.SHARED) {
-            return "当前为 isolated 模式，没有真实 Chrome tab 可复用。可用 /browser connect 切到 shared 模式。";
-        }
-        return registry.executeTool("mcp__chrome-devtools__list_pages", "{}");
-    }
-
-    private static int parseBrowserPort(String value) {
-        if (value == null || value.isBlank()) {
-            return 9222;
-        }
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (NumberFormatException e) {
-            return -1;
-        }
-    }
-
-    private static String chromeLaunchHelp(int port) {
-        return """
-                请先用调试端口启动 Chrome：
-                  macOS: open -na "Google Chrome" --args --remote-debugging-port=%d --user-data-dir=/tmp/haocli-chrome-profile
-                  Windows: start chrome.exe --remote-debugging-port=%d --user-data-dir=%%TEMP%%\\haocli-chrome-profile
-                  Linux: google-chrome --remote-debugging-port=%d --user-data-dir=/tmp/haocli-chrome-profile
-                然后重新执行 /browser connect %d
-                """.formatted(port, port, port, port).trim();
     }
 
     private static void printMcpCommandResult(PrintStream out, String result) {
@@ -2788,15 +1819,7 @@ public class Main {
         }
     }
 
-    private static void printStartupHints(PrintStream out) {
-        out.println("💡 提示:");
-        for (String hint : startupHints()) {
-            out.println("   - " + hint);
-        }
-        out.println();
-    }
-
-    private static StartupScreenInfo startupScreenInfo(LlmClient llmClient,
+    private static StartupScreen.StartupScreenInfo startupScreenInfo(LlmClient llmClient,
                                                        McpServerManager mcpServerManager,
                                                        SkillRegistry skillRegistry,
                                                        String note) {
@@ -2809,7 +1832,7 @@ public class Main {
                 .sum();
         int skillTotal = skillRegistry.allSkills().size();
         int skillEnabled = skillRegistry.enabledSkills().size();
-        return new StartupScreenInfo(
+        return new StartupScreen.StartupScreenInfo(
                 ModelCatalog.statusName(llmClient.getProviderName(), llmClient.getModelName()),
                 llmClient.getProviderName(),
                 ready,
@@ -2886,146 +1909,7 @@ public class Main {
         }
     }
 
-    static String normalizeLineEndings(String rawInput) {
-        return rawInput
-                .replace("\r\n", "\n")
-                .replace('\r', '\n');
-    }
-
-    private static String stripBracketedPasteEndMarker(String rawInput) {
-        int endMarkerIndex = rawInput.indexOf(BRACKETED_PASTE_END);
-        if (endMarkerIndex >= 0) {
-            return rawInput.substring(0, endMarkerIndex);
-        }
-        return rawInput;
-    }
-
-    private static boolean isSubmitKey(int key) {
-        return key == '\n' || key == '\r';
-    }
-
-    static EscapeSequenceType classifyEscapeSequence(String sequence) {
-        if (sequence == null || sequence.isEmpty()) {
-            return EscapeSequenceType.STANDALONE_ESC;
-        }
-        if (sequence.startsWith(BRACKETED_PASTE_BEGIN)) {
-            return EscapeSequenceType.BRACKETED_PASTE;
-        }
-        if (sequence.startsWith("[") || sequence.startsWith("O")) {
-            return EscapeSequenceType.CONTROL_SEQUENCE;
-        }
-        return EscapeSequenceType.OTHER;
-    }
-
-    static String seedBufferForHistoryNavigation(LineReader lineReader, String sequence) {
-        if (lineReader == null || sequence == null || sequence.isEmpty()) {
-            return "";
-        }
-
-        if (isUpArrowSequence(sequence)) {
-            return latestHistoryEntry(lineReader.getHistory());
-        }
-
-        if (isDownArrowSequence(sequence)) {
-            return "";
-        }
-
-        return "";
-    }
-
-    private static boolean isUpArrowSequence(String sequence) {
-        return ARROW_UP.equals(sequence) || APP_ARROW_UP.equals(sequence);
-    }
-
-    private static boolean isDownArrowSequence(String sequence) {
-        return ARROW_DOWN.equals(sequence) || APP_ARROW_DOWN.equals(sequence);
-    }
-
-    private static String latestHistoryEntry(History history) {
-        if (history == null || history.isEmpty()) {
-            return "";
-        }
-
-        int lastIndex = history.last();
-        if (lastIndex < 0) {
-            return "";
-        }
-
-        String entry = history.get(lastIndex);
-        return entry == null ? "" : entry;
-    }
-
-    static void configureHistory(LineReader lineReader, Path homeDir) {
-        if (lineReader == null) {
-            return;
-        }
-        Path historyFile = resolveHistoryFile(homeDir);
-        try {
-            Files.createDirectories(historyFile.getParent());
-            lineReader.setVariable(LineReader.HISTORY_FILE, historyFile);
-            lineReader.setVariable(LineReader.HISTORY_SIZE, historySize());
-            lineReader.setVariable(LineReader.HISTORY_FILE_SIZE, historyFileSize());
-            lineReader.setOpt(LineReader.Option.HISTORY_IGNORE_SPACE);
-            lineReader.setOpt(LineReader.Option.HISTORY_IGNORE_DUPS);
-            lineReader.setOpt(LineReader.Option.HISTORY_REDUCE_BLANKS);
-            lineReader.setOpt(LineReader.Option.DISABLE_EVENT_EXPANSION);
-            lineReader.getHistory().load();
-        } catch (IOException ignored) {
-            // History is a convenience feature; failed persistence must not block the CLI.
-        }
-    }
-
-    static Path resolveHistoryFile(Path homeDir) {
-        String configured = firstNonBlank(System.getProperty(HISTORY_FILE_PROPERTY), System.getenv("HAOCLI_HISTORY_FILE"));
-        if (configured != null) {
-            return normalizeHistoryFile(Path.of(configured));
-        }
-        Path base = homeDir == null ? Path.of(System.getProperty("user.home")) : homeDir;
-        return base.resolve(".haocli").resolve("history").resolve(DEFAULT_HISTORY_FILE_NAME)
-                .toAbsolutePath().normalize();
-    }
-
-    static Path normalizeHistoryFile(Path configured) {
-        Path path = configured.toAbsolutePath().normalize();
-        if (Files.isDirectory(path)) {
-            return path.resolve(DEFAULT_HISTORY_FILE_NAME).toAbsolutePath().normalize();
-        }
-        return path;
-    }
-
-    static void clearLineReaderHistory(LineReader lineReader) {
-        if (lineReader == null || lineReader.getHistory() == null) {
-            return;
-        }
-        try {
-            lineReader.getHistory().purge();
-        } catch (IOException ignored) {
-            // Keep command behavior simple: in-memory history may still be reset by JLine.
-        }
-    }
-
-    private static int historySize() {
-        return configuredPositiveInt(HISTORY_SIZE_PROPERTY, "HAOCLI_HISTORY_SIZE", 2_000);
-    }
-
-    private static int historyFileSize() {
-        return configuredPositiveInt(HISTORY_FILE_SIZE_PROPERTY, "HAOCLI_HISTORY_FILE_SIZE", 10_000);
-    }
-
-    private static int configuredPositiveInt(String property, String env, int fallback) {
-        String raw = firstNonBlank(System.getProperty(property), System.getenv(env));
-        if (raw == null) {
-            return fallback;
-        }
-        try {
-            int value = Integer.parseInt(raw.trim());
-            return value > 0 ? value : fallback;
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
-    private static String firstNonBlank(String first, String second) {
+    static String firstNonBlank(String first, String second) {
         if (first != null && !first.isBlank()) {
             return first;
         }
@@ -3167,99 +2051,11 @@ public class Main {
         };
     }
 
-    private static HaoCliConfig.ProviderConfig ensureProviderConfig(HaoCliConfig config, String provider) {
+    static HaoCliConfig.ProviderConfig ensureProviderConfig(HaoCliConfig config, String provider) {
         if (config.getProviders() == null) {
             config.setProviders(new LinkedHashMap<>());
         }
         return config.getProviders().computeIfAbsent(provider, ignored -> new HaoCliConfig.ProviderConfig());
-    }
-
-    private static void printStartupScreen(PrintStream out, StartupScreenInfo info) {
-        for (String line : startupScreenLines(info)) {
-            out.println(line);
-        }
-    }
-
-    static List<String> startupScreenLines(StartupScreenInfo info) {
-        List<String> lines = new ArrayList<>(startupBannerLines(info));
-        lines.add("");
-        return lines;
-    }
-
-    static List<String> startupBannerLines() {
-        return startupBannerLines(new StartupScreenInfo(
-                "auto",
-                "model",
-                0,
-                0,
-                0,
-                0,
-                0,
-                ""));
-    }
-
-    static List<String> startupBannerLines(StartupScreenInfo info) {
-        String model = info.model() == null || info.model().isBlank() ? "auto" : info.model();
-        String provider = info.provider() == null || info.provider().isBlank() ? "model" : info.provider();
-        String mcp = info.mcpTotal() <= 0
-                ? "MCP not configured"
-                : "MCP " + info.mcpReady() + "/" + info.mcpTotal() + " · " + info.mcpTools() + " tools";
-        String skills = info.skillsTotal() <= 0
-                ? "0 skills"
-                : info.skillsEnabled() + "/" + info.skillsTotal() + " skills";
-        String ready = "Model " + model + " (" + provider + ")";
-        String capabilities = "ReAct · Plan · MCP · Browser · Image · Tools · Memory · Code Search";
-        String state = mcp + " · " + skills + " · ReAct";
-        List<String> lines = new ArrayList<>(brandHeaderLines(terminalColumns()));
-        lines.addAll(List.of(
-                AnsiStyle.subtle(ready),
-                AnsiStyle.subtle(state),
-                AnsiStyle.subtle(capabilities),
-                "",
-                "Tips for getting started:",
-                "1. Type " + AnsiStyle.emphasis("/") + " for commands and Tab completion",
-                "2. Ask coding questions, edit code or run commands",
-                "3. Attach context with " + AnsiStyle.emphasis("@path") + " or " + AnsiStyle.emphasis("@image:")
-        ));
-        if (info.note() != null && !info.note().isBlank()) {
-            lines.add("");
-            for (String line : TerminalTable.wrap(info.note().strip(), terminalColumns()).split("\n")) {
-                lines.add(AnsiStyle.subtle(line));
-            }
-        }
-        return lines.stream()
-                .flatMap(line -> Arrays.stream(TerminalTable.wrap(line, terminalColumns()).split("\n", -1)))
-                .toList();
-    }
-
-    static final String BRAND_SLOGAN = "Hao · 好用的 Java Agent";
-
-    /** 大字 HAO，24 列宽；终端窄于 {@link #BRAND_LOGO_MIN_COLUMNS} 时退回单行标题。 */
-    static final List<String> BRAND_LOGO = List.of(
-            "██   ██  █████   ██████ ",
-            "██   ██ ██   ██ ██    ██",
-            "███████ ███████ ██    ██",
-            "██   ██ ██   ██ ██    ██",
-            "██   ██ ██   ██  ██████ ");
-    static final int BRAND_LOGO_MIN_COLUMNS = 40;
-
-    static List<String> brandHeaderLines(int columns) {
-        List<String> lines = new ArrayList<>();
-        if (columns < BRAND_LOGO_MIN_COLUMNS) {
-            lines.add(AnsiStyle.brandGradient("◆ Hao CLI", 0, 1) + "  " + AnsiStyle.subtle("v" + VERSION));
-        } else {
-            for (int i = 0; i < BRAND_LOGO.size(); i++) {
-                String row = AnsiStyle.brandGradient(BRAND_LOGO.get(i), i, BRAND_LOGO.size());
-                if (i == BRAND_LOGO.size() - 1) {
-                    row += "  " + AnsiStyle.brandGradient("CLI", i, BRAND_LOGO.size())
-                            + "  " + AnsiStyle.subtle("v" + VERSION);
-                }
-                lines.add(row);
-            }
-            lines.add("");
-        }
-        lines.add(AnsiStyle.brand(BRAND_SLOGAN));
-        return lines;
     }
 
     static McpConfigBootstrapResult ensureDefaultMcpConfig(Path userHome) throws IOException {
@@ -3335,13 +2131,6 @@ public class Main {
     }
 
     record ModelSelection(String provider, String model, boolean explicitModel) {
-    }
-
-    record ProviderConfigUpdate(String provider, String apiKey, String baseUrl, String model, String loraId,
-                                boolean setDefault, String error) {
-        static ProviderConfigUpdate error(String error) {
-            return new ProviderConfigUpdate(null, null, null, null, null, false, error);
-        }
     }
 
 }

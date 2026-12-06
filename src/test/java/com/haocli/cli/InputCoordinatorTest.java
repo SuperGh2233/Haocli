@@ -170,9 +170,9 @@ class InputCoordinatorTest {
         start();
         coordinator.submit(coordinator.capture(), "/queue later");
         // 控制序列交给既有 JLine 解码；本组件不读字节，也不把带 ESC 的文本当取消。
-        assertFalse(Main.decideEscCancel(27, "[A"));
-        assertFalse(Main.decideEscCancel(27, "[Z"));
-        assertFalse(Main.decideEscCancel(27, "[200~中文"));
+        assertFalse(TerminalKeyInput.decideEscCancel(27, "[A"));
+        assertFalse(TerminalKeyInput.decideEscCancel(27, "[Z"));
+        assertFalse(TerminalKeyInput.decideEscCancel(27, "[200~中文"));
         var result = coordinator.escape(coordinator.capture());
         assertEquals(ACCEPTED, result.route());
         assertEquals(DeliveryMode.INTERRUPT, result.acceptance().input().mode());
