@@ -54,7 +54,6 @@ public record ToolMetadata(String name, Effect effect, Recoverability recoverabi
         add("list_dir", Effect.READ_LOCAL, Recoverability.REPRODUCIBLE, true);
         add("glob_files", Effect.READ_LOCAL, Recoverability.REPRODUCIBLE, true);
         add("grep_code", Effect.READ_LOCAL, Recoverability.REPRODUCIBLE, true);
-        add("search_code", Effect.READ_LOCAL, Recoverability.REPRODUCIBLE, true);
         add("web_search", Effect.READ_EXTERNAL, Recoverability.REPRODUCIBLE_WITH_RISK, true);
         add("web_fetch", Effect.READ_EXTERNAL, Recoverability.REPRODUCIBLE_WITH_RISK, true);
         add("load_skill", Effect.READ_LOCAL, Recoverability.REPRODUCIBLE, true);

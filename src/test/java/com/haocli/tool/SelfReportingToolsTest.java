@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 甲阶段第二批：write_file、create_project、search_code、save_memory、revert_turn 自己报告状态。
+ * 甲阶段第二批：write_file、create_project、save_memory、revert_turn 自己报告状态。
  * 这些工具的失败文字（“写入文件失败”“创建项目失败”“代码检索失败”“保存长期记忆失败”“恢复快照失败”）
  * 不在旧的前缀名单里，以前都被算成成功。给模型看的文字不变。
  */
@@ -93,15 +93,10 @@ class SelfReportingToolsTest {
     }
 
     @Test
-    void searchCodeWithoutIndexIsAFailureNotAnEmptySuccess(@TempDir Path dir) {
-        String previous = System.getProperty("haocli.rag.dir");
-        System.setProperty("haocli.rag.dir", dir.resolve("rag").toString());
-        try {
-            ToolOutput output = registry(dir).executeToolOutput("search_code", "{\"query\":\"登录\"}");
-            assertEquals(ToolStatus.FAILED, output.status(), output.text());
-        } finally {
-            if (previous == null) System.clearProperty("haocli.rag.dir");
-            else System.setProperty("haocli.rag.dir", previous);
-        }
+    void removedSemanticSearchIsUnavailable(@TempDir Path dir) {
+        ToolRegistry registry = registry(dir);
+        assertTrue(registry.getToolDefinitions().stream().noneMatch(tool -> tool.name().equals("search_code")));
+        ToolOutput output = registry.executeToolOutput("search_code", "{\"query\":\"登录\"}");
+        assertEquals(ToolStatus.FAILED, output.status(), output.text());
     }
 }

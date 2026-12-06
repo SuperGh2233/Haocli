@@ -13,9 +13,6 @@ import com.haocli.memory.ExternalContextTracker;
 import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.lsp.LspManager;
 import com.haocli.mcp.protocol.McpToolDescriptor;
-import com.haocli.rag.CodeRetriever;
-import com.haocli.rag.SearchResultFormatter;
-import com.haocli.rag.VectorStore;
 import com.haocli.policy.AuditLog;
 import com.haocli.policy.CommandGuard;
 import com.haocli.policy.PathGuard;
@@ -260,7 +257,6 @@ public class ToolRegistry {
         registerFileTools();
         registerShellTools();
         registerCodeTools();
-        registerRagTools();
         registerWebTools();
         registerBrowserTools();
         registerMemoryTools();
@@ -353,7 +349,7 @@ public class ToolRegistry {
     }
 
     /**
-     * 设置代码检索的项目路径
+     * 设置工具访问的项目根目录
      */
     public void setProjectPath(String projectPath) {
         this.projectPath = projectPath;
@@ -374,7 +370,7 @@ public class ToolRegistry {
     }
 
     /**
-     * 获取代码检索的项目路径
+     * 获取工具访问的项目根目录
      */
     public String getProjectPath() {
         return projectPath;
@@ -746,47 +742,6 @@ public class ToolRegistry {
                         return ToolOutput.text("项目已创建: " + name + " (类型: " + type + ")");
                     } catch (Exception e) {
                         return ToolOutput.failure("创建项目失败: " + e.getMessage());
-                    }
-                }
-        ));
-    }
-
-    /**
-     * 注册 RAG 检索工具
-     */
-    private void registerRagTools() {
-        tools.put("search_code", new StatusTool(
-                "search_code",
-                "RAG 语义辅助检索代码库，根据自然语言描述查找相关代码块；精确符号/字符串定位请优先用 grep_code/glob_files/read_file；默认 top_k=5，可显式指定（上限 30）",
-                createParameters(
-                        new Param("query", "string", "自然语言查询描述，例如'用户登录的实现'", true),
-                        new Param("top_k", "integer", "返回结果数量（默认 5，上限 30）", false)
-                ),
-                args -> {
-                    String query = args.get("query");
-                    int topK = 5;
-                    try {
-                        if (args.containsKey("top_k")) {
-                            topK = Integer.parseInt(args.get("top_k"));
-                        }
-                    } catch (NumberFormatException ignored) {
-                    }
-                    topK = Math.max(1, Math.min(topK, 30));
-
-                    try (CodeRetriever retriever = new CodeRetriever(projectPath)) {
-                        var stats = retriever.getStats();
-                        if (stats.chunkCount() == 0) {
-                            return ToolOutput.failure("代码库尚未索引，请先使用 /index 命令索引当前项目。");
-                        }
-
-                        List<VectorStore.SearchResult> results = retriever.hybridSearch(query, topK);
-                        if (results.isEmpty()) {
-                            return ToolOutput.text("未找到与查询相关的代码。");
-                        }
-
-                        return ToolOutput.text(SearchResultFormatter.formatForTool(query, results));
-                    } catch (Exception e) {
-                        return ToolOutput.failure("代码检索失败: " + e.getMessage());
                     }
                 }
         ));
@@ -2074,7 +2029,7 @@ public class ToolRegistry {
 
     /** 无副作用、可以和同类调用并行的内置工具；不在名单里的一律串行。 */
     static final Set<String> PARALLEL_SAFE_TOOLS = Set.of(
-            "read_file", "list_dir", "glob_files", "grep_code", "search_code",
+            "read_file", "list_dir", "glob_files", "grep_code",
             "web_search", "web_fetch", "load_skill", CONTEXT_SNIP_TOOL, DeferredTools.TOOL_SEARCH);
 
     static boolean isParallelSafeTool(String toolName) {
