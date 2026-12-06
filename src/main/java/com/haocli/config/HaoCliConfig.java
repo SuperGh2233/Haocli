@@ -5,9 +5,6 @@ import com.haocli.llm.ModelProfile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 
-import java.io.BufferedReader;
-import java.io.File;
-import java.io.FileReader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -166,7 +163,7 @@ public class HaoCliConfig {
             return envValue.trim();
         }
 
-        String dotEnvValue = readFromDotEnv(envKey);
+        String dotEnvValue = DotEnv.lookup(envKey);
         if (dotEnvValue != null && !dotEnvValue.isBlank()) {
             return dotEnvValue.trim();
         }
@@ -176,7 +173,7 @@ public class HaoCliConfig {
             if (moonshotValue != null && !moonshotValue.isBlank()) {
                 return moonshotValue.trim();
             }
-            String moonshotDotEnvValue = readFromDotEnv("MOONSHOT_MODEL");
+            String moonshotDotEnvValue = DotEnv.lookup("MOONSHOT_MODEL");
             if (moonshotDotEnvValue != null && !moonshotDotEnvValue.isBlank()) {
                 return moonshotDotEnvValue.trim();
             }
@@ -187,7 +184,7 @@ public class HaoCliConfig {
             if (xfyunValue != null && !xfyunValue.isBlank()) {
                 return xfyunValue.trim();
             }
-            String xfyunDotEnvValue = readFromDotEnv("XFYUN_MODEL");
+            String xfyunDotEnvValue = DotEnv.lookup("XFYUN_MODEL");
             if (xfyunDotEnvValue != null && !xfyunDotEnvValue.isBlank()) {
                 return xfyunDotEnvValue.trim();
             }
@@ -197,7 +194,7 @@ public class HaoCliConfig {
     }
 
     private static String loadApiKeyFromEnv(String provider) {
-        return loadApiKeyFromSources(provider, System::getenv, HaoCliConfig::readFromDotEnv);
+        return loadApiKeyFromSources(provider, System::getenv, DotEnv::lookup);
     }
 
     static String loadApiKeyFromSources(String provider,
@@ -244,7 +241,7 @@ public class HaoCliConfig {
             return envValue.trim();
         }
 
-        String dotEnvValue = readFromDotEnv(envKey);
+        String dotEnvValue = DotEnv.lookup(envKey);
         if (dotEnvValue != null && !dotEnvValue.isBlank()) {
             return dotEnvValue.trim();
         }
@@ -254,7 +251,7 @@ public class HaoCliConfig {
             if (moonshotValue != null && !moonshotValue.isBlank()) {
                 return moonshotValue.trim();
             }
-            String moonshotDotEnvValue = readFromDotEnv("MOONSHOT_BASE_URL");
+            String moonshotDotEnvValue = DotEnv.lookup("MOONSHOT_BASE_URL");
             if (moonshotDotEnvValue != null && !moonshotDotEnvValue.isBlank()) {
                 return moonshotDotEnvValue.trim();
             }
@@ -265,7 +262,7 @@ public class HaoCliConfig {
             if (xfyunValue != null && !xfyunValue.isBlank()) {
                 return xfyunValue.trim();
             }
-            String xfyunDotEnvValue = readFromDotEnv("XFYUN_BASE_URL");
+            String xfyunDotEnvValue = DotEnv.lookup("XFYUN_BASE_URL");
             if (xfyunDotEnvValue != null && !xfyunDotEnvValue.isBlank()) {
                 return xfyunDotEnvValue.trim();
             }
@@ -284,7 +281,7 @@ public class HaoCliConfig {
             return envValue.trim();
         }
 
-        String dotEnvValue = readFromDotEnv("XFYUN_MAAS_LORA_ID");
+        String dotEnvValue = DotEnv.lookup("XFYUN_MAAS_LORA_ID");
         if (dotEnvValue != null && !dotEnvValue.isBlank()) {
             return dotEnvValue.trim();
         }
@@ -294,27 +291,9 @@ public class HaoCliConfig {
             return xfyunValue.trim();
         }
 
-        String xfyunDotEnvValue = readFromDotEnv("XFYUN_LORA_ID");
+        String xfyunDotEnvValue = DotEnv.lookup("XFYUN_LORA_ID");
         if (xfyunDotEnvValue != null && !xfyunDotEnvValue.isBlank()) {
             return xfyunDotEnvValue.trim();
-        }
-        return null;
-    }
-
-    private static String readFromDotEnv(String key) {
-        File[] envFiles = { new File(".env"), new File(System.getProperty("user.home"), ".env") };
-        for (File envFile : envFiles) {
-            if (!envFile.exists()) continue;
-            try (BufferedReader reader = new BufferedReader(new FileReader(envFile))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    line = line.trim();
-                    if (line.isEmpty() || line.startsWith("#")) continue;
-                    if (line.startsWith(key + "=")) {
-                        return line.substring((key + "=").length()).trim();
-                    }
-                }
-            } catch (IOException ignored) {}
         }
         return null;
     }
