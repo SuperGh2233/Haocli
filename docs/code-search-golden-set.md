@@ -1,6 +1,6 @@
 # Code Search Golden Set
 
-Hao CLI 的代码理解默认走 `glob_files -> grep_code -> read_file`，`search_code` 只作为语义辅助。这个金标集用来固定确定性搜索流程的最低质量线：给定一个真实代码问题，`grep_code` 必须在预算内定位到预期文件和行号，随后 `read_file offset/limit` 必须能读取到目标上下文。
+Hao CLI 的代码理解默认走 `glob_files -> grep_code -> read_file`。这个金标集用来固定确定性搜索流程的最低质量线：给定一个真实代码问题，`grep_code` 必须在预算内定位到预期文件和行号，随后 `read_file offset/limit` 必须能读取到目标上下文。
 
 ## 运行命令
 
@@ -39,7 +39,7 @@ mvn test -Dtest=CodeSearchGoldenSetTest -DskipTests=false
 - 某个多模态或 MCP 行为由哪个类负责？
 - 某个渲染或 TUI 行为在哪里落地？
 
-`pattern` 应该能代表 Agent 在第一轮会提取出的明确符号、字符串或文案。若问题只能靠模糊语义定位，先不要放进这个 deterministic golden set，应单独进入 `search_code` / RAG fallback 评测。
+`pattern` 应该能代表 Agent 在第一轮会提取出的明确符号、字符串或文案。自然语言任务的关键词选择可以在端到端测试中单独验证。
 
 ## 后续指标
 
@@ -49,4 +49,3 @@ mvn test -Dtest=CodeSearchGoldenSetTest -DskipTests=false
 - 命中文件排名
 - 三轮内是否读到正确代码段
 - grep/read 总字符量或 token 估算
-- 是否错误优先调用 `search_code`

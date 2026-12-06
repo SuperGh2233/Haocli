@@ -14,7 +14,7 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 - 测试默认跳过：针对性测试必须带 `-DskipTests=false`，回归要对比改动前后的失败名单；删除、改名或搬走类之后要 `mvn clean test`，否则 `target/` 里残留的旧 class 会让按类名反射的测试假通过
 - 通过 `ConversationContext` 修改模型会话视图。它会为压缩、恢复和移除历史图片写 `view_checkpoint`，并为清空追加 `history_clear`，供 `/resume` 重建视图
 - 三种执行方式的工具一律走 `executeTools()`，不要自己写循环挨个调用；被安全策略拒绝的操作用户也批准不了，不要为了跑通去放宽 PathGuard、CommandGuard
-- 改 Plan 失败处理、重规划或 `parsePlan` 前先看 `src/main/resources/benchmark/e1_replay.py`；`parsePlan` 提取代码块的正则必须和它完全一致，改之前先改它
+- 改 Plan 失败处理、重规划或 `parsePlan` 前先看 `haocli-eval/src/main/resources/benchmark/e1_replay.py`；`parsePlan` 提取代码块的正则必须和它完全一致，改之前先改它
 - 交互输出走 `Renderer.stream()`，主流程不加直接的 `System.out.println`；ReAct 内核 `AgentLoop` 只发事件，终端显示改 `TerminalEventRenderer`；上下文压缩、诊断注入、提醒这类机制实现 `TurnHook` 挂上去，并在 `HarnessFeatures` 加开关，不写进循环
 - 不提交 `.env`、真实 API Key 和 `target/`
 - 计划文档里写的“已验证 / 未接线”以代码为准
@@ -56,7 +56,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 交互命令：`/plan`、`/team`、`/mode auto|plan|ask`（Shift+Tab 轮流切换）、`/hitl on|default`、`/coordinator [on|off]`（协调者模式：主 Agent 只派子 Agent 和用只读工具，写入交给子 Agent，由 `ToolRegistry` 的工具闸门强制，只限制绑定了子 Agent 启动器的主循环；`/team`、`/plan` 不受影响）、`/permissions list|revoke <id>|clear --confirm`、`/save`、`/memory`、`/compact`、`/context`、`/init`、`/export`、`/resume`、`/better-harness`。不认识的 `/xxx` 由命令行直接报“未知命令”，不交给模型处理。
 
-`mvn test -Pquick` 现在没有已知失败（2026-11-24 全部修复），出现失败就是新问题。终端相关测试用 JLine 建测试终端时要显式 `.type("dumb")`，否则结果跟着 `TERM` 变。评测包测试在 `-Pbenchmark`（2026-11-28 在 `38bdb3b` 实测 185 个已知失败：176 个断言失败 + 9 个错误；回归要比对改动前后的失败名单，不能只比数字）；`CodeIndexTest` 连不上本机 Ollama 时跳过；`ToolRegistryTest.macSandboxAllowsDevelopmentRuntimesAndDevNull` 在较新的 macOS 上会因 JVM 在 Seatbelt 沙箱里以 139 退出而失败。
+`mvn test -Pquick` 现在没有已知失败（2026-11-24 全部修复），出现失败就是新问题。终端相关测试用 JLine 建测试终端时要显式 `.type("dumb")`，否则结果跟着 `TERM` 变。评测包测试在 `haocli-eval/` 的 `-Pbenchmark`（2026-12-02 拆分后实测 1202 个、203 失败 + 17 错误；回归要比对改动前后的失败名单，不能只比数字）；`ToolRegistryTest.macSandboxAllowsDevelopmentRuntimesAndDevNull` 在较新的 macOS 上会因 JVM 在 Seatbelt 沙箱里以 139 退出而失败。
 
 ### 验证命令
 
@@ -67,7 +67,6 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 | Plan / DAG | `mvn test -Dtest=ExecutionPlanTest,PlannerGraphValidationTest,PlanExecuteAgentTest` |
 | Memory | `mvn test -Dtest='com.haocli.memory.*Test'` |
 | Multi-Agent | `mvn test -Dtest=AgentRoleTest,AgentMessageTest,AgentOrchestratorTest` |
-| RAG | `mvn test -Dtest=CodeChunkerTest,CodeAnalyzerTest,VectorStoreTest,CodeIndexTest` |
 | TUI | `mvn test -Pphase16-smoke` |
 | HITL / 权限规则 | `mvn test -Dtest='com.haocli.hitl.*Test,PermissionCommandTest,SessionModeControllerTest'` |
 | 安全策略（CI 在 quick 之外跑的就是这条，见 `.github/workflows/ci.yml`） | `mvn test -Dtest='ToolRegistryTest,PathGuardTest,CommandGuardTest,AuditLogTest'` |
@@ -80,9 +79,9 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 代码都在 `src/main/java/com/haocli/` 下按功能分包（`agent/`、`tool/`、`hitl/`、`policy/`、`llm/`、`mcp/`、`render/`、`runtime/` 等；评测框架 `com.haocli.eval` 在独立项目 `haocli-eval/`，产品代码不依赖它），各模块从哪个类读起见“从哪里开始读”。
 
-- 内置工具 18 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_files`、`grep_code`、`execute_command`、`create_project`、`search_code`、`web_search`、`web_fetch`、`browser_connect`、`browser_disconnect`、`browser_status`、`save_memory`、`load_skill`、`save_skill_reference`、`revert_turn`。MCP 工具运行时注册，名字是 `mcp__{server}__{tool}` 另有内部 Snip 工具，只有本次请求有可选的旧消息时才会暴露。
+- 内置工具 17 个：`read_file`、`write_file`、`edit_file`、`list_dir`、`glob_files`、`grep_code`、`execute_command`、`create_project`、`web_search`、`web_fetch`、`browser_connect`、`browser_disconnect`、`browser_status`、`save_memory`、`load_skill`、`save_skill_reference`、`revert_turn`。MCP 工具运行时注册，名字是 `mcp__{server}__{tool}` 另有内部 Snip 工具，只有本次请求有可选的旧消息时才会暴露。
 - `edit_file` 默认只替换唯一一处匹配的 `old_text`，`replace_all=true` 时全部替换，新建文件用 `write_file`
-- 读代码默认顺序：`glob_files` → `grep_code` → `read_file`；`search_code`（RAG）只用来做模糊的语义查找
+- 读代码默认顺序：`glob_files` → `grep_code` → `read_file`
 - MCP 配置合并 `~/.haocli/mcp.json` 和项目 `.haocli/mcp.json`。项目级 server（包括覆盖用户级的同名 server）要 `/mcp trust` 确认后才启动，确认绑定配置内容指纹；stdio 子进程只继承 `McpChildEnvironment` 白名单里的环境变量，不要改回继承全部；后台线程不直接输出提示（重启和提示规则见 `docs/agents-reference.md`）
 - 思考模型返回的 `reasoning_content` 必须在下一轮请求里带回去；各家接口差异和重试策略见 `docs/agents-reference.md`
 - DeepSeek 是默认供应商，默认模型 `deepseek-flash`；旧模型名只作兼容映射，不加成单独的内置模型。`/model refresh` 只新增不删除，`/model add` 后不自动切换，不靠实际调用模型探测能力。显示名不能影响 API 请求、工具策略和评测记录里的模型 ID（启动选模型顺序等见 `docs/agents-reference.md`）
@@ -159,7 +158,6 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 | Plan 审阅交互 | `Main.java` + `PlanReviewInputParser.java` + 测试 + 手工验证 |
 | 工具集 | `ToolRegistry.java` + 三种执行方式和 Planner 的提示词 + 文档 |
 | 模型 / 接口 | 对应的 Client + `LlmClientFactory.java` + `.env.example` + 文档 |
-| Embedding | `EmbeddingClient` + `VectorStore` + `.env.example` + 文档 |
 | Web / 搜索 | `web/` + ToolRegistry + `.env.example` + 文档 + 测试 |
 | Memory | `MemoryManager` + `LongTermMemory` + `TokenBudget` + 测试 + 文档 |
 | HITL / 安全策略 | `policy/` + ToolRegistry + HitlToolRegistry + 提示词 + `.env.example` + 文档 + 测试 |
@@ -170,7 +168,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 ## 从哪里开始读
 
-先看本文件 → `README.md` → `Main.java`，再按任务进入对应模块：命令行命令看 `Main` + `CliCommandParser`；规划看 `PlanExecuteAgent` + `Planner` + `ExecutionPlan`；工具看 `ToolRegistry` + `AgentLoop`；模型看 `llm/*Client` + `LlmClientFactory`；Multi-Agent 看 `AgentOrchestrator` + `SubAgent`；MCP 看 `McpServerManager` + `McpClient`；界面输出看 `render/Renderer` + `RendererFactory`；评测看 `eval/benchmark/BenchmarkCoordinatorMain` + `BenchmarkWorkerMain`。
+先看本文件 → `README.md` → `Main.java`，再按任务进入对应模块：命令行命令看 `Main` + `CliCommandParser`；规划看 `PlanExecuteAgent` + `Planner` + `ExecutionPlan`；工具看 `ToolRegistry` + `AgentLoop`；模型看 `llm/*Client` + `LlmClientFactory`；Multi-Agent 看 `AgentOrchestrator` + `SubAgent`；MCP 看 `McpServerManager` + `McpClient`；界面输出看 `render/Renderer` + `RendererFactory`；评测看 `haocli-eval/` 里的 `BenchmarkCoordinatorMain` + `BenchmarkWorkerMain`。
 
 做分阶段的功能前，先找对应的计划和规格：当前主线 `docs/plans/active/PLAN-20261126-runtime-roadmap.md`、架构决定 `docs/adr/`、`docs/plans/active/PLAN-*.md`（进行中的计划）、`docs/specs/`（协议和行为规格）、`docs/*-implementation-plan.md`（比如执行中动态指令）。
 

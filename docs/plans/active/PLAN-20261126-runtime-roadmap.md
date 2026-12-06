@@ -277,7 +277,7 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 | 模块 | 内容 | 不准依赖 |
 |---|---|---|
 | `hao-core` | 接口和数据类型（模型接口、`Tool`、工具结果、`AgentEvent`、运行结果）、`AgentLoop`、预算、取消、策略接口 | 其他三个模块、SQLite、MCP、终端 |
-| `hao-runtime` | 进程内入口、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、RAG、记忆、LSP）各占独立包，由依赖测试隔离 | `hao-cli`、`hao-eval` |
+| `hao-runtime` | 进程内入口、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、记忆、LSP）各占独立包，由依赖测试隔离 | `hao-cli`、`hao-eval` |
 | `hao-cli` | `Main`、inline / Lanterna 界面、`-p`、Runtime API 服务 | `hao-eval` |
 | `hao-eval` | 评测 | 不被任何模块依赖 |
 

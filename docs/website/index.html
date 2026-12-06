@@ -183,10 +183,10 @@
         </div>
         <div class="feature-card">
           <div class="feature-number">05</div>
-          <h3>RAG 检索</h3>
-          <p>代码向量化 + SQLite 向量存储 + 语义检索 + AST 关系图谱。自然语言搜代码，理解代码结构。</p>
+          <h3>代码搜索</h3>
+          <p>实时搜索关键词和正则，返回文件名和命中行号，按需读取相关代码。</p>
           <div class="feature-tags">
-            <span>Embedding</span><span>语义搜索</span><span>代码图谱</span>
+            <span>ripgrep</span><span>文件匹配</span><span>按行读取</span>
           </div>
         </div>
         <div class="feature-card">
@@ -300,8 +300,8 @@
           <div class="tl-item">
             <div class="tl-marker"><span>04</span></div>
             <div class="tl-content">
-              <h4>RAG 检索 + 代码库理解</h4>
-              <p>代码向量化、SQLite 向量存储、语义检索、AST 关系图谱。自然语言搜代码。</p>
+              <h4>代码库检索</h4>
+              <p>当前版本按文件名、关键词和正则实时定位代码。</p>
             </div>
           </div>
           <div class="tl-item">
@@ -534,7 +534,7 @@ mvn clean compile exec:java \
           <div class="arch-box arch-plan">Plan</div>
           <div class="arch-box arch-tool">Tool</div>
           <div class="arch-box arch-memory">Memory</div>
-          <div class="arch-box arch-rag">RAG</div>
+          <div class="arch-box arch-code-search">代码搜索</div>
           <div class="arch-box arch-skill">Skill</div>
           <div class="arch-box arch-hitl">HITL</div>
         </div>
@@ -551,7 +551,7 @@ mvn clean compile exec:java \
         <h4>技术栈</h4>
         <div class="tech-tags">
           <span>Java 17</span><span>Maven</span><span>OkHttp</span><span>Jackson</span>
-          <span>JLine3</span><span>SQLite</span><span>JavaParser</span><span>Ollama</span>
+          <span>JLine3</span><span>SQLite</span><span>JavaParser</span><span>ripgrep</span>
           <span>GLM-5.1</span><span>DeepSeek V4</span><span>StepFun</span><span>MCP</span>
         </div>
       </div>
@@ -597,14 +597,6 @@ mvn clean compile exec:java \
         <div class="cmd-card">
           <code>/save &lt;事实&gt;</code>
           <span>保存长期记忆</span>
-        </div>
-        <div class="cmd-card">
-          <code>/index</code>
-          <span>索引代码库</span>
-        </div>
-        <div class="cmd-card">
-          <code>/search</code>
-          <span>语义检索代码</span>
         </div>
         <div class="cmd-card">
           <code>/browser</code>

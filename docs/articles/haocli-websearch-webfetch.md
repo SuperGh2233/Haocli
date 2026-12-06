@@ -329,7 +329,7 @@ HtmlExtractor 有一个已知的边界：JS 渲染的 SPA 页面（比如 React/
 
 工具实现好了，还需要注册到 `ToolRegistry` 里，Agent 才能发现和使用它们。
 
-`ToolRegistry` 是 Hao CLI 的工具中心，所有工具（文件操作、Shell 命令、RAG 检索、联网工具）都在这里注册。注册一个工具需要四样东西：名称、描述、参数定义、执行函数。
+`ToolRegistry` 是 Hao CLI 的工具中心，所有工具（文件操作、Shell 命令、实时代码搜索、联网工具）都在这里注册。注册一个工具需要四样东西：名称、描述、参数定义、执行函数。
 
 ```java
 private void registerWebTools() {
@@ -452,7 +452,7 @@ SEARXNG_URL=http://localhost:8888
 学完这一期，大家可以在简历上这样写：
 
 - **项目名称**：Hao CLI - Java Agent CLI
-- **项目简介**：从零构建的生产级 Java Agent 命令行工具，支持联网搜索、网页抓取、RAG 检索、多 Agent 协作等能力
+- **项目简介**：从零构建的生产级 Java Agent 命令行工具，支持联网搜索、网页抓取、实时代码搜索、多 Agent 协作等能力
 - **技术栈**：Java 21、OkHttp、Jsoup、GLM-5.1/DeepSeek V4、策略模式、工厂模式
 - **核心职责**：
   - 基于策略模式设计了 SearchProvider 搜索引擎抽象层，支持智谱/SerpAPI/SearXNG/DeepSeek，首次使用时按配置选择并缓存；修改环境配置后重启生效

@@ -326,7 +326,7 @@ V4 的技术报告给基础设施单独写了一整章，这在大模型报告�
 
 **项目名称**：Hao CLI — Java Agent CLI
 
-**项目简介**：基于 ReAct 范式从零实现的 Java Agent 命令行工具，集成 Plan-and-Execute、Memory、RAG、Multi-Agent、HITL 人工审批、异步并行和多模型运行时切换，完整覆盖 AI Agent 核心技术栈。
+**项目简介**：基于 ReAct 范式从零实现的 Java Agent 命令行工具，集成 Plan-and-Execute、Memory、代码搜索、Multi-Agent、HITL 人工审批、异步并行和多模型运行时切换，完整覆盖 AI Agent 核心技术栈。
 
 **核心职责**：
 

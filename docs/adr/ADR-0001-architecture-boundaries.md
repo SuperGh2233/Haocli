@@ -15,7 +15,7 @@ ADR（架构决策记录）记一个重要决定的背景、内容和放弃的�
 1. **先守边界，后拆模块。** 甲阶段加依赖方向测试（ArchUnit 或扫描 import），内核包不准引用 `cli`、`render`、`mcp`、存储实现、评测。边界由测试证明稳定后，最后一个工程阶段再拆 Maven 模块
 2. **拆成 4 个模块：**
    - `hao-core`：接口和数据类型（模型接口、`Tool`、工具结果、`AgentEvent`、运行结果）、`AgentLoop`、预算、取消、策略接口
-   - `hao-runtime`：进程内入口 `HaoRuntime`、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、RAG、记忆、LSP）各占独立包
+   - `hao-runtime`：进程内入口 `HaoRuntime`、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、记忆、LSP）各占独立包
    - `hao-cli`：`Main`、终端界面、`-p` 无界面模式、Runtime API 服务、微信
    - `hao-eval`：评测
    

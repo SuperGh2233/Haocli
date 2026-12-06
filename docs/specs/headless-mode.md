@@ -43,7 +43,7 @@ Terminal-Bench 评测脚本（`benchmarks/harbor/run.sh`）把时间上限单独
 
 | 模式 | 暴露给模型、允许执行的工具 |
 |---|---|
-| `read-only`（默认） | `read_file`、`list_dir`、`glob_files`、`grep_code`、`search_code`、`web_search`、`web_fetch`、`load_skill` |
+| `read-only`（默认） | `read_file`、`list_dir`、`glob_files`、`grep_code`、`web_search`、`web_fetch`、`load_skill` |
 | `edit` | 上面这些，加 `write_file`、`edit_file`、`create_project` |
 
 - `execute_command`：只有给了 `--allow-command` 才暴露给模型，执行时命令文本去掉首尾空白后必须和某一条完全相同（`git status && rm -rf x` 不等于 `git status`）
