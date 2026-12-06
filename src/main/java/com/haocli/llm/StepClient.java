@@ -17,7 +17,7 @@ public class StepClient extends AbstractOpenAiCompatibleClient {
     public StepClient(String apiKey, String model, String baseUrl) {
         this.apiKey = apiKey;
         this.model = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
-        this.apiUrl = toChatCompletionsUrl(baseUrl);
+        this.apiUrl = chatCompletionsUrl(baseUrl, DEFAULT_BASE_URL);
     }
 
     @Override
@@ -68,14 +68,5 @@ public class StepClient extends AbstractOpenAiCompatibleClient {
         if (model != null && model.contains("2603")) {
             requestBody.put("reasoning_effort", "high");
         }
-    }
-
-    private static String toChatCompletionsUrl(String baseUrl) {
-        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : DEFAULT_BASE_URL;
-        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
-        if (withoutTrailingSlash.endsWith("/chat/completions")) {
-            return withoutTrailingSlash;
-        }
-        return withoutTrailingSlash + "/chat/completions";
     }
 }

@@ -6,7 +6,6 @@ public class HunyuanClient extends AbstractOpenAiCompatibleClient {
 
     private static final String DEFAULT_BASE_URL = "https://tokenhub.tencentmaas.com/v1";
     private static final String DEFAULT_MODEL = "hy4-preview";
-    private static final int MAX_BENCHMARK_OUTPUT_TOKENS = 16_384;
 
     private final String apiKey;
     private final String model;
@@ -32,7 +31,7 @@ public class HunyuanClient extends AbstractOpenAiCompatibleClient {
                           Integer benchmarkMaxOutputTokens) {
         this.apiKey = apiKey;
         this.model = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
-        this.apiUrl = toChatCompletionsUrl(baseUrl);
+        this.apiUrl = chatCompletionsUrl(baseUrl, DEFAULT_BASE_URL);
         this.benchmarkMaxOutputTokens = benchmarkMaxOutputTokens;
     }
 
@@ -95,22 +94,5 @@ public class HunyuanClient extends AbstractOpenAiCompatibleClient {
     @Override
     public String promptCacheMode() {
         return "hunyuan-prefix-cache";
-    }
-
-    private static String toChatCompletionsUrl(String baseUrl) {
-        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : DEFAULT_BASE_URL;
-        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
-        if (withoutTrailingSlash.endsWith("/chat/completions")) {
-            return withoutTrailingSlash;
-        }
-        return withoutTrailingSlash + "/chat/completions";
-    }
-
-    private static int requireBenchmarkMaxOutputTokens(int value) {
-        if (value <= 0 || value > MAX_BENCHMARK_OUTPUT_TOKENS) {
-            throw new IllegalArgumentException(
-                    "benchmarkMaxOutputTokens must be between 1 and 16384");
-        }
-        return value;
     }
 }
