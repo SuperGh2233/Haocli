@@ -10,6 +10,7 @@ import com.haocli.mcp.elicitation.ElicitationResponse;
 import com.haocli.render.PlainRenderer;
 import com.haocli.render.Renderer;
 import com.haocli.render.StatusInfo;
+import com.haocli.render.ToolCallSummary;
 import com.haocli.util.AnsiStyle;
 import com.haocli.util.TerminalInputLock;
 import org.jline.reader.LineReader;
@@ -320,10 +321,10 @@ public final class InlineRenderer implements Renderer {
         if (toolCalls == null || toolCalls.isEmpty()) {
             return;
         }
-        Map<String, List<LlmClient.ToolCall>> grouped = ToolCallRenderer.group(toolCalls);
+        Map<String, List<LlmClient.ToolCall>> grouped = ToolCallSummary.group(toolCalls);
         FoldableBlock block = new FoldableBlock(out,
                 ToolCallRenderer.collapsedHeader(grouped),
-                ToolCallRenderer.expandedLines(grouped));
+                ToolCallSummary.lines(grouped));
         blockRegistry.register(block);
         TranscriptEntry entry = new BlockEntry(block);
         String rendered = entry.render();
