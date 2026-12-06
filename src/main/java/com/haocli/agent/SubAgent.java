@@ -1,14 +1,12 @@
 package com.haocli.agent;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haocli.agent.event.AgentEvent;
 import com.haocli.agent.event.AgentEventListener;
 import com.haocli.history.ConversationLedger;
 import com.haocli.llm.LlmClient;
-import com.haocli.llm.LlmTraceLogger;
-import com.haocli.lsp.LspDiagnosticReport;
+import com.haocli.render.ToolCallSummary;
 import com.haocli.memory.AutoCompactionManager;
+import com.haocli.memory.ContextRecovery;
 import com.haocli.context.ContextProfile;
 import com.haocli.prompt.PromptAssembler;
 import com.haocli.prompt.PromptContext;
@@ -16,11 +14,8 @@ import com.haocli.prompt.PromptMode;
 import com.haocli.prompt.ProjectMemoryLoader;
 import com.haocli.skill.SkillIndexFormatter;
 import com.haocli.skill.SkillRegistry;
-import com.haocli.tool.LoadedSkillMessages;
 import com.haocli.tool.ToolRegistry;
-import com.haocli.tool.ToolResultBoundary;
 import com.haocli.tool.ToolRegistry.ToolExecutionResult;
-import com.haocli.tool.ToolRegistry.ToolInvocation;
 import com.haocli.tool.TurnToolPolicy;
 import com.haocli.util.AnsiStyle;
 import com.haocli.util.TerminalMarkdownRenderer;
@@ -28,13 +23,10 @@ import com.haocli.image.ImageReferenceParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -47,7 +39,6 @@ import java.util.function.Supplier;
  */
 public class SubAgent {
     private static final Logger log = LoggerFactory.getLogger(SubAgent.class);
-    private static final ObjectMapper JSON_MAPPER = new ObjectMapper();
 
     private final String name;
     private final AgentRole role;
@@ -55,7 +46,7 @@ public class SubAgent {
     private final ToolRegistry toolRegistry;
     /** 子 Agent 自己的对话（独立于父 Agent 和其他子 Agent），经同一个 {@link AgentLoop} 内核执行。 */
     private final ConversationContext conversation;
-    private final List<LlmClient.Message> conversationHistory;
+    private Supplier<ContextRecovery.Plan> recoveryPlan = () -> null;
     private final HarnessFeatures features;
     private Supplier<String> externalContextSupplier = () -> "";
     private SkillRegistry skillRegistry;
@@ -80,12 +71,12 @@ public class SubAgent {
         this.llmClient = llmClient;
         this.toolRegistry = toolRegistry;
         this.toolRegistry.setCurrentModel(llmClient.getProviderName(), llmClient.getModelName());
-        this.autoCompactionManager = new AutoCompactionManager(llmClient);
+        this.autoCompactionManager = new AutoCompactionManager(llmClient,
+                new ContextRecovery.Scope(() -> Path.of(toolRegistry.getProjectPath()), () -> recoveryPlan.get()));
         // 估算上下文只算消息（和迁移前一致），工具定义不计入。
         this.conversation = new ConversationContext("team", name, autoCompactionManager, () -> 0L);
-        this.conversationHistory = conversation.messages();
         this.features = HarnessFeatures.fromSystem();
-        this.conversationHistory.add(LlmClient.Message.system(getSystemPrompt()));
+        conversation.append(LlmClient.Message.system(getSystemPrompt()), "system_prompt");
     }
 
     public void setExternalContextSupplier(Supplier<String> externalContextSupplier) {
@@ -100,6 +91,10 @@ public class SubAgent {
 
     public void setConversationLedger(ConversationLedger conversationLedger) {
         conversation.attachLedger(conversationLedger);
+    }
+
+    void setRecoveryPlan(Supplier<ContextRecovery.Plan> plan) {
+        recoveryPlan = plan == null ? () -> null : plan;
     }
 
     /** 当前挂的会话记录（测试用：Team 的所有子 Agent 应共用同一份）。 */
@@ -141,15 +136,8 @@ public class SubAgent {
         }
     }
 
-    /** load_skill 成功后，同一任务的下一次 LLM 请求前就把 Skill 正文追加进历史。 */
-    private void appendLoadedSkillMessage(String skills) {
-        if (!skills.isEmpty()) {
-            appendConversationMessage(LlmClient.Message.user(skills), "skill_injection");
-        }
-    }
-
     private void refreshSystemPrompt() {
-        if (!conversationHistory.isEmpty()) {
+        if (!conversation.messages().isEmpty()) {
             conversation.replaceSystemPrompt(LlmClient.Message.system(getSystemPrompt()), "system_prompt_refresh");
         }
     }
@@ -215,7 +203,7 @@ public class SubAgent {
     private AgentMessage executeWithPolicy(AgentMessage task, PrintStream out,
                                            TurnToolPolicy activeToolPolicy,
                                            AgentOrchestrator.ActivationObservation observation) {
-        if (observation != null) observation.entered(conversationHistory.size());
+        if (observation != null) observation.entered(conversation.messages().size());
         AgentMessage result = null;
         Throwable failure = null;
         try {
@@ -234,24 +222,23 @@ public class SubAgent {
                                           AgentOrchestrator.ActivationObservation observation) {
         log.info("[{}] executing task from {}: type={}", name, task.fromAgent(), task.type());
         Objects.requireNonNull(activeToolPolicy, "activeToolPolicy");
-        pruneHistoricalImagePayloads();
+        conversation.pruneHistoricalImages("before_next_task");
         refreshSystemPrompt();
         String taskContent = task.content();
 
         // 将任务注入对话
-        appendConversationMessage(ImageReferenceParser.userMessage(
-                taskContent,
-                Path.of(toolRegistry.getProjectPath())), "task_input");
+        LlmClient.Message input = ImageReferenceParser.userMessage(taskContent, Path.of(toolRegistry.getProjectPath()));
+        conversation.append(input, "task_input");
         if (observation != null) observation.inputPrepared(
-                conversationHistory.size() - 1, conversationHistory.get(conversationHistory.size() - 1));
+                conversation.messages().size() - 1, input);
 
         // 模型请求、工具执行、截断保护、预算、取消、上下文压缩都走统一内核 AgentLoop；
         // 这里只负责子 Agent 自己的事：独立对话、终端显示、Team 观察事件和结果格式。
         SubAgentStreamRenderer streamRenderer = new SubAgentStreamRenderer(name, role, out);
         RunEvents events = new RunEvents(streamRenderer, out, observation);
-        AgentLoop loop = new AgentLoop(toolRegistry, conversation, features,
+        AgentLoop loop = new AgentLoop(toolRegistry, conversation,
                 DefaultTurnHooks.withLeading(() -> List.of(events.hook()), features, toolRegistry));
-        AgentLoop.Turn turn = new AgentLoop.Turn(llmClient, activeToolPolicy, null, STREAMED_HOST,
+        AgentLoop.Turn turn = new AgentLoop.Turn(llmClient, activeToolPolicy, null, AgentLoop.Host.STREAMED,
                 this::compressionTriggerTokens, events, RunLimits.UNLIMITED, shouldUseTools());
         AgentLoop.Result result;
         try {
@@ -277,32 +264,6 @@ public class SubAgent {
         ContextProfile profile = toolRegistry == null ? null : toolRegistry.getContextProfile();
         return profile == null ? Integer.MAX_VALUE : profile.compressionTriggerTokens();
     }
-
-    /** 子 Agent 的输出已经由自己的渲染器流式显示；结果只要原始回答。 */
-    private static final AgentLoop.Host STREAMED_HOST = new AgentLoop.Host() {
-        @Override
-        public boolean answerStreamed() {
-            return true;
-        }
-
-        @Override
-        public String formatAnswer(String reasoningTranscript, String answer) {
-            return answer;
-        }
-
-        @Override
-        public boolean returnFinalResponseWhenStreamed() {
-            return true;
-        }
-
-        @Override
-        public void recordTokenUsage(AgentBudget budget) {
-        }
-
-        @Override
-        public void afterFinalAnswer() {
-        }
-    };
 
     /**
      * 把内核事件转成子 Agent 的终端显示和 Team 观察事件（评测审计用）。一次执行一个实例，不跨执行共享状态。
@@ -361,14 +322,14 @@ public class SubAgent {
                             new LlmClient.ToolCall.Function(started.name(), started.argumentsJson())));
                 }
                 if (started.lastInBatch()) {
-                    printToolCalls(out, visibleCalls);
+                    ToolCallSummary.lines(visibleCalls).forEach(out::println);
                     batchOpen = false;
                 }
             } else if (event instanceof AgentEvent.Notice notice && !notice.attachedToAnswer()) {
                 out.println(AnsiStyle.subtle("  [" + name + "] " + notice.text()));
             } else if (event instanceof AgentEvent.ContextCompacted compacted && compacted.summarized()) {
                 if (observation != null) observation.compacted(iterations, messagesBeforeCompaction,
-                        conversationHistory.size());
+                        conversation.messages().size());
             } else if (event instanceof AgentEvent.TurnFinished finished
                     && finished.status() == AgentEvent.TurnStatus.PARTIAL && observation != null) {
                 String reason = finished.reason() == null ? "PARTIAL" : finished.reason().toUpperCase(java.util.Locale.ROOT);
@@ -439,42 +400,8 @@ public class SubAgent {
      * 清空对话历史（保留系统提示词），用于处理下一个独立任务
      */
     public void clearHistory() {
-        autoCompactionManager.clear(conversationHistory);
-        LlmClient.Message systemMsg = conversationHistory.get(0);
-        conversation.ledger().appendEvent(
-                "history_clear",
-                "team",
-                name,
-                "task_boundary",
-                Map.of("discardedViewMessages", Math.max(0, conversationHistory.size() - 1)));
-        conversationHistory.clear();
-        conversationHistory.add(systemMsg);
+        conversation.clearHistory("task_boundary");
         observationHistoryGeneration++;
-    }
-
-    private void pruneHistoricalImagePayloads() {
-        int messageCount = 0;
-        int imageCount = 0;
-        for (int i = 0; i < conversationHistory.size(); i++) {
-            LlmClient.Message message = conversationHistory.get(i);
-            int images = message.imagePartCount();
-            if (images <= 0) {
-                continue;
-            }
-            conversationHistory.set(i, message.withoutImageContent());
-            messageCount++;
-            imageCount += images;
-        }
-        if (imageCount > 0) {
-            conversation.ledger().appendEvent(
-                    "view_image_prune",
-                    "team",
-                    name,
-                    "before_next_task",
-                    Map.of("messages", messageCount, "images", imageCount));
-            log.info("[{}] pruned historical image payloads before sub-agent turn: messages={}, images={}",
-                    name, messageCount, imageCount);
-        }
     }
 
     /**
@@ -482,79 +409,6 @@ public class SubAgent {
      */
     private boolean shouldUseTools() {
         return role == AgentRole.WORKER;
-    }
-
-    private void appendConversationMessage(LlmClient.Message message, String source) {
-        conversation.append(message, source);
-    }
-
-    private static void printToolCalls(PrintStream out, List<LlmClient.ToolCall> toolCalls) {
-        Map<String, List<LlmClient.ToolCall>> grouped = new LinkedHashMap<>();
-        for (LlmClient.ToolCall tc : toolCalls) {
-            grouped.computeIfAbsent(tc.function().name(), k -> new ArrayList<>()).add(tc);
-        }
-        for (var group : grouped.entrySet()) {
-            String toolName = group.getKey();
-            List<LlmClient.ToolCall> calls = group.getValue();
-            out.println(AnsiStyle.subtle("  " + toolLabel(toolName, calls.size())));
-            for (LlmClient.ToolCall tc : calls) {
-                String detail = extractKeyParam(toolName, tc.function().arguments());
-                if (!detail.isEmpty()) {
-                    out.println(AnsiStyle.subtle("    └ " + detail));
-                }
-            }
-        }
-    }
-
-    private static String toolLabel(String toolName, int count) {
-        return switch (toolName) {
-            case "read_file" -> "📖 读取 " + count + " 个文件";
-            case "write_file" -> "✏️ 写入 " + count + " 个文件";
-            case "edit_file" -> "✏️ 编辑 " + count + " 个文件";
-            case "list_dir" -> "📂 列出 " + count + " 个目录";
-            case "execute_command" -> "⚡ 执行 " + count + " 条命令";
-            case "create_project" -> "🏗️ 创建 " + count + " 个项目";
-            case "search_code" -> "🔍 搜索代码 " + count + " 次";
-            case "web_search" -> "🌐 联网搜索 " + count + " 次";
-            case "web_fetch" -> "📰 抓取 " + count + " 个网页";
-            case "save_memory" -> "💾 保存长期记忆 " + count + " 条";
-            default -> toolName != null && toolName.startsWith("mcp__")
-                    ? formatMcpLabel(toolName, count)
-                    : "🔧 " + toolName + " × " + count;
-        };
-    }
-
-    private static String formatMcpLabel(String toolName, int count) {
-        String[] parts = toolName.split("__", 3);
-        String display = parts.length == 3 ? parts[1] + "." + parts[2] : toolName;
-        return count == 1
-                ? "🔌 调用 MCP 工具 " + display
-                : "🔌 调用 MCP 工具 " + display + " × " + count;
-    }
-
-    private static String extractKeyParam(String toolName, String argsJson) {
-        try {
-            JsonNode node = JSON_MAPPER.readTree(argsJson);
-            String key = switch (toolName) {
-                case "read_file", "write_file", "edit_file", "list_dir" -> "path";
-                case "execute_command" -> "command";
-                case "create_project" -> "name";
-                case "search_code", "web_search" -> "query";
-                case "web_fetch" -> "url";
-                case "save_memory" -> "fact";
-                default -> null;
-            };
-            if (key == null) {
-                return argsJson.length() > 80 ? argsJson.substring(0, 77) + "..." : argsJson;
-            }
-            String value = node.path(key).asText("");
-            if (value.length() > 80) {
-                value = value.substring(0, 77) + "...";
-            }
-            return value;
-        } catch (Exception e) {
-            return argsJson.length() > 80 ? argsJson.substring(0, 77) + "..." : argsJson;
-        }
     }
 
     public String getName() {

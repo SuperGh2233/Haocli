@@ -6,6 +6,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryCommandArgsTest {
     @Test
+    void parsesConsolidationBudget() {
+        assertEquals(10, MemoryCommandArgs.parseConsolidateLimit(""));
+        assertEquals(5, MemoryCommandArgs.parseConsolidateLimit(" 5 "));
+        assertEquals(100, MemoryCommandArgs.parseConsolidateLimit("100"));
+        assertEquals(null, MemoryCommandArgs.parseConsolidateLimit("0"));
+        assertEquals(null, MemoryCommandArgs.parseConsolidateLimit("101"));
+        assertEquals(null, MemoryCommandArgs.parseConsolidateLimit("abc"));
+    }
+
+    @Test
     void parsesSaveFlagsInAnyOrder() {
         MemoryCommandArgs.SaveRequest request = MemoryCommandArgs.parseSave("--force --global 默认用中文回答");
 

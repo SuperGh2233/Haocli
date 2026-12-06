@@ -104,7 +104,7 @@ public class ApprovalPolicy {
 }
 ```
 
-`read_file`、`list_dir`、`search_code` 这三个工具是只读操作，不会改变任何东西，不需要审批。
+`read_file`、`list_dir`、`grep_code` 这三个工具是只读操作，不会改变任何东西，不需要审批。
 
 `write_file`、`execute_command`、`create_project` 会写磁盘或跑命令，需要人工确认。
 
@@ -528,7 +528,7 @@ void testRequiresApproval() {
     assertTrue(ApprovalPolicy.requiresApproval("create_project"));
     assertFalse(ApprovalPolicy.requiresApproval("read_file"));
     assertFalse(ApprovalPolicy.requiresApproval("list_dir"));
-    assertFalse(ApprovalPolicy.requiresApproval("search_code"));
+    assertFalse(ApprovalPolicy.requiresApproval("grep_code"));
 }
 ```
 

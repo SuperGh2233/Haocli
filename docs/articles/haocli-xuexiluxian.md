@@ -97,7 +97,7 @@ java -jar target/haocli-1.0-SNAPSHOT.jar
 
 这三件事玩下来，你对 ReAct 循环、Plan-and-Execute、工具调用就已经有了真实的感受。
 
-如果你想把 RAG 代码检索也跑通，需要本地装个 Ollama 拉一个 embedding 模型，这个[RAG 代码检索](https://paicoding.com/paismart-rag-search)的教程里写得很清楚，不强求一开始就搞定。
+直接提一个代码定位问题即可试用搜索。有 ripgrep 时会优先使用；没有时由 Java 扫描。
 
 ## 02、把Hao CLI抄到简历上
 
@@ -126,7 +126,7 @@ java -jar target/haocli-1.0-SNAPSHOT.jar
 - ReAct 循环 + Function Calling 的 Agent 内核，这是最基础的，几乎所有 Agent 岗位都会问；
 - Plan-and-Execute 加 DAG 的任务编排，体现你对复杂任务拆解的理解；
 - 三层 Memory 加上下文工程，长对话压缩和 Token 预算是大模型应用的核心难点；
-- RAG 代码检索加 AST 关系图谱，这块和向量检索、语义搜索强相关；
+- 按文件名、关键词与正则定位代码，再按行读取上下文；
 - MCP 协议的完整实现，这是 2025 年之后面试的绝对热点；
 
 写简历这一步有个小心机：你写上去的每一条，都要确保自己能往下展开讲。

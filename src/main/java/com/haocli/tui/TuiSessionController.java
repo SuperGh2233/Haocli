@@ -3,15 +3,18 @@ package com.haocli.tui;
 import com.haocli.agent.Agent;
 import com.haocli.agent.AgentOrchestrator;
 import com.haocli.agent.PlanExecuteAgent;
+import com.haocli.cli.GraphResumeCommand;
 import com.haocli.config.HaoCliConfig;
 import com.haocli.hitl.HitlHandler;
 import com.haocli.llm.LlmClient;
 import com.haocli.memory.LongTermMemory;
 import com.haocli.memory.MemoryCommandArgs;
+import com.haocli.memory.ExperienceMemory;
 import com.haocli.memory.MemoryEntry;
 import com.haocli.memory.MemoryManager;
 import com.haocli.runtime.CancellationContext;
 import com.haocli.runtime.CancellationToken;
+import com.haocli.runtime.graph.GraphRunStore;
 import com.haocli.snapshot.RestoreResult;
 import com.haocli.snapshot.SnapshotService;
 import com.haocli.snapshot.TurnSnapshot;
@@ -132,6 +135,7 @@ public final class TuiSessionController implements AutoCloseable {
                     + "\n/memory delete <id> - 删除单条长期记忆"
                     + "\n/memory verify <id> - 确认记忆仍然成立，刷新核实时间"
                     + "\n/memory replace <id> <新事实> - 用新内容替换冲突/过时的记忆"
+                    + "\n/memory consolidate [N] - 把过去的会话沉淀成经验记忆"
                     + "\n/memory clear - 清空长期记忆"
                     + "\n/save <事实> - 保存项目级长期记忆"
                     + "\n/save --global <事实> - 保存全局长期记忆"
@@ -170,6 +174,34 @@ public final class TuiSessionController implements AutoCloseable {
                     .orElse("未找到长期记忆: " + id));
             return true;
         }
+        String consolidate = "/memory consolidate";
+        if (lower.startsWith(consolidate)
+                && (lower.length() == consolidate.length() || Character.isWhitespace(lower.charAt(consolidate.length())))) {
+            if (isTaskRunning()) {
+                appendSystem("当前任务仍在运行，请等待完成或输入 /cancel。");
+                return true;
+            }
+            Integer limit = MemoryCommandArgs.parseConsolidateLimit(input.substring(consolidate.length()));
+            if (limit == null) {
+                appendSystem("用法: /memory consolidate [最多尝试的历史会话数，1-100]");
+                return true;
+            }
+            appendSystem("正在整理过去的会话（每个待提炼会话提交一次模型请求）…");
+            currentTask = executor.submit(() -> {
+                try {
+                    appendSystem(reactAgent.getMemoryManager().consolidateExperience(
+                            ExperienceMemory.sessionDirectory(reactAgent.getConversationLedger()),
+                            reactAgent.getToolRegistry().getProjectPath(),
+                            reactAgent.getConversationLedger().sessionId(),
+                            limit).describe());
+                } catch (java.io.UncheckedIOException e) {
+                    if (!Thread.currentThread().isInterrupted()) {
+                        appendSystem("经验整合中断，读写记录失败。请检查记忆和会话目录后重试。");
+                    }
+                }
+            });
+            return true;
+        }
         if (lower.startsWith("/memory replace ")) {
             MemoryCommandArgs.ReplaceRequest request = MemoryCommandArgs.parseReplace(input.substring(16));
             appendSystem(request.valid()
@@ -196,6 +228,10 @@ public final class TuiSessionController implements AutoCloseable {
             appendSystem(formatSnapshots());
             return true;
         }
+        if (lower.matches("/audit (pending|resolve)(\\s+.*)?")) {
+            appendSystem(reactAgent.getToolRegistry().toolRecoveryCommand(input.substring("/audit ".length())));
+            return true;
+        }
         if ("/snapshot status".equals(lower)) {
             appendSystem(reactAgent.getToolRegistry().getSnapshotService().status());
             return true;
@@ -211,6 +247,23 @@ public final class TuiSessionController implements AutoCloseable {
         if ("/config".equals(lower)) {
             ui(showConfigPanel);
             return true;
+        }
+        if (lower.startsWith("/resume ")) {
+            String id = GraphResumeCommand.graphId(input.substring("/resume ".length()));
+            if (id != null) {
+                if (!id.isEmpty() && isTaskRunning()) {
+                    appendSystem("当前任务仍在运行，请等待完成或输入 /cancel。");
+                    return true;
+                }
+                try {
+                    var store = GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath());
+                    if (id.isEmpty()) appendSystem(GraphResumeCommand.list(store));
+                    else currentTask = executor.submit(() -> resumeGraph(store, id));
+                } catch (GraphRunStore.Failure e) {
+                    appendSystem("执行图恢复失败：" + e.getMessage());
+                }
+                return true;
+            }
         }
         if (lower.startsWith("/plan ")) {
             String task = input.substring(6).trim();
@@ -246,7 +299,7 @@ public final class TuiSessionController implements AutoCloseable {
                     /clear, /context, /memory, /memory clear, /save <事实>
                     /hitl, /hitl on, /hitl off
                     /snapshot, /snapshot status, /snapshot clean, /restore <N>
-                    /config, /plan <任务>, /team <任务>, /cancel, /exit
+                    /config, /plan <任务>, /team <任务>, /resume graph [ID], /cancel, /exit
                     其余管理命令请暂时在默认 CLI 模式执行。
                     """);
             return true;
@@ -255,6 +308,21 @@ public final class TuiSessionController implements AutoCloseable {
     }
 
     private void runAgentTask(String input, RunMode mode) {
+        runAgentTask(input, mode, null);
+    }
+
+    private void resumeGraph(GraphRunStore store, String id) {
+        try (var graph = store.resume(id)) {
+            hitlHandler.clearApprovedAll();
+            var saved = graph.snapshot();
+            var mode = saved.mode() == GraphRunStore.Mode.PLAN ? RunMode.PLAN : RunMode.TEAM;
+            runAgentTask(saved.definition().goal(), mode, graph);
+        } catch (GraphRunStore.Failure e) {
+            appendSystem("执行图恢复失败：" + e.getMessage());
+        }
+    }
+
+    private void runAgentTask(String input, RunMode mode, GraphRunStore.Run graph) {
         CancellationToken token = CancellationContext.startRun();
         currentToken = token;
         statusPane.startTimer();
@@ -273,7 +341,8 @@ public final class TuiSessionController implements AutoCloseable {
                                 (goal, plan) -> PlanExecuteAgent.PlanReviewDecision.execute()
                         );
                         planAgent.setConversationLedger(reactAgent.getConversationLedger());
-                        yield planAgent.run(input);
+                        planAgent.setGraphRunStore(GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath()));
+                        yield graph == null ? planAgent.run(input) : planAgent.resumeGraph(graph);
                     }
                     case TEAM -> {
                         AgentOrchestrator orchestrator = new AgentOrchestrator(
@@ -282,7 +351,8 @@ public final class TuiSessionController implements AutoCloseable {
                                 reactAgent.getMemoryManager()
                         );
                         orchestrator.setConversationLedger(reactAgent.getConversationLedger());
-                        yield orchestrator.run(input);
+                        orchestrator.setGraphRunStore(GraphRunStore.forProject(reactAgent.getToolRegistry().getProjectPath()));
+                        yield graph == null ? orchestrator.run(input) : orchestrator.resumeGraph(graph);
                     }
                 }));
         } catch (Exception e) {

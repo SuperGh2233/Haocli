@@ -310,7 +310,7 @@ Hao CLI 早期的处理策略是“不做锁，靠提示词引导加工程保护
 
 后来代码审查时实测了一下，同一轮对同一个文件发起多次 `edit_file`，50 轮里有 49 轮丢了改动，而且每个工具都报告成功。每次编辑都是“读文件、改一处、整文件写回”，并行执行时后写的把先写的盖掉了。模型觉得“改的是同一个文件的不同位置，互不影响”，从它的角度看这个判断并没有错。
 
-现在按工具性质区分：`read_file`、`list_dir`、`glob_files`、`grep_code`、`search_code`、`web_search`、`web_fetch`、`load_skill` 这些只读工具可以并行；写文件、执行命令、MCP 调用、写记忆、回滚以及不认识的工具，一律按模型给出的顺序串行。连续的只读调用组成一段并行，遇到有副作用的调用，先等前面那段结束，再单独执行它。
+现在按工具性质区分：`read_file`、`list_dir`、`glob_files`、`grep_code`、`web_search`、`web_fetch`、`load_skill` 这些只读工具可以并行；写文件、执行命令、MCP 调用、写记忆、回滚以及不认识的工具，一律按模型给出的顺序串行。连续的只读调用组成一段并行，遇到有副作用的调用，先等前面那段结束，再单独执行它。
 
 ![](https://cdn.paicoding.com/paicoding/e72cfb8440ac847194b110e10f45fa9d.jpg)
 
@@ -402,7 +402,7 @@ Hao CLI 的设计是默认 ReAct，`/plan` 或 `/team` 显式切换，执行完�
 
 **项目名称**：Hao CLI — Java Agent CLI（对标 Claude Code）
 
-**项目简介**：从零开始用 Java 实现的终端 AI Agent，覆盖 ReAct、Plan-and-Execute、Multi-Agent 三种架构模式，集成 MCP 协议、HITL 审批、RAG 检索和 Chrome DevTools 浏览器操控。
+**项目简介**：从零开始用 Java 实现的终端 AI Agent，覆盖 ReAct、Plan-and-Execute、Multi-Agent 三种架构模式，集成 MCP 协议、HITL 审批、实时代码搜索和 Chrome DevTools 浏览器操控。
 
 **技术栈**：Java 17、Maven、GLM-5.1/DeepSeek V4/Kimi K2.6 多模型、OkHttp + SSE 流式解析、JLine3 终端交互、SQLite 向量存储、JGit 快照管理、JUnit 5 + Mockito
 

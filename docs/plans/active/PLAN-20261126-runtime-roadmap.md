@@ -269,7 +269,7 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 2. `ContextBlock`（来源、可信度、作用范围、Token 估算、优先级、是否固定）替换 `PromptAssembler` 里拼接的字符串；外部数据（网页、MCP、日志）不能进高优先级 system（2026-11-27 已实现：`PromptAssembler.assembleBlocks` 按块装配，外部数据单独成段并标明不可信，`/context` 按来源显示各块 Token；HAO.md 超预算时渐进加载：放得下的原样放，其余给“文件 + 行号 + 标题”目录，模型按需 read_file）
 3. 已有三层（大结果落盘、清理旧工具结果、摘要）收进统一压缩流程，不变量测试：工具调用和结果成对、每次改动写 `view_checkpoint`、失败保留旧视图、强制规则和待执行工具不交给摘要
 4. 模型报上下文超长：重新估算 → 紧急压缩一次 → 还不够返回 `partial`，保留原始历史（2026-11-27 已实现：`LlmErrors.isContextOverflow` 识别、`TurnHook.onContextOverflow` 紧急压缩，先做不调用模型的三层，减不动才做摘要）
-5. “历史裁剪”“局部折叠”两层只写设计，不实现，由下面的实验结果决定做不做（2026-11-27 用户改为先全部实现再评测：第 2 层历史裁剪 `HistoryTrimmer`、第 3 层局部折叠 `LocalFolder` 已实现，各自可关，见 `PLAN-20261127-terminal-bench-eval.md`）
+5. 2026-11-29 已接入 Snip、超过 60 分钟的 Micro-Compact 和两档请求投影。运行时说明见 [上下文工程](../../architecture/CONTEXT-ENGINEERING.md)。2026-11-28 的消融使用此前的历史裁剪和局部折叠。
 6. 真实模型对照实验：先写预登记（任务清单 10–20 个自己仓库的真实小任务、验收命令判定成败、基线和候选提交、模型 DeepSeek V4 Flash、重复次数、上限 50 元），用户批准后才跑；每次跑前报预计花费，超限立即停；结果不论好坏如实记录，不挑结果、不自动重试。Native AgentBench 继续暂停，不混用
 
 ### 拆模块
@@ -277,7 +277,7 @@ mvn test -Pbenchmark; bash tools/test-failures.sh > /tmp/after.txt              
 | 模块 | 内容 | 不准依赖 |
 |---|---|---|
 | `hao-core` | 接口和数据类型（模型接口、`Tool`、工具结果、`AgentEvent`、运行结果）、`AgentLoop`、预算、取消、策略接口 | 其他三个模块、SQLite、MCP、终端 |
-| `hao-runtime` | 进程内入口、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、RAG、记忆、LSP）各占独立包，由依赖测试隔离 | `hao-cli`、`hao-eval` |
+| `hao-runtime` | 进程内入口、默认内置工具、模型客户端、策略和沙箱实现、会话存储、上下文装配；可选能力（Plan、Team、MCP、记忆、LSP）各占独立包，由依赖测试隔离 | `hao-cli`、`hao-eval` |
 | `hao-cli` | `Main`、inline / Lanterna 界面、`-p`、Runtime API 服务 | `hao-eval` |
 | `hao-eval` | 评测 | 不被任何模块依赖 |
 

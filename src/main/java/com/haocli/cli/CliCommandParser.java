@@ -25,9 +25,7 @@ final class CliCommandParser {
         MEMORY_SAVE,
         MEMORY_VERIFY,
         MEMORY_REPLACE,
-        INDEX_CODE,
-        SEARCH_CODE,
-        GRAPH_QUERY,
+        MEMORY_CONSOLIDATE,
         CONTEXT_STATUS,
         POLICY_STATUS,
         PERMISSIONS,
@@ -53,6 +51,11 @@ final class CliCommandParser {
         SKILL_OFF,
         SKILL_RELOAD,
         SKILL_TRUST,
+        SKILL_USE,
+        SKILL_CONFIG,
+        AGENTS_LIST,
+        AGENTS_STOP,
+        COORDINATOR,
         BETTER_HARNESS,
         CONFIG,
         EXPORT,
@@ -183,6 +186,11 @@ final class CliCommandParser {
             return new ParsedCommand(CommandType.MEMORY_VERIFY, trimmed.substring(14).trim());
         }
 
+        if (trimmed.regionMatches(true, 0, "/memory consolidate", 0, 19)
+                && (trimmed.length() == 19 || Character.isWhitespace(trimmed.charAt(19)))) {
+            return new ParsedCommand(CommandType.MEMORY_CONSOLIDATE, trimmed.substring(19).trim());
+        }
+
         if (trimmed.regionMatches(true, 0, "/memory replace", 0, 15)
                 && (trimmed.length() == 15 || Character.isWhitespace(trimmed.charAt(15)))) {
             return new ParsedCommand(CommandType.MEMORY_REPLACE, trimmed.substring(15).trim());
@@ -202,30 +210,6 @@ final class CliCommandParser {
 
         if (trimmed.regionMatches(true, 0, "/save ", 0, 6)) {
             return new ParsedCommand(CommandType.MEMORY_SAVE, trimmed.substring(6).trim());
-        }
-
-        if (trimmed.equalsIgnoreCase("/index")) {
-            return new ParsedCommand(CommandType.INDEX_CODE, null);
-        }
-
-        if (trimmed.regionMatches(true, 0, "/index ", 0, 7)) {
-            return new ParsedCommand(CommandType.INDEX_CODE, trimmed.substring(7).trim());
-        }
-
-        if (trimmed.equalsIgnoreCase("/search")) {
-            return new ParsedCommand(CommandType.SEARCH_CODE, null);
-        }
-
-        if (trimmed.regionMatches(true, 0, "/search ", 0, 8)) {
-            return new ParsedCommand(CommandType.SEARCH_CODE, trimmed.substring(8).trim());
-        }
-
-        if (trimmed.equalsIgnoreCase("/graph")) {
-            return new ParsedCommand(CommandType.GRAPH_QUERY, null);
-        }
-
-        if (trimmed.regionMatches(true, 0, "/graph ", 0, 7)) {
-            return new ParsedCommand(CommandType.GRAPH_QUERY, trimmed.substring(7).trim());
         }
 
         if (trimmed.equalsIgnoreCase("/context") || trimmed.equalsIgnoreCase("/ctx")) {
@@ -292,6 +276,22 @@ final class CliCommandParser {
             return new ParsedCommand(CommandType.TASK, trimmed.substring(6).trim());
         }
 
+        if (trimmed.regionMatches(true, 0, "/agents stop ", 0, 13)) {
+            return new ParsedCommand(CommandType.AGENTS_STOP, trimmed.substring(13).trim());
+        }
+
+        if (trimmed.equalsIgnoreCase("/coordinator")) {
+            return new ParsedCommand(CommandType.COORDINATOR, "");
+        }
+
+        if (trimmed.regionMatches(true, 0, "/coordinator ", 0, 13)) {
+            return new ParsedCommand(CommandType.COORDINATOR, trimmed.substring(13).trim().toLowerCase());
+        }
+
+        if (trimmed.equalsIgnoreCase("/agents")) {
+            return new ParsedCommand(CommandType.AGENTS_LIST, null);
+        }
+
         if (trimmed.equalsIgnoreCase("/skill") || trimmed.equalsIgnoreCase("/skill list")) {
             return new ParsedCommand(CommandType.SKILL_LIST, null);
         }
@@ -310,6 +310,18 @@ final class CliCommandParser {
 
         if (trimmed.regionMatches(true, 0, "/skill off ", 0, 11)) {
             return new ParsedCommand(CommandType.SKILL_OFF, trimmed.substring(11).trim());
+        }
+
+        if (trimmed.equalsIgnoreCase("/skill config")) {
+            return new ParsedCommand(CommandType.SKILL_CONFIG, "");
+        }
+
+        if (trimmed.regionMatches(true, 0, "/skill config ", 0, 14)) {
+            return new ParsedCommand(CommandType.SKILL_CONFIG, trimmed.substring(14).trim());
+        }
+
+        if (trimmed.regionMatches(true, 0, "/skill use ", 0, 11)) {
+            return new ParsedCommand(CommandType.SKILL_USE, trimmed.substring(11).trim());
         }
 
         if (trimmed.regionMatches(true, 0, "/skill trust ", 0, 13)) {

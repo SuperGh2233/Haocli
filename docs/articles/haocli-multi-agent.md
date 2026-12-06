@@ -11,7 +11,7 @@ date: 2026-04-22
 ---
 
 
-我们的 Hao CLI Agent 已经实现了 ReAct、Plan-and-Execute、Memory、RAG，一个单 Agent 已经能读文件、跑命令、搜代码、记住上下文了。
+我们的 Hao CLI Agent 已经实现了 ReAct、Plan-and-Execute、Memory 和代码搜索，一个单 Agent 已经能读文件、跑命令、搜代码、记住上下文了。
 
 但我们还想要更多。
 
@@ -276,13 +276,13 @@ private static final String WORKER_PROMPT = """
         3. list_dir - 列出目录内容
         4. execute_command - 执行命令
         5. create_project - 创建项目
-        6. search_code - 语义检索代码库
+        6. glob_files / grep_code - 查找文件并定位代码
 
-        如果任务涉及理解代码库，请优先使用 search_code 工具。
+        查找代码时先缩小文件范围，再按关键词或正则搜索。
         """;
 ```
 
-执行者的提示词列出了所有可用的工具，并给出了使用优先级——涉及代码理解时先用 search_code，不要上来就 execute_command 扫文件系统。
+执行者的提示词列出了所有可用的工具，并给出了使用优先级——用 glob_files 缩小范围，用 grep_code 定位行号，再用 read_file 读取相关代码。
 
 ### 检查者的提示词
 
@@ -560,7 +560,7 @@ Multi-Agent 任务执行完后，会自动回到默认的 ReAct 模式。不需�
 
 ### 其他命令
 
-Hao CLI 还支持 `/plan`（Plan-and-Execute 模式）、`/memory`（查看记忆状态）、`/index`（索引代码库）、`/search`（语义检索）、`/graph`（代码关系图谱）等命令，可以组合使用。
+Hao CLI 还支持 `/plan`（Plan-and-Execute 模式）、`/memory`（查看记忆状态）等命令，可以组合使用。
 
 一步能搞定用 ReAct，多步有依赖用 Plan，多步需要分工用 Multi-Agent。
 
@@ -574,7 +574,7 @@ Hao CLI 还支持 `/plan`（Plan-and-Execute 模式）、`/memory`（查看记�
 
 还有一点需要注意——Multi-Agent 模式和 ReAct 模式共享同一套 Memory 和 ToolRegistry。
 
-也就是说，我们在 ReAct 模式下用 `/save` 保存的事实，Multi-Agent 的 Worker 也能通过记忆检索找到。在 `/index` 里建立的代码索引，Worker 调用 `search_code` 也能搜到。
+也就是说，我们在 ReAct 模式下用 `/save` 保存的事实，Multi-Agent 的 Worker 也能通过记忆检索找到。Worker 也能通过 `grep_code` 直接查当前项目源码。
 
 
 ## 07、简历包装

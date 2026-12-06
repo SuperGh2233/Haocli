@@ -16,7 +16,7 @@ class ExternalContextTrackerTest {
                 "mcp__chrome-devtools__take_snapshot", "mcp__step_search__web_fetch", "mcp__docs__read_resource")) {
             assertTrue(ExternalContextTracker.isExternalContentTool(name), name);
         }
-        for (String name : List.of("read_file", "grep_code", "execute_command", "save_memory", "", "search_code")) {
+        for (String name : List.of("read_file", "grep_code", "execute_command", "save_memory", "")) {
             assertFalse(ExternalContextTracker.isExternalContentTool(name), name);
         }
     }

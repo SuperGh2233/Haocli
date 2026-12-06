@@ -22,7 +22,6 @@
 | 长期记忆 | `~/.haocli/memory/long_term_memory.json` | `-Dhaocli.memory.dir` |
 | 项目级记忆 | `HAO.md` / `.haocli/HAO.md` / `HAO.local.md` | 用户级稳定偏好：`~/.haocli/HAO.md` |
 | 完整会话记录 | `~/.haocli/history/raw/session-*.jsonl` | 每个进程会话自动生成；`/resume` 从这里恢复 |
-| RAG 索引 | `~/.haocli/rag/codebase.db` | `-Dhaocli.rag.dir` |
 | 审计日志 | `~/.haocli/audit/audit-YYYY-MM-DD.jsonl` | `HAOCLI_AUDIT_DIR` / `-Dhaocli.audit.dir` |
 | Side-Git 快照 | `~/.haocli/snapshots/<project_hash>/<worktree_hash>/.git` | `HAOCLI_SNAPSHOT_DIR` / `-Dhaocli.snapshot.dir` |
 | 后台任务 | `~/.haocli/tasks/tasks.db` | — |
@@ -31,10 +30,6 @@
 ### 快照配置
 
 优先级：系统属性 > 环境变量 > 默认值。配置项（括号里是默认值）：`haocli.snapshot.enabled`(true)、`haocli.snapshot.max`(50)、`haocli.snapshot.excludes`(.git,.haocli/snapshots,target,node_modules,dist,.idea,*.class,*.jar)、`haocli.snapshot.dir`(~/.haocli/snapshots)
-
-### Embedding 配置
-
-优先级：环境变量 > 系统属性 > 默认值。配置项：`EMBEDDING_PROVIDER`(ollama)、`EMBEDDING_MODEL`(nomic-embed-text:latest)、`EMBEDDING_BASE_URL`(http://localhost:11434)、`EMBEDDING_BATCH_SIZE`(32)；索引线程数 `HAOCLI_INDEX_THREADS` / `-Dhaocli.index.threads`(4)
 
 ### 日志配置
 
@@ -142,11 +137,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 ### Memory 系统
 
 - 短期上下文只有各 Agent 实际发给模型的 conversationHistory；`MemoryManager` 只负责长期记忆检索和 token 统计，不另外复制用户、助手和工具消息。
-- `AutoCompactionManager` 按代价从小到大执行：旧工具结果清理（`ToolResultClearer`，可恢复）→ 会话记忆摘要 → 完整摘要（有损）。
-  - 清理阈值是 `min(100k, 摘要阈值 × 0.6)`，并且总是低于摘要阈值。默认保留最近 3 条工具结果（`haocli.tool.result.clearing.keep` / `HAOCLI_TOOL_RESULT_CLEARING_KEEP`），跳过不到 400 字符的和已经清理过的结果。
-  - 相关开关：`haocli.tool.result.clearing.exclude.tools` / `HAOCLI_TOOL_RESULT_CLEARING_EXCLUDE_TOOLS` 排除指定工具；`haocli.tool.result.clearing.trigger.tokens` / `HAOCLI_TOOL_RESULT_CLEARING_TRIGGER_TOKENS` 覆盖阈值；`haocli.tool.result.clearing.enabled` / `HAOCLI_TOOL_RESULT_CLEARING_ENABLED=false` 关闭。
-  - 占位文本以 `[已清理的旧工具结果]` 开头，写明工具名、原长度和“重新调用该工具”，有卸载文件时附上路径。只替换 tool 消息正文，不增删消息，tool_call/tool_result 的配对不变。
-  - `Result.clearedToolResults` 记录清理条数，ReAct 会打印 🧹 提示；三条路径都会往会话记录里追加一条 `strategy=tool_result_clearing` 的 compaction 事件；`/context` 会显示清理阈值。
+- 运行时按落盘、Snip、空闲清理、请求投影和摘要五层处理。Snip 的 ID 只在当次模型请求有效。空闲清理保留最近 5 个合格结果。请求投影按有效输入预算的 90% / 95% 两档缩减可恢复结果，不写入视图检查点。完整的阈值、保护范围和开关见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
 - 摘要阶段有两条路径：
   1. `HAOCLI_SESSION_MEMORY_COMPACTION_ENABLED=true` 时，`SessionMemoryCompactor` 在到达阈值前就在后台为每份 history 单独维护一份增量会话摘要，到阈值后优先用这份摘要，并保留最近的原始消息。
   2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。原始消息仍从 user 消息处切开，最近几轮原样保留。
@@ -319,11 +310,6 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - InlineRenderer 不用独立的 JLine `Display.update()` 维护 thinking 临时区：在真实终端里验证过，独立 Display 会在 transcript/status 输出之后，从错误位置往上清屏。现在的做法是用固定高度的 live 区重写自己的行，到 content/tool 开始时先清掉 live 区，再往 transcript 追加。
 - CLI 列表用 `util/TerminalTable`：读取 `haocli.render.columns` / `COLUMNS`，通过 JLine 计算中文和 ANSI 的显示宽度；整张表太宽时先把最后一列挪到下一行，还是太宽就改成纵向逐条显示。名称不省略，终端极窄时按列宽折行。样式沿用 `AnsiStyle` 的颜色开关。`/model info [模型ID]` 显示完整的手动配置；刷新、切换的结果和旧名映射分行输出。
 - 交互期间的输出优先走 `Renderer.stream()`；`Main`、`PlanExecuteAgent`、`Planner`、`AgentOrchestrator` 都能接收同一个 renderer 输出流，免得绕过 inline renderer 直接写 stdout
-- `CodeIndex` 通过 `ProgressListener` 报告索引开始、文件数量、进度、完成或失败，`/index` 绑定当前 renderer 的输出流；内部异常细节写进 logger
-- `/index` 是增量的：`indexed_files` 表按文件记内容 SHA-256 和当时的 Embedding 模型（`provider:model`），两者都没变的文件跳过；已删除或超过 1MB 的文件清掉代码块、关系和指纹；换 Embedding 模型时所有文件重新向量化。没有指纹记录的旧索引第一次运行时整体重建
-- 读文件、算指纹、解析在 `HAOCLI_INDEX_THREADS`（默认 4）个线程里并行，主线程按文件顺序消费结果，解析最多领先 4 倍线程数的文件，免得结果堆在内存里。JavaParser 实例不是线程安全的，`JavaSourceParser` 给每个线程一份；Java 文件只解析一次，分块和关系分析共用同一棵语法树
-- Embedding 跨文件累积到 `EMBEDDING_BATCH_SIZE` 条再批量请求（Ollama `/api/embed`、OpenAI 兼容接口的数组 input，按返回的 index 放回原位），每批文件在一个事务里写库。整批失败时逐个文件重试，仍失败的文件保留旧索引、不记新指纹，下次 `/index` 再试；Embedding 服务整体不可用时不会把已有索引清空。老版本 Ollama 没有 `/api/embed`（返回 `404 page not found`）时改回逐条 `/api/embeddings`；模型不存在的 404 直接报错
-- 查询时的 `embed(text)` 仍是单条调用
 
 ### LSP 诊断（第 17 期）
 
@@ -481,7 +467,7 @@ Multi-Agent 编排器、三个角色的管理、按依赖分配、审查和重�
 DAG 拓扑排序、判断哪些任务可以执行、进度可视化
 
 ### ToolRegistry.java
-18 个内置工具 + MCP 动态工具；executeTools() 并行入口；ToolInvocation；ToolExecutionResult。代码理解默认用 `glob_files` / `grep_code` / `read_file` 现用现查，`grep_code` 优先走 ripgrep，并按 `max_results` / `head_limit` / `max_chars` 分批逐步返回；`search_code` 保留为 RAG 语义辅助。确定性搜索流程的回归样例见 `docs/code-search-golden-set.md`。
+17 个内置工具 + MCP 动态工具；executeTools() 并行入口；ToolInvocation；ToolExecutionResult。代码理解默认用 `glob_files` / `grep_code` / `read_file` 现用现查，`grep_code` 优先走 ripgrep，并按 `max_results` / `head_limit` / `max_chars` 分批逐步返回。确定性搜索流程的回归样例见 `docs/code-search-golden-set.md`。
 
 ### MCP 包
 McpServerManager、McpClient、JsonRpcClient、StdioTransport、StreamableHttpTransport、McpSchemaSanitizer、resources/、mention/、notifications/
@@ -540,10 +526,6 @@ DEEPSEEK_API_KEY=your_deepseek_api_key_here   # 默认 provider
 # XFYUN_MAAS_MODEL=Qwen3.6-35B-A3B
 # XFYUN_MAAS_BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2
 # XFYUN_MAAS_LORA_ID=0
-EMBEDDING_PROVIDER=ollama
-EMBEDDING_MODEL=nomic-embed-text:latest
-EMBEDDING_BASE_URL=http://localhost:11434
-# EMBEDDING_API_KEY=your_api_key_here
 # HAOCLI_LOG_LEVEL=INFO
 # HAOCLI_LOG_DIR=/Users/yourname/.haocli/logs
 # HAOCLI_LOG_MAX_HISTORY=7
@@ -561,11 +543,11 @@ EMBEDDING_BASE_URL=http://localhost:11434
 
 ## 测试覆盖概况
 
-测试主要覆盖：解析、计划结构、RAG 核心、Multi-Agent 编排、HITL 策略、策略层拦截、MCP 协议、资源输入层、长上下文策略和 Skill 加载。
+测试主要覆盖：解析、计划结构、代码搜索、Multi-Agent 编排、HITL 策略、策略层拦截、MCP 协议、资源输入层、长上下文策略和 Skill 加载。
 
-不覆盖：真实 LLM 联调、真实 Embedding API、真实 MCP server 联调、终端上完整的手工体验。
+不覆盖：真实 LLM 联调、真实 MCP server 联调、终端上完整的手工体验。
 
-完整测试类列表：CliCommandParserTest / MainBrowserCommandTest / PlanReviewInputParserTest / MainInputNormalizationTest / ExecutionPlanTest / MemoryEntryTest / SessionMemoryCompactorTest / AutoCompactionManagerTest / ToolResultClearerTest / ExternalContextTrackerTest / ConversationHistoryCompactorTest / LongTermMemoryTest / MemoryRetrieverTest / MemoryManagerTest / ExplicitMemoryHintsTest / ContextProfileTest / PlanExecuteAgentTest / AgentMemoryHintTest / AgentWebSearchDecisionTest / AgentRoleTest / AgentMessageTest / AgentOrchestratorTest / EmbeddingClientTest / SearchResultTest / NetworkPolicyTest / HtmlExtractorTest / WebFetcherTest / SearchProviderFactoryTest / ZhipuSearchProviderTest / VectorStoreTest / CodeChunkerTest / CodeAnalyzerTest / CodeIndexTest / ApprovalPolicyTest / ApprovalResultTest / HitlToolRegistryTest / TerminalHitlHandlerTest / ToolRegistryTest / TurnToolPolicyTest / TurnToolPolicyMemoryGuardTest / CommandSandboxDetectorTest / BubblewrapArgumentsTest / BrowserSessionTest / BrowserConnectivityCheckTest / SensitivePagePolicyTest / BrowserGuardTest / McpSchemaSanitizerTest / McpConfigLoaderTest / JsonRpcClientTest / McpToolBridgeTest / McpResourceCacheTest / AtMentionParserTest / AtMentionExpanderTest / AtMentionCompleterTest / NotificationRouterTest / PathGuardTest / CommandGuardTest / AuditLogTest / SkillFrontmatterParserTest / SkillRegistryTest / SkillStateStoreTest / SkillBuiltinExtractorTest / SkillIndexFormatterTest / LoadSkillToolTest / LoadSkillSameTurnTest / CompactorIgnoresInternalUserMessagesTest / SkillCommandHandlerTest / BetterHarnessOptionsTest / BetterHarnessEvidenceCollectorTest / BetterHarnessRunnerTest
+完整测试类列表：CliCommandParserTest / MainBrowserCommandTest / PlanReviewInputParserTest / MainInputNormalizationTest / ExecutionPlanTest / MemoryEntryTest / SessionMemoryCompactorTest / AutoCompactionManagerTest / ToolResultClearerTest / ExternalContextTrackerTest / ConversationHistoryCompactorTest / LongTermMemoryTest / MemoryRetrieverTest / MemoryManagerTest / ExplicitMemoryHintsTest / ContextProfileTest / PlanExecuteAgentTest / AgentMemoryHintTest / AgentWebSearchDecisionTest / AgentRoleTest / AgentMessageTest / AgentOrchestratorTest / SearchResultTest / NetworkPolicyTest / HtmlExtractorTest / WebFetcherTest / SearchProviderFactoryTest / ZhipuSearchProviderTest / CodeSearchGoldenSetTest / ApprovalPolicyTest / ApprovalResultTest / HitlToolRegistryTest / TerminalHitlHandlerTest / ToolRegistryTest / TurnToolPolicyTest / TurnToolPolicyMemoryGuardTest / CommandSandboxDetectorTest / BubblewrapArgumentsTest / BrowserSessionTest / BrowserConnectivityCheckTest / SensitivePagePolicyTest / BrowserGuardTest / McpSchemaSanitizerTest / McpConfigLoaderTest / JsonRpcClientTest / McpToolBridgeTest / McpResourceCacheTest / AtMentionParserTest / AtMentionExpanderTest / AtMentionCompleterTest / NotificationRouterTest / PathGuardTest / CommandGuardTest / AuditLogTest / SkillFrontmatterParserTest / SkillRegistryTest / SkillStateStoreTest / SkillBuiltinExtractorTest / SkillIndexFormatterTest / LoadSkillToolTest / LoadSkillSameTurnTest / CompactorIgnoresInternalUserMessagesTest / SkillCommandHandlerTest / BetterHarnessOptionsTest / BetterHarnessEvidenceCollectorTest / BetterHarnessRunnerTest
 
 ## 从 AGENTS.md 迁入的细节（2026-09-24）
 
@@ -601,7 +583,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 - `BottomStatusBar` 是由 JLine `Status` 管理的底部状态区：滚动区域和状态行位置由 JLine 维护，不再手写 `\n` / `moveUp` / `CLEAR_TO_EOS` 清屏。输入时会把 LineReader 的光标放到状态区上方一行，让 `*` 输入行和 Status 都在底部；状态区分两层：上层是模式 + MCP/Skill 摘要，下层是 Auto Model / model / phase / ctx 百分比与 token / cost / elapsed / cwd。关键字段可以用适度的 JLine `AttributedString` 彩色样式突出，但纯文本格式和宽度裁剪逻辑要保持稳定。`ctx` 表示当前仍会带进下一轮请求的上下文估算；`in/out/cache` 表示最近一次任务的 LLM 调用统计，两者不要混用。
 - 普通任务和斜杠命令提交后，`Main` 会把这轮的原始输入用暗色整行块写回 transcript：输入时左提示仍是 `* `，提交后的回显左提示改成 `>`；单行输入只占一行，不额外加空行。普通任务接着再展开 MCP resource 和本地 `@path`，然后交给 Agent；不要只靠 JLine 提交后留下的那一行，否则 activity 重绘或状态区刷新可能让用户输入从可见历史里消失。`/clear` 清空 ReAct conversationHistory（含已注入的 Skill 正文）和对应的 Session Memory 预计算状态，并重建不含上一轮检索记忆的 system prompt；长期记忆保留。`/compact` 会手动用完整摘要压缩当前 ReAct conversationHistory，不等上下文到阈值，保留最近 1 个 user 轮次和 tool_call/tool_result 的配对边界。
 - ReAct 调用 LLM 期间，inline renderer 用固定高度的 live thinking 区动态显示 `Thinking...` 和带灰色竖线的 reasoning 预览；这块区域只能清理自己刚打印的几行，不能用独立的 JLine `Display.update()` / `CLEAR_TO_EOS` 往上覆盖 transcript。content 或 tool call 开始前，先清掉 live 区，再把完整的 reasoning 引用块写进正文区；正文回答开头用不显眼的标记，不再输出醒目的标题。
-- 交互期间的输出应优先走 `Renderer.stream()`；`Main`、`PlanExecuteAgent`、`Planner`、`AgentOrchestrator` 都支持把输出流接到 inline renderer，免得直接抢 stdout。`CodeIndex` 的索引进度通过 `ProgressListener` 注入，`/index` 应绑定到当前 renderer 的输出流。
+- 交互期间的输出应优先走 `Renderer.stream()`；`Main`、`PlanExecuteAgent`、`Planner`、`AgentOrchestrator` 都支持把输出流接到 inline renderer，免得直接抢 stdout。
 - Phase 22 开始，`InlineRenderer` 可以绑定当前的 `LineReader`；`LineReader.isReading()` 为 true 时，`Renderer.stream()` 的整行输出优先通过 `LineReader#printAbove` 显示在输入行上方；没绑定、不在读取状态或在测试里时，退回原来的 `PrintStream`。
 - Markdown 表格要按当前终端宽度分配列宽；长内容在单元格内部换行，不能靠终端自动折行，把整行表格打散。
 - ReAct 正常结束后不再把 `📊 Token: ...` 打到正文区；token/cost/elapsed 留在底部状态行里，phase 回到 `idle`。
@@ -684,7 +666,7 @@ Seatbelt profile 额外放行了对根目录 "/" 本身的读取（literal，只
 
 核心内置工具见 AGENTS.md 里的 18 个清单。`edit_file` 默认只替换唯一匹配的 `old_text`，`replace_all=true` 时全部替换；匹配规则由 `TextEditMatcher` 实现（精确匹配 → 逐行统一写法后再匹配（NFKC、行尾空白、引号、横线、特殊空格）→ 片段每行都带 read_file 行号前缀时，剥掉前缀再试一次），CRLF 文件保留原来的换行符，有多处匹配时报告出现次数和起始行，局部修改时模型不用输出整个文件；它和 `write_file` 一样受路径限制、HITL 审批和审计约束。
 
-代码库理解默认走 Claude Code 那种实时探索：`glob_files` 找候选文件，`grep_code` 精确定位符号或字符串，`read_file` 按需读取具体行段。`grep_code` 优先用本机的 `ripgrep`，没有时退回 Java 扫描；结果受 `max_results` / `head_limit` / `max_chars` 上限约束，返回 `partial: true` 或 `suggested_reads` 时，应继续缩小搜索范围，或按建议读取行段。`search_code` 是 RAG 语义辅助，适合自然语言描述模糊、关键词不明确、常规搜索没结果、代码量巨大或需要跨知识检索的场景，不作为精确定位代码的首选。
+代码库理解默认走 Claude Code 那种实时探索：`glob_files` 找候选文件，`grep_code` 精确定位符号或字符串，`read_file` 按需读取具体行段。`grep_code` 优先用本机的 `ripgrep`，没有时退回 Java 扫描；结果受 `max_results` / `head_limit` / `max_chars` 上限约束，返回 `partial: true` 或 `suggested_reads` 时，应继续缩小搜索范围，或按建议读取行段。
 
 - Planner 的 JSON 计划必须有非空的 tasks、唯一的非空字符串 id，依赖必须精确引用已声明的原始 id；缺少 dependencies 等同于空数组，其他形状错误、未知依赖和环直接失败，不会悄悄删边，也不会猜测重新编号后的别名。description 可以省略，此时为空字符串，保持兼容；出现时必须是字符串，不把数值、null 或对象强转成文本。id 是否为空白按 Java `String.isBlank()` 判断，NBSP 不算空白。
 

@@ -173,7 +173,7 @@ if (invocations.stream().allMatch(invocation -> isParallelSafeTool(invocation.na
 }
 ...
 static final Set<String> PARALLEL_SAFE_TOOLS = Set.of(
-        "read_file", "list_dir", "glob_files", "grep_code", "search_code",
+        "read_file", "list_dir", "glob_files", "grep_code",
         "web_search", "web_fetch", "load_skill");
 ```
 
@@ -750,112 +750,27 @@ if (stale) {
 - Plan 模式把记忆追加在任务输入末尾，和 ReAct 放在 system prompt 里不一致，会有什么问题？
 - 文件锁在 NFS 这类网络文件系统上不可靠，怎么办？
 
-## 7. 代码语义检索
+## 7. 代码定位与按需读取
 
 ### 简历描述
-> 基于 JavaParser + SQLite + Ollama Embedding 实现代码语义检索：按文件 SHA-256 做增量索引，Embedding 跨文件批量调用（默认 32 条一批），4 线程并行解析，单批失败保留旧索引下次重试；在 1892 个文件的项目上实测，全量索引从 218.9 秒降到 128.7 秒，无改动重跑 0.8 秒，Embedding 单条耗时从 16.4ms 降到 8.1ms；日常代码定位优先走 glob + grep + 读文件的确定性流程，并用金标集测试固定搜索质量。
+
+> 基于 ripgrep 实现源码关键词与正则搜索，结合文件名筛选、命中行号和分段读取，帮助 Agent 按需加载相关代码。
 
 ### 面试提问
 
-#### Q1: 代码是怎么切块的？为什么不按固定长度切？
+#### Q1: Agent 怎么从一个具体问题找到对应代码？
 
-考察点：RAG 切分策略。
+例如用户问「`/resume` 的参数在哪里解析？」Agent 可以先用 `glob_files` 缩小到 Java 文件，用 `grep_code` 搜 `/resume`，再按结果的文件名和行号调用 `read_file`，读出命中附近的代码。源码改完后，再搜一次就能看到新内容。
 
-源码位置：`src/main/java/com/haocli/rag/CodeChunker.java:85-128`
+#### Q2: 没装 ripgrep 时怎么办？怎么限制搜索结果的大小？
 
-关键代码：
-```java
-cu.findAll(ClassOrInterfaceDeclaration.class).forEach(clazz -> {
-    // 提取类声明文本（包含字段和签名）
-    String classHeader = extractLines(content, classStart, Math.min(classStart + 5, classEnd));
-    chunks.add(CodeChunk.classChunk(filePath.toString(), className, classHeader, classStart, classEnd));
-    clazz.getMethods().forEach(method -> {
-        String methodSignature = method.getDeclarationAsString(false, false, false);
-        String methodContent = extractLines(content, methodStart, methodEnd);
-        chunks.add(CodeChunk.methodChunk(filePath.toString(),
-                className + "." + methodSignature, methodContent, methodStart, methodEnd));
-    });
-});
-```
+`grep_code` 优先调用 ripgrep，未安装或调用失败时用 Java 扫描。有很多命中时，可以缩小搜索目录或文件匹配范围，并用 `max_results`、`head_limit`、`max_chars` 控制每次返回多少。结果会给出建议读取的文件和行段。
 
-参考答案：Java 文件用 JavaParser 解析成语法树，按类和方法切：每个类一块（只取类声明开头几行，避免大类淹没检索结果），每个方法一块，带起止行号，向量化时在前面加上 `[method:类名.方法签名]` 这样的标识。按固定长度切会把一个方法拦腰截断，检索出来的片段既不完整，向量也不准。解析失败或者不是 Java 文件，就退回按行累加、超过 2000 字符切一段的办法。
+#### Q3: 怎么验证 Agent 能从命中结果读到需要的代码？
 
-检索用的是“语义 + 关键词”混合：向量召回一批，关键词再召回一批，两边都命中的加分，方法块、类块比整文件块加分更多，每个文件最多保留 2 条，避免一个大文件占满结果。
+`CodeSearchGoldenSetTest` 用固定的代码问题和搜索词检查，确认 `grep_code` 能在输出限制内定位到目标文件，接着用 `read_file` 读到预期代码。该测试固定使用 Java 扫描，`SearchToolsStatusTest` 另外检查搜索状态和 ripgrep 返回路径的处理。
 
-#### Q2: 索引一个大项目很慢，你们做了哪些优化？效果怎么样？
-
-考察点：性能优化思路和实测数据。
-
-源码位置：增量判断在 `src/main/java/com/haocli/rag/CodeIndex.java:97-112`、`:180-188`；并行解析在 `src/main/java/com/haocli/rag/JavaSourceParser.java:10-29`、`CodeIndex.java:155-178`；批量调用在 `src/main/java/com/haocli/rag/EmbeddingClient.java:78-100`
-
-关键代码：
-```java
-byte[] bytes = Files.readAllBytes(file);
-String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-VectorStore.IndexedFile previous = known.get(file.toString());
-if (previous != null && previous.contentSha256().equals(sha256)
-        && previous.embeddingModel().equals(embeddingModel)) {
-    return new ParsedFile(file, sha256, true, List.of(), List.of(), null);
-}
-```
-
-参考答案：原来每次 `/index` 都先清空再全量重建，单线程解析，每个代码块发一次 Embedding 请求。改了三处：
-
-(1) 增量索引：单独一张表记录“文件路径 + 内容 SHA-256 + Embedding 模型”，内容和模型都没变的文件直接跳过，删掉的文件同步清理，超过 1MB 的文件（多半是生成代码或压缩 JS）不索引。用内容哈希而不是修改时间，因为 git checkout 会改修改时间但内容没变。指纹里带上模型，是因为不同模型的向量不在同一个空间，换模型必须重算。
-
-(2) 并行解析：4 个线程读文件、算哈希、解析语法树，Java 文件只解析一次，切块和调用关系分析共用同一棵树。
-
-(3) Embedding 批量调用：跨文件累积到 32 条再发一次请求。
-
-实测本地 Ollama nomic-embed-text、1892 个文件的项目：改动前全量 218.9 秒，改动后第一次全量 128.7 秒，什么都没改再跑 0.8 秒。全量只快了 1.7 倍，因为大部分时间花在 Ollama 计算向量上，这部分代码层面优化不了；真正的收益在增量。
-
-#### Q3: 为什么默认是 4 个线程？线程越多不是越快吗？
-
-考察点：并发调优和对 GC 的理解。
-
-参考答案：实测出来的。5 个开源项目共 5874 个 Java 文件、58 万行：单线程预热后约 4.6 秒，2 线程 2.4 到 2.6 秒，4 线程 1.9 到 2.0 秒，8 线程反而 2.3 到 2.4 秒，16 线程约 3.0 秒。单线程执行一轮就要分配约 4.8GB 内存，线程一多分配速度和 GC 压力跟着上来，瓶颈不在 CPU。所以默认 4，可以用 `HAOCLI_INDEX_THREADS` 调。
-
-还有两个细节：JavaParser 的实例不是线程安全的，每个线程用 ThreadLocal 持有自己的一份，不用加锁；解析结果在主线程按提交顺序消费，只允许解析领先 Embedding“线程数 × 4”个文件，防止解析太快、结果全堆在内存里。
-
-#### Q4: Embedding 服务宕机了，索引会怎么样？
-
-考察点：失败时保住旧数据。
-
-源码位置：`src/main/java/com/haocli/rag/CodeIndex.java:223-246`、`src/main/java/com/haocli/rag/VectorStore.java:136-166`
-
-关键代码：
-```java
-try {
-    store.replaceFiles(embed(batch));
-    updated += batch.size();
-} catch (IOException batchError) {
-    // 整批失败时逐个文件重试，找出是哪个文件的内容让接口报错，别的文件照常更新
-    for (ParsedFile file : batch) {
-        try {
-            store.replaceFiles(embed(List.of(file)));
-            updated++;
-        } catch (IOException e) {
-            failed++;
-            emit("   ⚠️ Embedding 失败，保留旧索引: " + file.file() + " - " + e.getMessage());
-```
-
-参考答案：旧索引原样保留，下次重试。以前是先清空再重建，Ollama 没启动时跑一次 `/index` 整个索引就没了。现在 Embedding 在写库之前完成，失败了根本不进事务；一批文件放在一个事务里写，中途出错整批回滚。整批失败时再逐个文件重试，把“一个坏文件拖垮一整批”缩小到只影响这一个文件。失败文件的指纹没更新，下次 `/index` 自动重试。
-
-#### Q5: 有了语义检索，为什么日常找代码还优先用 grep？
-
-考察点：对 RAG 适用边界的判断。
-
-源码位置：`src/main/java/com/haocli/tool/RipgrepCodeSearchEngine.java:33-80`；测试 `src/test/java/com/haocli/tool/CodeSearchGoldenSetTest.java:20-57`
-
-参考答案：大部分代码问题是找某个类名、方法名、报错信息，精确匹配比向量相似度可靠得多，也不用先建索引。所以默认顺序是 `glob_files` 找文件 → `grep_code` 定位到行 → `read_file` 读上下文，语义检索只用在“权限校验是在哪做的”这种说不出关键词的模糊问题上。`grep_code` 优先用 ripgrep，没装、超时（8 秒）或出错时自动退回纯 Java 实现，任何机器都能跑。
-
-质量用金标集测试固定：给定真实的代码问题，断言 `grep_code` 在 6000 字符的输出预算内返回了“期望文件:期望行号”，并且接着按行号 `read_file` 能读到目标代码。测试强制走 Java 实现，结果不受机器上有没有装 ripgrep 影响。
-
-### 延伸问题
-- 向量存在 SQLite 里、查询时全量读出来算余弦相似度，项目到多大会撑不住？换什么？
-- OpenAI 协议的 Embedding 返回顺序不保证和输入一致，你们怎么对回去？（按 `index` 字段放回，数量不对直接报错）
-- 老版本 Ollama 不支持批量接口怎么办？
-- 方法级切块会丢掉跨方法的上下文，比如字段定义，怎么补？
+源码从 [GrepCodeTool](../src/main/java/com/haocli/tool/builtin/GrepCodeTool.java) 读起。早期语义检索的实现记录见 [第四期历史教程](articles/build-agent-p4-rag.md)。
 
 ## 8. 多模型接入
 

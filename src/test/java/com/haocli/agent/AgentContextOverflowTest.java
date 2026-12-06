@@ -2,7 +2,7 @@ package com.haocli.agent;
 
 import com.haocli.agent.event.AgentEvent;
 import com.haocli.llm.LlmClient;
-import com.haocli.memory.HistoryTrimmer;
+import com.haocli.memory.ToolResultClearer;
 import com.haocli.tool.ToolRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,7 +63,7 @@ class AgentContextOverflowTest {
         assertEquals(4, llm.requests.size(), "超长那次之后重试了一次");
         assertFalse(result.contains("部分完成"), result);
         List<LlmClient.Message> retry = llm.requests.get(3);
-        assertTrue(retry.stream().anyMatch(m -> m.content() != null && m.content().contains(HistoryTrimmer.MARKER)),
+        assertTrue(retry.stream().anyMatch(m -> m.content() != null && m.content().contains(ToolResultClearer.PLACEHOLDER_PREFIX)),
                 "重试的请求里较早的大结果已被裁剪");
         assertEquals(llm.requests.get(2).size(), retry.size(), "只替换内容，不删消息");
     }
@@ -102,7 +102,7 @@ class AgentContextOverflowTest {
         assertEquals(1, compactions.size(), events.toString());
         AgentEvent.ContextCompacted emergency = compactions.get(0);
         assertEquals("emergency", emergency.trigger());
-        assertTrue(emergency.trimmed() > 0, "紧急压缩先做不调模型的裁剪");
+        assertTrue(emergency.clearedToolResults() > 0, "紧急压缩先尝试只读投影");
         assertTrue(emergency.beforeTokens() > emergency.afterTokens(),
                 "压缩后估算 Token 要变小: " + emergency);
         AgentEvent.TurnFinished finished = (AgentEvent.TurnFinished) events.get(events.size() - 1);

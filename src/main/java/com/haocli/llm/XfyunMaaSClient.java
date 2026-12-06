@@ -20,7 +20,7 @@ public class XfyunMaaSClient extends AbstractOpenAiCompatibleClient {
     public XfyunMaaSClient(String apiKey, String model, String baseUrl, String loraId) {
         this.apiKey = apiKey;
         this.model = model != null && !model.isBlank() ? model : DEFAULT_MODEL;
-        this.apiUrl = toChatCompletionsUrl(baseUrl);
+        this.apiUrl = chatCompletionsUrl(baseUrl, DEFAULT_BASE_URL);
         this.loraId = loraId == null || loraId.isBlank() ? null : loraId.trim();
     }
 
@@ -70,14 +70,5 @@ public class XfyunMaaSClient extends AbstractOpenAiCompatibleClient {
         if (loraId != null) {
             request.header("lora_id", loraId);
         }
-    }
-
-    private static String toChatCompletionsUrl(String baseUrl) {
-        String normalized = baseUrl != null && !baseUrl.isBlank() ? baseUrl.trim() : DEFAULT_BASE_URL;
-        String withoutTrailingSlash = normalized.replaceAll("/+$", "");
-        if (withoutTrailingSlash.endsWith("/chat/completions")) {
-            return withoutTrailingSlash;
-        }
-        return withoutTrailingSlash + "/chat/completions";
     }
 }

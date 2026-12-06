@@ -132,3 +132,12 @@ Thumbs.db
 
 # Harbor 评测结果
 benchmarks/harbor/jobs/
+
+# 本地个人资料：参考文档、演示素材、路线图、其他工具的数据、写死本机路径的启动脚本
+/.workbuddy/
+/demo/
+/img/
+/docs/cankao/
+/docs/archive/
+/*.docx
+/tools/launch-haocli.command

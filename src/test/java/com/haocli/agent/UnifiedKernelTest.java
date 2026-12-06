@@ -1,6 +1,5 @@
 package com.haocli.agent;
 
-import com.haocli.agent.event.AgentEvent;
 import com.haocli.llm.LlmClient;
 import com.haocli.memory.AutoCompactionManager;
 import com.haocli.testing.ScriptedLlmClient;
@@ -35,14 +34,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Timeout(20)
 class UnifiedKernelTest {
 
-    private static final AgentLoop.Host HOST = new AgentLoop.Host() {
-        public boolean answerStreamed() { return true; }
-        public String formatAnswer(String reasoning, String answer) { return answer; }
-        public boolean returnFinalResponseWhenStreamed() { return true; }
-        public void recordTokenUsage(AgentBudget budget) { }
-        public void afterFinalAnswer() { }
-    };
-
     private static ToolRegistry registry(Path dir) {
         ToolRegistry registry = new ToolRegistry();
         registry.setProjectPath(dir.toString());
@@ -51,7 +42,7 @@ class UnifiedKernelTest {
 
     private static ConversationContext conversation(ScriptedLlmClient llm, String input) {
         ConversationContext c = new ConversationContext("react", "agent", new AutoCompactionManager(llm), () -> 0L);
-        c.messages().add(LlmClient.Message.system("system"));
+        c.append(LlmClient.Message.system("system"), "system_prompt");
         c.append(LlmClient.Message.user(input), "user_input");
         return c;
     }
@@ -97,10 +88,10 @@ class UnifiedKernelTest {
                 answer("读完了"));
         ConversationContext c = conversation(llm, "读 a.txt");
         List<String> log = new ArrayList<>();
-        AgentLoop loop = new AgentLoop(registry(dir), c, HarnessFeatures.ALL_ON, () -> List.of(
+        AgentLoop loop = new AgentLoop(registry(dir), c, () -> List.of(
                 new ProbeHook("a", log, true, false),
                 new ProbeHook("b", log, false, true)));
-        AgentLoop.Turn turn = new AgentLoop.Turn(llm, TurnToolPolicy.fromUserInput("读 a.txt"), null, HOST,
+        AgentLoop.Turn turn = new AgentLoop.Turn(llm, TurnToolPolicy.fromUserInput("读 a.txt"), null, AgentLoop.Host.STREAMED,
                 () -> Integer.MAX_VALUE, null);
 
         AgentLoop.Result result = loop.run(turn);
@@ -118,8 +109,10 @@ class UnifiedKernelTest {
     @Test
     void turnWithToolsDisabledSendsNoToolDefinitions(@TempDir Path dir) {
         ScriptedLlmClient llm = ScriptedLlmClient.of(answer("规划完成"));
-        AgentLoop loop = new AgentLoop(registry(dir), conversation(llm, "规划"), HarnessFeatures.ALL_ON);
-        AgentLoop.Turn turn = new AgentLoop.Turn(llm, TurnToolPolicy.fromUserInput("规划"), null, HOST,
+        ToolRegistry registry = registry(dir);
+        AgentLoop loop = new AgentLoop(registry, conversation(llm, "规划"),
+                DefaultTurnHooks.supplier(HarnessFeatures.ALL_ON, registry));
+        AgentLoop.Turn turn = new AgentLoop.Turn(llm, TurnToolPolicy.fromUserInput("规划"), null, AgentLoop.Host.STREAMED,
                 () -> Integer.MAX_VALUE, null, RunLimits.UNLIMITED, false);
 
         assertEquals(AgentLoop.Status.COMPLETED, loop.run(turn).status());
@@ -130,7 +123,9 @@ class UnifiedKernelTest {
     void defaultHooksStillFollowHarnessFeatures(@TempDir Path dir) {
         List<Class<?>> none = DefaultTurnHooks.create(HarnessFeatures.parse("context,lsp"), registry(dir))
                 .stream().<Class<?>>map(Object::getClass).toList();
-        assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class), none, "消融开关仍然生效");
+        assertEquals(List.of(ResourceFailureHook.class, SkillInjectionHook.class, NestedMemoryHook.class,
+                        ToolRoutingHook.class, AgentNotificationHook.class), none,
+                "消融开关仍然生效；子目录规则和子 Agent 通知是能力类模块，不参与消融");
     }
 
     private static String run(SubAgent agent, String task) {

@@ -63,17 +63,28 @@ public class SessionMemoryCompactor {
     private final boolean enabled;
     private final Executor executor;
     private final Config config;
+    private final ContextRecovery.Scope recovery;
     private final List<StateSlot> slots = new ArrayList<>();
 
     public SessionMemoryCompactor(LlmClient llmClient, boolean enabled) {
         this(llmClient, enabled, Config.defaults(), BACKGROUND_EXECUTOR);
     }
 
+    SessionMemoryCompactor(LlmClient llmClient, boolean enabled, ContextRecovery.Scope recovery) {
+        this(llmClient, enabled, Config.defaults(), BACKGROUND_EXECUTOR, recovery);
+    }
+
     SessionMemoryCompactor(LlmClient llmClient, boolean enabled, Config config, Executor executor) {
+        this(llmClient, enabled, config, executor, ContextRecovery.Scope.EMPTY);
+    }
+
+    private SessionMemoryCompactor(LlmClient llmClient, boolean enabled, Config config, Executor executor,
+                                   ContextRecovery.Scope recovery) {
         this.llmClient = llmClient;
         this.enabled = enabled;
         this.config = config == null ? Config.defaults() : config;
         this.executor = executor == null ? BACKGROUND_EXECUTOR : executor;
+        this.recovery = recovery;
     }
 
     public void setLlmClient(LlmClient llmClient) {
@@ -195,7 +206,8 @@ public class SessionMemoryCompactor {
         List<LlmClient.Message> rebuilt = ConversationHistoryCompactor.rebuildWithSummary(
                 history,
                 preserveFrom,
-                "[会话记忆摘要]\n" + snapshot.summary());
+                ContextRecovery.SESSION_SUMMARY + "\n" + snapshot.summary(),
+                recovery, Math.min(beforeTokens, autoCompactTriggerTokens));
         int afterTokens = TokenBudget.estimateMessagesTokens(rebuilt);
         if (afterTokens >= beforeTokens || afterTokens >= autoCompactTriggerTokens) {
             log.info("session memory compact skipped: tokens {} -> {}, trigger={}",

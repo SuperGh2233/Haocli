@@ -153,7 +153,7 @@ public class McpServerManager implements AutoCloseable {
             List<CompletableFuture<Void>> futures = targets.stream()
                     .map(server -> CompletableFuture.runAsync(() -> start(server), executor))
                     .toList();
-            CompletableFuture<Void> all = CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]));
+            CompletableFuture<Void> all = CompletableFuture.allOf(futures.toArray(new CompletableFuture<?>[0]));
             if (maxWait == null || maxWait.isZero() || maxWait.isNegative()) {
                 all.join();
             } else {
@@ -801,6 +801,9 @@ public class McpServerManager implements AutoCloseable {
     private static ToolOutput invokeMcpToolOutput(McpClient client, McpToolDescriptor descriptor, String argumentsJson) {
         try {
             return client.callToolOutput(descriptor.name(), argumentsJson);
+        } catch (IOException e) {
+            return ToolOutput.unknown("未能确认 MCP 工具结果 (" + descriptor.serverName() + "/"
+                    + descriptor.name() + "): " + e.getMessage());
         } catch (Exception e) {
             return ToolOutput.failure("MCP 工具调用失败 (" + descriptor.serverName() + "/" + descriptor.name() + "): "
                     + e.getMessage());

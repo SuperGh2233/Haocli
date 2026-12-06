@@ -156,7 +156,8 @@ public class ProjectMemoryLoader {
         return sources;
     }
 
-    private String readWithImports(Path file, Path importRoot, Set<Path> importStack, int depth) {
+    /** 展开 @import 后的文件内容；导入的文件必须在 importRoot 之内。同包的 NestedProjectMemory 也用它。 */
+    String readWithImports(Path file, Path importRoot, Set<Path> importStack, int depth) {
         Path normalized = file.toAbsolutePath().normalize();
         if (depth > MAX_IMPORT_DEPTH) {
             log.warn("Skipping HAO.md import beyond depth {}: {}", MAX_IMPORT_DEPTH, normalized);

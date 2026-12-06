@@ -80,7 +80,7 @@ final class HaoCliCompleter implements Completer {
         String word = line.word() == null ? "" : line.word();
         int replacementStart = Math.max(0, prefix.length() - word.length());
 
-        for (Main.SlashCommandHint hint : Main.slashCommandHints()) {
+        for (SlashCommands.SlashCommandHint hint : SlashCommands.slashCommandHints()) {
             String command = hint.insertText();
             if (!command.startsWith(prefix)) {
                 continue;
@@ -217,12 +217,13 @@ final class HaoCliCompleter implements Completer {
                     option("show ", "查看 SKILL.md 全文"),
                     option("on ", "启用 skill"),
                     option("off ", "禁用 skill"),
+                    option("use ", "手动加载 skill 到当前对话"),
                     option("trust ", "信任项目级 skill"),
                     option("reload", "重新扫描 skill 目录"));
             return true;
         }
         String sub = parts.length == 0 ? "" : parts[0].toLowerCase();
-        if (List.of("show", "on", "off", "trust").contains(sub)) {
+        if (List.of("show", "on", "off", "trust", "use").contains(sub)) {
             String prefix = payload.endsWith(" ") ? "" : parts.length >= 2 ? parts[parts.length - 1] : "";
             addSkillCandidates(candidates, prefix);
             return true;

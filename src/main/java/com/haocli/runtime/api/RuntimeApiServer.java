@@ -3,9 +3,6 @@ package com.haocli.runtime.api;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.haocli.agent.event.AgentEvent;
-import com.haocli.agent.event.AgentEventListener;
-import com.haocli.headless.AgentEventJson;
 import com.haocli.runtime.task.TaskRunner;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -33,7 +30,7 @@ import java.util.concurrent.Executors;
 public class RuntimeApiServer implements AutoCloseable {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private final RuntimeThreadStore store;
-    private final TaskRunner runner;
+    private final RuntimeTurns turns;
     private final String apiKey;
     private final HttpServer server;
     private final ExecutorService executor = Executors.newCachedThreadPool(r -> {
@@ -47,7 +44,7 @@ public class RuntimeApiServer implements AutoCloseable {
             throw new IllegalArgumentException("Runtime API 需要配置 HAOCLI_RUNTIME_API_KEY 或 -Dhaocli.runtime.api.key");
         }
         this.store = store;
-        this.runner = runner;
+        this.turns = new RuntimeTurns(store, runner, executor);
         this.apiKey = apiKey;
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         this.server.createContext("/v1/threads", this::handleThreads);
@@ -64,6 +61,7 @@ public class RuntimeApiServer implements AutoCloseable {
 
     public void start() {
         server.start();
+        turns.resumeInterrupted();
     }
 
     public int port() {
@@ -103,113 +101,27 @@ public class RuntimeApiServer implements AutoCloseable {
             return;
         }
         JsonNode body = MAPPER.readTree(exchange.getRequestBody());
-        String input = body.path("input").asText("");
+        String input = body == null ? "" : body.path("input").asText("");
         if (input.isBlank()) {
             writeJson(exchange, 400, "{\"error\":\"input_required\"}");
             return;
         }
-        String turnId = "turn_" + Long.toHexString(System.nanoTime());
-        store.appendEvent(threadId, "turn.started", json("turn_id", turnId, "input", input));
-        executor.submit(() -> runTurn(threadId, turnId, input));
-        writeJson(exchange, 202, json("id", turnId, "object", "turn", "status", "running"));
-    }
-
-    private void runTurn(String threadId, String turnId, String input) {
-        TurnEventWriter agentEvents = new TurnEventWriter(store, threadId, turnId);
+        List<String> keys = exchange.getRequestHeaders().getOrDefault("Idempotency-Key", List.of());
+        if (keys.size() > 1) {
+            writeJson(exchange, 400, json("error", "invalid_idempotency_key"));
+            return;
+        }
+        RuntimeThreadStore.Turn turn;
         try {
-            String result = runner.run(input, agentEvents);
-            agentEvents.flush();
-            AgentEvent.TurnFinished finished = agentEvents.finished();
-            AgentEvent.TurnStatus status = finished == null ? AgentEvent.TurnStatus.COMPLETED : finished.status();
-            String agentStatus = AgentEventJson.status(status);
-            if (status == AgentEvent.TurnStatus.FAILED || status == AgentEvent.TurnStatus.CANCELLED) {
-                // 失败或取消时回答只是一句错误说明，不能当成回答发出去，否则只看外层事件的客户端会把它当成功。
-                String error = finished.answer() == null || finished.answer().isBlank()
-                        ? Objects.toString(result, "") : finished.answer();
-                store.appendEvent(threadId, "turn.failed",
-                        json("turn_id", turnId, "error", error, "agent_status", agentStatus));
-                return;
-            }
-            store.appendEvent(threadId, "message.delta",
-                    json("turn_id", turnId, "content", Objects.toString(result, "")));
-            store.appendEvent(threadId, "turn.completed",
-                    json("turn_id", turnId, "status", "completed", "agent_status", agentStatus));
-        } catch (Exception e) {
-            agentEvents.flush();
-            store.appendEvent(threadId, "turn.failed",
-                    json("turn_id", turnId, "error", Objects.toString(e.getMessage(), ""), "agent_status", "failed"));
+            turn = turns.submit(threadId, input, keys.isEmpty() ? null : keys.get(0));
+        } catch (RuntimeThreadStore.IdempotencyConflict e) {
+            writeJson(exchange, 409, json("error", "idempotency_key_conflict"));
+            return;
+        } catch (IllegalArgumentException e) {
+            writeJson(exchange, 400, json("error", "invalid_idempotency_key"));
+            return;
         }
-    }
-
-    /**
-     * 把一轮的 Agent 事件写进 thread 的事件流。思考 / 正文增量一个 token 一条，每条都写库太慢，
-     * 所以连续的同类增量先攒着，攒满 {@link #MERGE_LIMIT} 个字符或来了别的事件时合并成一条写入。
-     */
-    static final class TurnEventWriter implements AgentEventListener {
-        static final int MERGE_LIMIT = 512;
-
-        private final RuntimeThreadStore store;
-        private final String threadId;
-        private final String turnId;
-        private final StringBuilder pending = new StringBuilder();
-        /** 正在攒的增量是哪一类；null 表示没有。 */
-        private Class<? extends AgentEvent> pendingType;
-        /** 本轮的结束事件；runner 不发事件时一直是 null。 */
-        private AgentEvent.TurnFinished finished;
-
-        TurnEventWriter(RuntimeThreadStore store, String threadId, String turnId) {
-            this.store = store;
-            this.threadId = threadId;
-            this.turnId = turnId;
-        }
-
-        @Override
-        public synchronized void onEvent(AgentEvent event) {
-            if (event instanceof AgentEvent.TurnFinished turnFinished) {
-                finished = turnFinished;
-            }
-            String delta = event instanceof AgentEvent.TextDelta text ? text.text()
-                    : event instanceof AgentEvent.ReasoningDelta reasoning ? reasoning.text() : null;
-            if (delta == null) {
-                flush();
-                write(event);
-                return;
-            }
-            if (pendingType != null && pendingType != event.getClass()) {
-                flush();
-            }
-            pendingType = event.getClass();
-            pending.append(delta);
-            if (pending.length() >= MERGE_LIMIT) {
-                flush();
-            }
-        }
-
-        synchronized AgentEvent.TurnFinished finished() {
-            return finished;
-        }
-
-        /** 把攒着的增量写出去；一轮结束时调用方也要调一次，免得最后一段丢掉。 */
-        synchronized void flush() {
-            if (pendingType == null) {
-                return;
-            }
-            String text = pending.toString();
-            AgentEvent merged = pendingType == AgentEvent.TextDelta.class
-                    ? new AgentEvent.TextDelta(text)
-                    : new AgentEvent.ReasoningDelta(text);
-            pendingType = null;
-            pending.setLength(0);
-            write(merged);
-        }
-
-        private void write(AgentEvent event) {
-            ObjectNode payload = AgentEventJson.toJson(event);
-            ObjectNode data = MAPPER.createObjectNode();
-            data.put("turn_id", turnId);
-            data.set("event", payload);
-            store.appendEvent(threadId, "agent." + payload.path("type").asText("unknown"), data.toString());
-        }
+        writeJson(exchange, 202, json("id", turn.id(), "object", "turn", "status", turn.status()));
     }
 
     private void handleEvents(HttpExchange exchange, String threadId) throws IOException {

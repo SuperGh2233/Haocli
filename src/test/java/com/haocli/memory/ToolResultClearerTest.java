@@ -136,6 +136,19 @@ class ToolResultClearerTest {
         }
     }
 
+    @Test
+    void subAgentResultsAreNeverClearedEvenWithNoExcludeList() {
+        for (String tool : List.of("agent", "send_message", "stop_agent")) {
+            List<LlmClient.Message> history = historyWithToolRounds(5, tool);
+            new ToolResultClearer(new ToolResultClearer.Config(true, 0, 1, Set.of())).clearNow(history);
+            for (LlmClient.Message m : history) {
+                if ("tool".equals(m.role())) {
+                    assertFalse(m.content().startsWith(ToolResultClearer.PLACEHOLDER_PREFIX), tool);
+                }
+            }
+        }
+    }
+
     static List<LlmClient.Message> historyWithToolRounds(int rounds, String toolName) {
         List<LlmClient.Message> history = new ArrayList<>();
         history.add(LlmClient.Message.system("system"));

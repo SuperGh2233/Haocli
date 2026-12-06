@@ -59,7 +59,9 @@
 
 ---
 
-## 第4期：RAG检索 + 代码库理解 ✅
+## 第4期：RAG检索 + 代码库理解（历史）
+
+> 这期曾实现向量索引和代码关系图谱。当前版本已移除这些能力，改用 `glob_files`、`grep_code` 和 `read_file` 实时定位源码。
 
 **已完成**
 
@@ -303,15 +305,14 @@
 - `AgentBudget` token 预算从写死 300K 改为按当前模型动态计算（默认 80% × maxContextWindow，仍支持系统属性覆盖）
 - 长 / 短上下文双模式：
   - 短 / balanced：保留第 3 期 Memory 摘要压缩策略
-  - long（≥ 100k window）：跳过摘要压缩，提高 RAG 默认 topK（20），扩大短期记忆预算
+  - long（≥ 100k window）：跳过摘要压缩，扩大短期记忆预算
 - prompt caching 接入：
   - 能力声明，并在 `/context` 里显示
   - 从 OpenAI 兼容接口返回的 usage 里解析缓存命中的输入 token
   - DeepSeek V4 用自动前缀缓存；还没确认兼容的 provider 私有字段，目前不加进请求
 - 上下文成本可见：每轮输出 `已用 X / Y token (window W, cached: Z, 估算 ¥A)`
-- 检索策略随模式调整：`search_code` 未传 `top_k` 时按上下文模式选择 5 / 10 / 20
 - **MCP resources 自动注入**（与第 11 期联动）：长模式下，把所有 server 已知 resources 的 URI + 描述（不含正文）作为索引注入 system prompt；ReAct / Plan / Team 都接入
-- `/context` 命令扩展：显示当前 window、动态预算、模式、prompt cache、RAG topK、resources 是否已自动注入
+- `/context` 命令扩展：显示当前 window、动态预算、模式、prompt cache、resources 是否已自动注入
 
 **核心知识点**：
 - 长上下文模型的成本（普通输入和缓存命中输入的价差通常 5–10 倍）
