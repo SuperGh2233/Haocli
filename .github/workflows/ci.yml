@@ -8,17 +8,28 @@ on:
 permissions:
   contents: read
 
+# 同一个 PR 推了新提交就取消旧的那次；main 上的每次推送都跑完
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    name: test (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 17 是支持的最低版本（pom 用 release 17 编译），21 是日常开发用的版本
+        java: ['17', '21']
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: ${{ matrix.java }}
           cache: maven
 
       # 日常回归：不含评测项目 haocli-eval/ 和几个慢测试；CI 上没有任何模型 API Key，不会调用真实模型
@@ -28,3 +39,10 @@ jobs:
       # ToolRegistryTest 因为要起外部进程被 -Pquick 排除，但工具执行和安全策略的测试大多在里面，这里单独跑
       - name: Tool and safety policy tests
         run: mvn -B test -DskipTests=false -Dtest='ToolRegistryTest,PathGuardTest,CommandGuardTest,AuditLogTest'
+
+      # haocli-eval 是依赖主项目 jar 的独立项目：主项目改了接口时要在这里发现，而不是等下次跑评测。
+      # 只编译不跑测试（评测已暂停，评测测试里有一批已知失败）
+      - name: Evaluation project compiles
+        run: |
+          mvn -B -q install -DskipTests
+          mvn -B -f haocli-eval/pom.xml test-compile
