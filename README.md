@@ -29,7 +29,7 @@ Hao CLI 是一个用 Java 写的 Agent 框架和终端编程助手。它把大�
 | --- | --- |
 | Agent 内核 | ReAct 循环 `AgentLoop`；压缩、诊断注入、Skill 注入、重复调用提醒都以 `TurnHook` 挂载，可单独关闭 |
 | 执行方式 | ReAct、Plan-and-Execute（依赖 DAG、计划审阅、失败重规划）、Multi-Agent（Planner / Worker / Reviewer） |
-| 工具 | 文件读写与编辑、代码搜索（ripgrep / 语义检索）、命令执行、联网搜索与抓取、Skill、MCP 工具 |
+| 工具 | 文件读写与编辑、实时查找文件和代码（glob / ripgrep）、命令执行、联网搜索与抓取、Skill、MCP 工具 |
 | 工具状态 | 成功 / 失败 / 拒绝 / 超时 / 取消 / 跳过 / 结果未知，由工具和调度层如实报告 |
 | 上下文 | 分块装配 system prompt、外部内容单独标记为不可信、`HAO.md` 渐进加载、五层压缩、上下文超长时紧急压缩并重试 |
 | 安全 | 路径限定在项目根目录、命令黑名单、人工确认（HITL）、权限规则、操作审计、可选 Seatbelt / bubblewrap 命令沙箱 |

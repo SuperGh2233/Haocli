@@ -1,6 +1,6 @@
 # 第 12 期开发任务：长上下文工程
 
-> 本期目标是让 Hao CLI 的运行策略随模型上下文窗口变化，而不是继续使用固定 300K token 预算和固定 RAG topK。
+> 本期目标是让 Hao CLI 的运行策略随模型上下文窗口变化，替代早期固定的 300K token 预算。
 
 ## 1. 已交付范围
 
@@ -19,9 +19,7 @@
   - 当前短期上下文就是各 Agent 的 conversationHistory，不再复制一份 ConversationMemory
   - 所有 window 都保留自动压缩；可选 Session Memory 增量摘要路径，失败时回退完整摘要
 - 代码检索策略：
-  - 精确定位默认走 `glob_files` / `grep_code` / `read_file` 现用现查，避免把 RAG 当成代码理解首选路径
-  - `search_code` 作为 RAG 语义辅助，未传 `top_k` 时按上下文模式自适应
-  - short=5，balanced=10，long=20
+  - 按需使用 `glob_files`、`grep_code` 和 `read_file` 定位并读取源码
 - MCP resources 索引：
   - window ≥ 32k 时把已知 resources 的 URI / 名称 / 描述 / mimeType 注入 system prompt
   - 不注入 body，需要正文时仍调用 read resource 或用户显式 `@server:protocol://path`
@@ -58,7 +56,7 @@ src/main/java/com/haocli/context/
 - `AgentBudget`：按模型上下文窗口动态计算 token 预算
 - `MemoryManager` / `TokenBudget`：长期记忆检索、上下文策略与预算统计
 - `AutoCompactionManager` / `SessionMemoryCompactor` / `ConversationHistoryCompactor`：双路径自动压缩
-- `ToolRegistry`：`glob_files` / `grep_code` / `read_file` 提供实时确定性代码定位，`search_code` 默认 topK 自适应
+- `ToolRegistry`：`glob_files` / `grep_code` / `read_file` 提供实时确定性代码定位
 - `McpServerManager`：生成 MCP resources prompt index
 - `Agent` / `PlanExecuteAgent` / `AgentOrchestrator` / `SubAgent`：注入长上下文策略与资源索引
 - `Main`：Banner、模型切换后的上下文策略提示、Plan/Team resource index 供应器

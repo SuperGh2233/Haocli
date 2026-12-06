@@ -11,6 +11,8 @@ category:
 date: 2026-04-21
 ---
 
+> 本文记录 Java 版 Hao CLI 第四期的历史实现。当前版本已移除向量检索、代码图谱和配套命令，使用 `glob_files`、`grep_code`、`read_file` 实时定位源码。文末简历示例对应当时的版本。
+
 大家好，我是二哥呀。
 
 这一期我们来给 Agent 装上 RAG，让 Agent 可以直接读我们的代码库。

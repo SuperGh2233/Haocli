@@ -252,7 +252,7 @@ if (effectiveReasoningHistory()
 ```java
 // ToolRegistry.java
 static final Set<String> PARALLEL_SAFE_TOOLS = Set.of(
-        "read_file", "list_dir", "glob_files", "grep_code", "search_code",
+        "read_file", "list_dir", "glob_files", "grep_code",
         "web_search", "web_fetch", "load_skill");
 ```
 
