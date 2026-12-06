@@ -154,9 +154,9 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 | 改动 | 需要一起改 |
 |---|---|
 | 行为 | `AGENTS.md`（规则变了时）、`docs/guide.md`（首页 `README.md` 只在概览、快速开始或评测现状变化时改）、`ROADMAP.md`（只在完成状态变化时）、受影响的 `docs/articles/` |
-| 命令入口 | `Main.java` + `CliCommandParser.java` + 测试 + `docs/guide.md`（常用命令还要改 `README.md`） |
+| 命令入口 | `Main.java`（分发）+ `CliCommandParser.java` + 测试 + `docs/guide.md`（常用命令还要改 `README.md`）；不依赖主循环状态的处理逻辑放进 `cli/` 下的独立类（如 `ConfigCommand`、`BrowserCommand`），不要再往 `Main` 里堆静态方法 |
 | Plan 审阅交互 | `Main.java` + `PlanReviewInputParser.java` + 测试 + 手工验证 |
-| 工具集 | `ToolRegistry.java` + 三种执行方式和 Planner 的提示词 + 文档 |
+| 工具集 | `ToolRegistry.java` + `ToolMetadata` + 终端摘要标签 `render/ToolCallSummary` + 三种执行方式和 Planner 的提示词 + 文档 |
 | 模型 / 接口 | 对应的 Client + `LlmClientFactory.java` + `.env.example` + 文档 |
 | Web / 搜索 | `web/` + ToolRegistry + `.env.example` + 文档 + 测试 |
 | Memory | `MemoryManager` + `LongTermMemory` + `TokenBudget` + 测试 + 文档 |
@@ -164,7 +164,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 | MCP | `mcp/` + ToolRegistry + HITL + AuditLog + 提示词 + 文档 + 测试 |
 | 分阶段功能完成一步 | 对应计划（`docs/plans/active/`、`docs/*-implementation-plan.md`）开头的状态行；测试数字等进度只写在计划里 |
 
-代码保持好读，不过度抽象。
+代码保持好读，不过度抽象。编译开着 `-Xlint`（pom 里的 `haocli.lint`），主代码和测试目前 0 警告，新代码不要引入警告；CI 在 JDK 17 和 21 上各跑一遍，并检查 `haocli-eval` 还能编译。
 
 ## 从哪里开始读
 
