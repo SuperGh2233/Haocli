@@ -83,7 +83,7 @@ class ArchitectureBoundaryTest {
 
     /**
      * 统一执行管道：产品代码不准重写公开执行入口来插入检查（要加检查就加 ToolGate 或装审批阶段），
-     * 否则顺序和审计会被绕开。评测包里的 BenchmarkToolRegistry 是评测专用的工具裁剪，单独列出。
+     * 否则顺序和审计会被绕开。（评测专用的 BenchmarkToolRegistry 在独立项目 haocli-eval/ 里，不在扫描范围内。）
      */
     @Test
     void productCodeDoesNotOverrideThePublicToolEntryPoints() throws IOException {
@@ -92,7 +92,7 @@ class ArchitectureBoundaryTest {
         try (Stream<Path> files = Files.walk(MAIN)) {
             for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String rel = MAIN.relativize(file).toString().replace('\\', '/');
-                if (rel.equals("tool/ToolRegistry.java") || rel.equals("eval/benchmark/BenchmarkToolRegistry.java")) {
+                if (rel.equals("tool/ToolRegistry.java")) {
                     continue;
                 }
                 List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
