@@ -429,13 +429,6 @@ public final class TerminalMarkdownRenderer {
         return sanitized.stripTrailing();
     }
 
-    private String padRight(String value, int width) {
-        if (value.length() >= width) {
-            return value;
-        }
-        return value + " ".repeat(width - value.length());
-    }
-
     private String padRightDisplay(String value, int width) {
         int displayWidth = displayWidth(value);
         if (displayWidth >= width) {

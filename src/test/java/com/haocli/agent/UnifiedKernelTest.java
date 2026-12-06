@@ -1,6 +1,5 @@
 package com.haocli.agent;
 
-import com.haocli.agent.event.AgentEvent;
 import com.haocli.llm.LlmClient;
 import com.haocli.memory.AutoCompactionManager;
 import com.haocli.testing.ScriptedLlmClient;

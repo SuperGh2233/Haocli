@@ -1,7 +1,6 @@
 package com.haocli.cli;
 
 import com.haocli.runtime.input.TurnInputManager;
-import org.jline.keymap.KeyMap;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.Reference;

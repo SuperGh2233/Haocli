@@ -3,8 +3,6 @@ package com.haocli.agent;
 import com.haocli.history.ConversationLedger;
 import com.haocli.llm.LlmClient;
 import com.haocli.render.ToolCallSummary;
-import com.haocli.llm.LlmTraceLogger;
-import com.haocli.lsp.LspDiagnosticReport;
 import com.haocli.memory.AutoCompactionManager;
 import com.haocli.memory.ContextRecovery;
 import com.haocli.memory.MemoryManager;
@@ -21,11 +19,8 @@ import com.haocli.runtime.input.TurnInputManager;
 import com.haocli.skill.SkillIndexFormatter;
 import com.haocli.skill.SkillRegistry;
 import com.haocli.util.AnsiStyle;
-import com.haocli.tool.LoadedSkillMessages;
 import com.haocli.tool.ToolRegistry;
-import com.haocli.tool.ToolResultBoundary;
 import com.haocli.tool.ToolRegistry.ToolExecutionResult;
-import com.haocli.tool.ToolRegistry.ToolInvocation;
 import com.haocli.tool.TurnToolPolicy;
 import com.haocli.util.TerminalMarkdownRenderer;
 import com.haocli.image.ImageReferenceParser;
@@ -1016,11 +1011,6 @@ public class PlanExecuteAgent {
         }
     }
 
-    private String formatPartialResult(String description, String content) {
-        String heading = "⚠️ 部分完成（" + description + "）";
-        return content == null || content.isBlank() ? heading : heading + "\n\n" + content;
-    }
-
     private String buildExternalContext() {
         if (!memoryManager.getContextProfile().mcpResourceIndexEnabled()) {
             return "";
@@ -1041,23 +1031,6 @@ public class PlanExecuteAgent {
             log.warn("Failed to load HAO.md project memory", e);
             return "";
         }
-    }
-
-    private String preview(String content, int maxLength) {
-        if (content == null) {
-            return "";
-        }
-        String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
-        if (normalized.length() <= maxLength) {
-            return normalized;
-        }
-        return normalized.substring(0, maxLength) + "...";
-    }
-
-    private void appendTaskMessage(List<LlmClient.Message> messages, String actor,
-                                   String source, LlmClient.Message message) {
-        messages.add(message);
-        conversationLedger.appendMessage("plan", actor, source, message);
     }
 
     private static final class StreamState {
