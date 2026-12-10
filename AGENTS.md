@@ -181,5 +181,5 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 - `AGENTS.md`（本文件）：三个工具共用的唯一规则来源。共享规则只改这里，形成稳定的协作规则时补进来
 - `CLAUDE.md`、`HAO.md`：开头用一行 `@AGENTS.md` 导入本文件（Claude Code 和 Hao CLI 都支持这种写法），后面只写各自工具专属的补充，各保持十行左右，不复制本文件的内容
-- 体积上限：Codex 默认只读项目说明的前 32 KiB（`project_doc_max_bytes`，按字节算，一个汉字 3 字节）；Hao CLI 的 `HAO.md` 连同导入内容最多 24,000 字符（`ProjectMemoryLoader.MAX_TOTAL_CHARS`，用户级 `~/.haocli/HAO.md` 先占预算），超出部分直接截掉。所以本文件保持在 30,000 字节、19,000 字符以内（用 `wc -c`、`wc -m` 检查），要紧的规则放前面；超了就把实现细节挪进 `docs/agents-reference.md`
+- 体积上限：Codex 默认只读项目说明的前 32 KiB（`project_doc_max_bytes`，按字节算，一个汉字 3 字节）；Hao CLI 的 `HAO.md` 连同导入内容最多 24,000 字符（`ProjectMemoryLoader.MAX_TOTAL_CHARS`，用户级 `~/.haocli/HAO.md` 先占预算），超出部分直接截掉。所以本文件保持在 30,000 字节、19,000 字符以内（用 `python3 tools/check-agent-docs.py` 检查，CI 也会运行），要紧的规则放前面；超了就把实现细节挪进 `docs/agents-reference.md`
 - 进度和验收记录写进对应计划，评测进展写进 benchmark 目录下的 RUNBOOK 或 ARCHIVE，都不写进这三份文件；只给自己看的说明放 `HAO.local.md`（Hao CLI 会读，已被 git 忽略）
