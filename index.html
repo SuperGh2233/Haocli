@@ -6,59 +6,55 @@
   <title>Hao CLI · Java Agent Runtime 与终端编程助手</title>
   <meta name="description" content="Hao CLI 是一款用 Java 编写的终端编程助手和可嵌入的 Agent Runtime，支持 ReAct、MCP、多 Agent 协作和上下文压缩。">
   <link rel="canonical" href="https://supergh2233.github.io/Haocli/">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap" rel="stylesheet">
   <meta name="theme-color" content="#0c0f13">
-  <link rel="stylesheet" href="styles.css?v=terminal-blue">
+  <link rel="stylesheet" href="styles.css?v=terminal-layout">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%230969da%22%2F%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M8%207h4v7h8V7h4v18h-4v-7h-8v7H8z%22%2F%3E%3C%2Fsvg%3E">
 </head>
 <body>
-  <div class="noise-overlay"></div>
+  <a class="skip-link" href="#main">跳到正文</a>
 
   <!-- Navigation -->
-  <nav class="nav" id="nav">
+  <nav class="nav" id="nav" aria-label="页面导航">
     <div class="nav-inner">
-      <a href="#" class="nav-logo">
+      <a href="#hero" class="nav-logo">
         <span class="logo-bracket">{</span>
         <span class="logo-text">Hao CLI</span>
         <span class="logo-bracket">}</span>
-        <span class="logo-version">1.0-SNAPSHOT</span>
       </a>
       <div class="nav-links">
         <a href="#features">特性</a>
-        <a href="#evolution">验证进展</a>
-        <a href="#install">安装</a>
         <a href="#architecture">架构</a>
-        <a href="https://github.com/SuperGh2233/Haocli" target="_blank" class="nav-gh" title="GitHub">
+        <a href="#commands">命令</a>
+        <a href="#install">安装</a>
+        <a href="https://github.com/SuperGh2233/Haocli" target="_blank" rel="noreferrer" class="nav-gh" aria-label="在 GitHub 上查看 Hao CLI">
           <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>
-          <span>Star</span>
+          <span>GitHub</span>
         </a>
       </div>
     </div>
   </nav>
 
+  <main id="main">
   <!-- Hero -->
   <section class="hero" id="hero">
     <div class="hero-grid">
       <div class="hero-content">
         <div class="hero-badge">
-          <span class="badge-dot"></span>
-          Java Agent Runtime · Coding CLI · Harness 实验
+          Java Agent Runtime
         </div>
         <h1 class="hero-title">
-          <span class="title-line">一个住在终端里的</span>
+          <span class="title-line">终端里的</span>
           <span class="title-line title-accent">Java 编程助手</span>
         </h1>
         <p class="hero-subtitle">
-          Hao CLI 在终端里读代码、改文件和跑测试。Java 应用也可以通过 <code>HaoRuntime</code> 嵌入同一套运行时。任务规划、团队协作和上下文压缩都围绕同一个 <code>AgentLoop</code> 工作。
+          在终端里读代码、改文件、跑测试。需要接入 Java 应用时，可以用 <code>HaoRuntime</code> 调用同一套执行内核。
         </p>
         <div class="hero-actions">
           <a href="#install" class="btn btn-primary">
             <span class="btn-icon">↓</span>
             快速安装
           </a>
-          <a href="https://github.com/SuperGh2233/Haocli" target="_blank" class="btn btn-secondary">
+          <a href="https://github.com/SuperGh2233/Haocli" target="_blank" rel="noreferrer" class="btn btn-secondary">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>
             GitHub
           </a>
@@ -79,10 +75,11 @@
         </div>
       </div>
       <figure class="hero-terminal">
+        <div class="terminal-bar"><span>Hao CLI</span><code>/context</code></div>
         <a class="terminal-capture" href="haocli-terminal.jpg">
-          <img src="haocli-terminal.jpg" alt="Hao CLI 终端启动界面和 /context 命令输出，显示系统提示、工具定义和会话的 Token 用量">
+          <img src="haocli-terminal.jpg" alt="Hao CLI 终端启动界面和 /context 命令输出，显示系统提示、工具定义和会话的 Token 用量" width="1028" height="832" fetchpriority="high">
         </a>
-        <figcaption>真实终端截图 · 启动界面与 /context 输出</figcaption>
+        <figcaption>早期版本的终端实拍 · 点击查看原图</figcaption>
       </figure>
     </div>
   </section>
@@ -91,7 +88,6 @@
   <section class="section section-about" id="about">
     <div class="container">
       <div class="section-header">
-        <span class="section-label">// 关于</span>
         <h2>什么是 Hao CLI？</h2>
       </div>
       <div class="about-grid">
@@ -123,65 +119,183 @@
   <section class="section section-features" id="features">
     <div class="container">
       <div class="section-header">
-        <span class="section-label">// 能力</span>
         <h2>核心特性</h2>
         <p class="section-desc">从终端交互到进程内嵌入，各入口共享执行内核。</p>
       </div>
       <div class="features-grid">
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">01</div>
           <h3>ReAct 循环</h3>
           <p>AgentLoop 负责模型调用、工具执行、对话回写、取消和预算检查。Skill 注入、上下文压缩和诊断通过 TurnHook 接入。</p>
           <div class="feature-tags"><span>AgentLoop</span><span>TurnHook</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">02</div>
           <h3>任务规划</h3>
           <p>Plan-and-Execute 按 DAG 管理任务依赖。用户可以在执行前审阅计划，失败时可以重新规划。</p>
           <div class="feature-tags"><span>/plan</span><span>DAG</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">03</div>
           <h3>多 Agent 协作</h3>
           <p>Team 模式由 Planner、Worker 和 Reviewer 分工。子 Agent 有各自的对话上下文，每个任务节点复用核心执行循环。</p>
           <div class="feature-tags"><span>/team</span><span>审查与重试</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">04</div>
           <h3>五层上下文压缩</h3>
           <p>依次用大结果落盘、历史裁剪、局部折叠、旧结果清理和对话摘要控制上下文。每层有独立开关，调用方可查看压缩事件。</p>
           <div class="feature-tags"><span>/context</span><span>/compact</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">05</div>
           <h3>项目规则与 Skill</h3>
           <p>按预算装入 HAO.md 项目规则，按需读取 Skill 指令和参考资料。会话可以恢复，也可以保存跨会话的长期记忆。</p>
           <div class="feature-tags"><span>HAO.md</span><span>Skill</span><span>/resume</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">06</div>
           <h3>代码检索与工具</h3>
-          <p>支持文件读写、代码搜索、语义检索和命令执行。工具调度区分失败、拒绝、超时、取消和结果未知等状态。</p>
+          <p>支持文件读写、用 ripgrep 搜索代码和执行命令。工具调度区分失败、拒绝、超时、取消和结果未知等状态。</p>
           <div class="feature-tags"><span>ripgrep</span><span>SQLite</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">07</div>
           <h3>MCP 与浏览器</h3>
           <p>支持 stdio 和 Streamable HTTP 两种 MCP 传输方式。接入 Chrome DevTools MCP 后可以用浏览器工具。</p>
           <div class="feature-tags"><span>MCP</span><span>Chrome DevTools</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">08</div>
           <h3>多模型与无界面运行</h3>
           <p>支持 DeepSeek、GLM、Kimi 等和 OpenAI 兼容网关。使用 -p 可一次执行并输出文本、JSON 或 JSONL 事件流。</p>
           <div class="feature-tags"><span>/model</span><span>-p</span></div>
         </div>
         <div class="feature-card">
-          <div class="feature-number" aria-hidden="true">09</div>
           <h3>Java SDK</h3>
           <p>HaoRuntime 可以接入自定义模型、工具和公开 Hook，返回任务状态和结构化结果。一次 run 对应一个独立任务。</p>
           <div class="feature-tags"><span>HaoRuntime</span><span>进程内嵌入</span></div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Architecture -->
+  <section class="section section-arch" id="architecture">
+    <div class="container">
+      <div class="section-header">
+        <h2>技术架构</h2>
+        <p class="section-desc">ReAct、Plan 节点、Team 子 Agent 和进程内 SDK 都使用 AgentLoop。</p>
+      </div>
+      <div class="arch-diagram">
+        <div class="arch-layer arch-layer-top">
+          <div class="arch-box arch-cli">CLI · -p · Runtime API · SDK</div>
+          <div class="arch-arrow" aria-hidden="true">→</div>
+          <div class="arch-box arch-agent">AgentLoop</div>
+        </div>
+        <div class="arch-layer arch-layer-mid">
+          <div class="arch-box arch-plan">TurnHook</div>
+          <div class="arch-box arch-tool">工具调度</div>
+          <div class="arch-box arch-memory">AgentEvent</div>
+          <div class="arch-box arch-model">模型适配</div>
+        </div>
+      </div>
+      <div class="tech-stack">
+        <h3>技术栈</h3>
+        <div class="tech-tags">
+          <span>Java 17</span><span>Maven</span><span>OkHttp</span><span>Jackson</span>
+          <span>JLine 4</span><span>SQLite</span><span>ripgrep</span><span>MCP</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Commands Reference -->
+  <section class="section section-commands" id="commands">
+    <div class="container">
+      <div class="section-header">
+        <h2>CLI 命令速查</h2>
+        <p class="section-desc">常用命令选录。<a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/guide.md">查看完整 CLI 说明 ↗</a></p>
+      </div>
+      <div class="commands-grid">
+        <section class="command-group">
+          <h3>任务与权限</h3>
+          <dl>
+            <div class="cmd-card"><dt><code>/plan</code></dt><dd>先审阅计划，再按依赖执行</dd></div>
+            <div class="cmd-card"><dt><code>/team</code></dt><dd>用多 Agent 协作执行</dd></div>
+            <div class="cmd-card"><dt><code>/mode auto|plan|ask</code></dt><dd>切换确认档位</dd></div>
+            <div class="cmd-card"><dt><code>/permissions</code></dt><dd>查看和撤销已记住的权限规则</dd></div>
+          </dl>
+        </section>
+        <section class="command-group">
+          <h3>上下文与会话</h3>
+          <dl>
+            <div class="cmd-card"><dt><code>/context</code></dt><dd>查看各部分 Token 占用</dd></div>
+            <div class="cmd-card"><dt><code>/compact</code></dt><dd>手动压缩对话上下文</dd></div>
+            <div class="cmd-card"><dt><code>/save · /memory</code></dt><dd>保存和管理长期记忆</dd></div>
+            <div class="cmd-card"><dt><code>/init</code></dt><dd>生成当前项目的 HAO.md</dd></div>
+            <div class="cmd-card"><dt><code>/resume</code></dt><dd>恢复之前的会话</dd></div>
+          </dl>
+        </section>
+        <section class="command-group">
+          <h3>模型与工具</h3>
+          <dl>
+            <div class="cmd-card"><dt><code>/mcp</code></dt><dd>管理 MCP server</dd></div>
+            <div class="cmd-card"><dt><code>/model · /model &lt;模型ID&gt;</code></dt><dd>查看或切换模型</dd></div>
+          </dl>
+        </section>
+        <section class="command-group">
+          <h3>Skill 管理</h3>
+          <dl>
+            <div class="cmd-card"><dt><code>/skill · /skill list</code></dt><dd>列出可用 Skill 和启用状态</dd></div>
+            <div class="cmd-card"><dt><code>/skill show &lt;名称&gt;</code></dt><dd>查看指定 Skill 的 SKILL.md</dd></div>
+            <div class="cmd-card"><dt><code>/skill on &lt;名称&gt; · /skill off &lt;名称&gt;</code></dt><dd>启用或禁用指定 Skill</dd></div>
+            <div class="cmd-card"><dt><code>/skill trust &lt;名称&gt;</code></dt><dd>确认内容后，信任项目级 Skill</dd></div>
+            <div class="cmd-card"><dt><code>/skill reload</code></dt><dd>重新扫描 Skill 目录</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- Install -->
+  <section class="section section-install" id="install">
+    <div class="container">
+      <div class="section-header">
+        <h2>从源码运行</h2>
+      </div>
+      <div class="install-steps">
+        <div class="install-step">
+          <div class="step-number">1</div>
+          <div class="step-content">
+            <h3>准备项目和模型配置</h3>
+            <div class="code-block">
+              <div class="code-header"><span>终端</span><button type="button" class="copy-command" hidden>复制</button></div>
+              <pre><code>git clone https://github.com/SuperGh2233/Haocli.git
+cd Haocli
+cp .env.example .env</code></pre>
+            </div>
+            <p>需要 Java 17+ 和 Maven。编辑 .env，默认使用 DeepSeek，填入 DEEPSEEK_API_KEY。</p>
+          </div>
+        </div>
+        <div class="install-step">
+          <div class="step-number">2</div>
+          <div class="step-content">
+            <h3>编译并启动终端</h3>
+            <div class="code-block">
+              <div class="code-header"><span>终端</span><button type="button" class="copy-command" hidden>复制</button></div>
+              <pre><code>mvn clean package
+java -jar target/haocli-1.0-SNAPSHOT.jar</code></pre>
+            </div>
+            <p>进入后输入任务。用 /plan 先生成计划，或用 /team 发起多 Agent 协作。</p>
+          </div>
+        </div>
+        <div class="install-step">
+          <div class="step-number">3</div>
+          <div class="step-content">
+            <h3>脚本里执行一次只读任务</h3>
+            <div class="code-block">
+              <div class="code-header"><span>终端</span><button type="button" class="copy-command" hidden>复制</button></div>
+              <pre><code>java -jar target/haocli-1.0-SNAPSHOT.jar -p &quot;总结这个项目的模块结构&quot; --output-format stream-json</code></pre>
+            </div>
+            <p>默认只读，输出每行一个 JSON 事件。需要执行命令时，按指南配置权限，再用 --allow-command 逐条放行。</p>
+          </div>
+        </div>
+      </div>
+      <div class="install-extra">
+        <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/guide.md">完整命令和环境变量 ↗</a></p>
       </div>
     </div>
   </section>
@@ -198,7 +312,7 @@
           <div class="tl-item">
             <div class="tl-marker" aria-hidden="true"><span>1</span></div>
             <div class="tl-content">
-              <h4>终端与 SDK <span class="tl-badge">可用</span></h4>
+              <h3>终端与 SDK <span class="tl-badge">可用</span></h3>
               <p>ReAct、Plan 和 Team 可在终端运行。SDK 示例覆盖多步工具调用、只读拒绝写入、事件和取消。</p>
               <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/architecture/HAO-RUNTIME-ARCHITECTURE.md">运行时架构 ↗</a></p>
             </div>
@@ -206,7 +320,7 @@
           <div class="tl-item">
             <div class="tl-marker" aria-hidden="true"><span>2</span></div>
             <div class="tl-content">
-              <h4>五层压缩与消融开关 <span class="tl-badge">可用</span></h4>
+              <h3>五层压缩与消融开关 <span class="tl-badge">可用</span></h3>
               <p>各层能单独关闭，确定性测试检查压缩后能否保留目标、约束和工具对应关系。</p>
               <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/architecture/CONTEXT-ENGINEERING.md">上下文工程 ↗</a></p>
             </div>
@@ -214,7 +328,7 @@
           <div class="tl-item">
             <div class="tl-marker" aria-hidden="true"><span>3</span></div>
             <div class="tl-content">
-              <h4>Runtime API 与后台任务 <span class="tl-badge">MVP</span></h4>
+              <h3>Runtime API 与后台任务 <span class="tl-badge">MVP</span></h3>
               <p>仓库提供 HTTP/SSE Runtime API 和后台任务能力，目前按 MVP 记录。</p>
               <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/ROADMAP.md">查看路线图 ↗</a></p>
             </div>
@@ -222,7 +336,7 @@
           <div class="tl-item">
             <div class="tl-marker" aria-hidden="true"><span>4</span></div>
             <div class="tl-content">
-              <h4>Terminal-Bench 接入 <span class="tl-badge">试跑</span></h4>
+              <h3>Terminal-Bench 接入 <span class="tl-badge">试跑</span></h3>
               <p>Harbor 适配器已经用于冒烟和子集试跑，目前没有可以对外引用的正式基准成绩。</p>
               <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/evals/terminal-bench-ledger.md">查看评测台账 ↗</a></p>
             </div>
@@ -232,163 +346,7 @@
     </div>
   </section>
 
-  <!-- Install -->
-  <section class="section section-install" id="install">
-    <div class="container">
-      <div class="section-header">
-        <h2>从源码运行</h2>
-      </div>
-      <div class="install-steps">
-        <div class="install-step">
-          <div class="step-number">1</div>
-          <div class="step-content">
-            <h4>准备项目和模型配置</h4>
-            <div class="code-block">
-              <div class="code-header"><span>终端</span></div>
-              <pre><code>git clone https://github.com/SuperGh2233/Haocli.git
-cd Haocli
-cp .env.example .env</code></pre>
-            </div>
-            <p>需要 Java 17+ 和 Maven。编辑 .env，默认使用 DeepSeek，填入 DEEPSEEK_API_KEY。</p>
-          </div>
-        </div>
-        <div class="install-step">
-          <div class="step-number">2</div>
-          <div class="step-content">
-            <h4>编译并启动终端</h4>
-            <div class="code-block">
-              <div class="code-header"><span>终端</span></div>
-              <pre><code>mvn clean package
-java -jar target/haocli-1.0-SNAPSHOT.jar</code></pre>
-            </div>
-            <p>进入后输入任务。用 /plan 先生成计划，或用 /team 发起多 Agent 协作。</p>
-          </div>
-        </div>
-        <div class="install-step">
-          <div class="step-number">3</div>
-          <div class="step-content">
-            <h4>脚本里执行一次只读任务</h4>
-            <div class="code-block">
-              <div class="code-header"><span>终端</span></div>
-              <pre><code>java -jar target/haocli-1.0-SNAPSHOT.jar -p &quot;总结这个项目的模块结构&quot; --output-format stream-json</code></pre>
-            </div>
-            <p>默认只读，输出每行一个 JSON 事件。需要执行命令时，按指南配置权限，再用 --allow-command 逐条放行。</p>
-          </div>
-        </div>
-      </div>
-      <div class="install-extra">
-        <p><a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/guide.md">完整命令和环境变量 ↗</a></p>
-      </div>
-    </div>
-  </section>
-
-  <!-- Architecture -->
-  <section class="section section-arch" id="architecture">
-    <div class="container">
-      <div class="section-header">
-        <span class="section-label">// 架构</span>
-        <h2>技术架构</h2>
-        <p class="section-desc">ReAct、Plan 节点、Team 子 Agent 和进程内 SDK 都使用 AgentLoop。</p>
-      </div>
-      <div class="arch-diagram">
-        <div class="arch-layer arch-layer-top">
-          <div class="arch-box arch-cli">CLI · -p · Runtime API · SDK</div>
-          <div class="arch-arrow" aria-hidden="true">→</div>
-          <div class="arch-box arch-agent">AgentLoop</div>
-        </div>
-        <div class="arch-layer arch-layer-mid">
-          <div class="arch-box arch-plan">TurnHook</div>
-          <div class="arch-box arch-tool">工具调度</div>
-          <div class="arch-box arch-memory">AgentEvent</div>
-          <div class="arch-box arch-rag">模型适配</div>
-        </div>
-      </div>
-      <div class="tech-stack">
-        <h4>技术栈</h4>
-        <div class="tech-tags">
-          <span>Java 17</span><span>Maven</span><span>OkHttp</span><span>Jackson</span>
-          <span>JLine 4</span><span>SQLite</span><span>JavaParser</span><span>MCP</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Commands Reference -->
-  <section class="section section-commands" id="commands">
-    <div class="container">
-      <div class="section-header">
-        <span class="section-label">// 命令</span>
-        <h2>CLI 命令速查</h2>
-        <p class="section-desc">常用命令选录。<a href="https://github.com/SuperGh2233/Haocli/blob/main/docs/guide.md">查看完整 CLI 说明 ↗</a></p>
-      </div>
-      <div class="commands-grid">
-        <div class="cmd-card">
-          <code>/plan</code>
-          <span>先审阅计划，再按依赖执行</span>
-        </div>
-        <div class="cmd-card">
-          <code>/team</code>
-          <span>用多 Agent 协作执行</span>
-        </div>
-        <div class="cmd-card">
-          <code>/context</code>
-          <span>查看各部分 Token 占用</span>
-        </div>
-        <div class="cmd-card">
-          <code>/compact</code>
-          <span>手动压缩对话上下文</span>
-        </div>
-        <div class="cmd-card">
-          <code>/mode auto|plan|ask</code>
-          <span>切换确认档位</span>
-        </div>
-        <div class="cmd-card">
-          <code>/mcp</code>
-          <span>管理 MCP server</span>
-        </div>
-        <div class="cmd-card">
-          <code>/model · /model &lt;模型ID&gt;</code>
-          <span>查看或切换模型</span>
-        </div>
-        <div class="cmd-card">
-          <code>/save · /memory</code>
-          <span>保存和管理长期记忆</span>
-        </div>
-        <div class="cmd-card">
-          <code>/init</code>
-          <span>生成当前项目的 HAO.md</span>
-        </div>
-        <div class="cmd-card">
-          <code>/resume</code>
-          <span>恢复之前的会话</span>
-        </div>
-        <div class="cmd-card">
-          <code>/permissions</code>
-          <span>查看和撤销已记住的权限规则</span>
-        </div>
-        <div class="cmd-card">
-          <code>/skill · /skill list</code>
-          <span>列出可用 Skill 和启用状态</span>
-        </div>
-        <div class="cmd-card">
-          <code>/skill show &lt;名称&gt;</code>
-          <span>查看指定 Skill 的 SKILL.md</span>
-        </div>
-        <div class="cmd-card">
-          <code>/skill on &lt;名称&gt; · /skill off &lt;名称&gt;</code>
-          <span>启用或禁用指定 Skill</span>
-        </div>
-        <div class="cmd-card">
-          <code>/skill trust &lt;名称&gt;</code>
-          <span>确认内容后，信任项目级 Skill</span>
-        </div>
-        <div class="cmd-card">
-          <code>/skill reload</code>
-          <span>重新扫描 Skill 目录</span>
-        </div>
-      </div>
-    </div>
-  </section>
+  </main>
 
   <!-- Footer -->
   <footer class="footer">
@@ -400,14 +358,14 @@ java -jar target/haocli-1.0-SNAPSHOT.jar</code></pre>
             <span>Hao CLI</span>
             <span class="logo-bracket">}</span>
           </div>
-          <p>Java Agent Runtime 与终端编程助手<br>维护：<a href="https://github.com/SuperGh2233" target="_blank">SuperGh2233</a></p>
+          <p>Java Agent Runtime 与终端编程助手<br>维护：<a href="https://github.com/SuperGh2233" target="_blank" rel="noreferrer">SuperGh2233</a></p>
         </div>
         <div class="footer-links">
           <h5>项目</h5>
-          <a href="https://github.com/SuperGh2233/Haocli" target="_blank">GitHub</a>
-          <a href="https://github.com/SuperGh2233/Haocli/blob/main/README.md" target="_blank">README</a>
-          <a href="https://github.com/SuperGh2233/Haocli/blob/main/ROADMAP.md" target="_blank">路线图</a>
-          <a href="https://github.com/SuperGh2233/Haocli/blob/main/AGENTS.md" target="_blank">开发者指南</a>
+          <a href="https://github.com/SuperGh2233/Haocli" target="_blank" rel="noreferrer">GitHub</a>
+          <a href="https://github.com/SuperGh2233/Haocli/blob/main/README.md" target="_blank" rel="noreferrer">README</a>
+          <a href="https://github.com/SuperGh2233/Haocli/blob/main/ROADMAP.md" target="_blank" rel="noreferrer">路线图</a>
+          <a href="https://github.com/SuperGh2233/Haocli/blob/main/AGENTS.md" target="_blank" rel="noreferrer">开发者指南</a>
         </div>
         <div class="footer-links">
           <h5>文档</h5>
@@ -431,6 +389,6 @@ java -jar target/haocli-1.0-SNAPSHOT.jar</code></pre>
     </div>
   </footer>
 
-  <script src="script.js?v=terminal-blue"></script>
+  <script src="script.js?v=terminal-layout" defer></script>
 </body>
 </html>
