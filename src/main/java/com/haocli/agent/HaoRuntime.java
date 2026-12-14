@@ -124,6 +124,19 @@ public final class HaoRuntime {
         if (task == null || task.isBlank()) {
             throw new IllegalArgumentException("任务为空");
         }
+        // 先取得本实例的执行权，拒绝重入时不能触发调用方回调或改写外层取消状态。
+        CancellationToken token = new CancellationToken();
+        if (!running.compareAndSet(null, token)) {
+            throw new IllegalStateException("这个运行时正在执行另一个任务");
+        }
+        try {
+            return CancellationContext.withIsolatedRun(token, () -> runTask(task));
+        } finally {
+            running.set(null);
+        }
+    }
+
+    private RunResult runTask(String task) {
         ToolRegistry registry = permissions.newToolRegistry(projectRoot, tools);
         ContextProfile profile = ContextProfile.from(model);
         registry.setContextProfile(profile);
@@ -147,22 +160,12 @@ public final class HaoRuntime {
         AgentLoop.Turn turn = new AgentLoop.Turn(model, TurnToolPolicy.forExplicitTask(task), null, AgentLoop.Host.STREAMED,
                 profile::compressionTriggerTokens, events, limits);
 
-        CancellationToken token = CancellationContext.startRun();
-        if (!running.compareAndSet(null, token)) {
-            CancellationContext.clear(token);
-            throw new IllegalStateException("这个运行时正在执行另一个任务");
-        }
-        try {
-            AgentLoop.Result result = loop.run(turn);
-            AgentEvent.TurnFinished f = finished.get();
-            return new RunResult(Status.valueOf(result.status().name()), result.answer(), result.reason(),
-                    f == null ? 0 : f.modelRequests(),
-                    f == null ? 0 : f.inputTokens(), f == null ? 0 : f.outputTokens(),
-                    f == null ? 0 : f.cachedInputTokens(), f == null ? 0 : f.durationMs());
-        } finally {
-            running.set(null);
-            CancellationContext.clear(token);
-        }
+        AgentLoop.Result result = loop.run(turn);
+        AgentEvent.TurnFinished f = finished.get();
+        return new RunResult(Status.valueOf(result.status().name()), result.answer(), result.reason(),
+                f == null ? 0 : f.modelRequests(),
+                f == null ? 0 : f.inputTokens(), f == null ? 0 : f.outputTokens(),
+                f == null ? 0 : f.cachedInputTokens(), f == null ? 0 : f.durationMs());
     }
 
     private static TurnHook adapt(Hook hook) {

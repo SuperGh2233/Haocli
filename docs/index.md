@@ -1,15 +1,17 @@
 # 开发文档入口
 
+当前处于维护期。[快速验证与维护范围](../README.md) · [上下文对照结果](evals/results/2026-11-28-context-ablation.md)。下表保留各阶段文档当时的状态，旧计划中的后续功能已暂停。
+
 | 文件 | 状态 | 用途 |
 |---|---|---|
 | [运行时架构](architecture/HAO-RUNTIME-ARCHITECTURE.md) | active | 最小内核 AgentLoop、模块组装、Plan / Team / SDK 统一执行、职责边界 |
 | [上下文工程](architecture/CONTEXT-ENGINEERING.md) | active | 统一上下文生命周期、五层压缩、渐进式提示词加载、ContextBlock 元数据 |
 | [架构收敛路线](plans/active/HAO-ARCHITECTURE-ROADMAP.md) | active | 2026-11-28 冲刺完成项、未完成项和下一步 |
 | [可恢复 Harness 审计与升级](plans/active/PLAN-20261128-recoverable-harness.md) | active | 六个模块的代码审计、后续顺序与 P0 经验记忆验收 |
-| [完整说明（原 README）](guide.md) | active | 配置、全部命令和工具、各期功能与演进历程；首页 README 只放概览 |
+| [完整说明（原 README）](guide.md) | legacy | 配置、全部命令和工具、各期功能与演进历程；首页 README 只放概览 |
 | [把 eval 评测框架拆成独立项目](plans/active/PLAN-20261202-split-eval-module.md) | active | 把 `com.haocli.eval`（34k 行）移到 `haocli-eval/`，主产品不再包含评测代码；验收与回滚 |
 | [参考文档差距审计与后续开发方案](plans/active/PLAN-20261202-reference-docs-audit.md) | draft | 对照 `docs/cankao/` 四篇参考文档与现有代码的差距清单，以及阶段 A–F 的开发顺序（待确认优先级） |
-| [后续路线：可嵌入的 Agent 运行时](plans/active/PLAN-20261126-runtime-roadmap.md) | active | 当前主线：P0 → 契约 → 统一执行 → 目标循环 → 安全 → 拆 Main → 上下文 → 拆模块 → 收尾 |
+| [后续路线：可嵌入的 Agent 运行时](plans/active/PLAN-20261126-runtime-roadmap.md) | legacy | 历史顺序：P0 → 契约 → 统一执行 → 目标循环 → 安全 → 拆 Main → 上下文 → 拆模块 → 收尾 |
 | [ADR-0001 架构边界](adr/ADR-0001-architecture-boundaries.md) | accepted | 4 个模块、只做显式注册、包名不改 |
 | [ADR-0002 结果语义](adr/ADR-0002-result-semantics.md) | accepted | 工具状态自己报告；执行状态和目标状态分开；Runtime API 失败改发 `turn.failed` |
 | [ADR-0003 命令沙箱](adr/ADR-0003-sandbox-escalation.md) | accepted | 交互默认 auto，沙箱外重跑只能由人批准，无人值守永不升级 |

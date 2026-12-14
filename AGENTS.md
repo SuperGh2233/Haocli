@@ -6,7 +6,7 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 
 ## 信息优先级
 
-代码实际行为 > `AGENTS.md`（`HAO.md`、`CLAUDE.md` 里的工具补充不能和它冲突）> `README.md` > `ROADMAP.md`。`ROADMAP.md` 写的是打算做什么，不代表已经做完。
+代码实际行为 > `AGENTS.md`（`HAO.md`、`CLAUDE.md` 里的工具补充不能和它冲突）> `README.md` > `ROADMAP.md`。`ROADMAP.md` 为历史记录。
 
 ## 最容易踩的坑
 
@@ -22,7 +22,7 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 ## 项目概况
 
 - 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 和 `docs/UPSTREAM_ATTRIBUTION.md` 里的旧名是历史记录和对上游项目的致谢，不要改
-- 面向商业使用的 Java Agent 命令行工具，对标 Claude Code。迭代按 `ROADMAP.md` 分 21 期（从 ReAct 单 Agent 到 Runtime API，各期内容和完成状态看那里；第 23 期微信通道已于 2026-11-28 删除）
+- Hao CLI 是用 Java 实现的终端编码 Agent，已进入维护期。保留现有能力，优先处理可复现的故障、回归和文档偏差。没有新的明确需求时，不按旧计划继续扩功能。
 - 启动画面显示的版本是 `v16.1.0`，Maven 打出的 jar 是 `haocli-1.0-SNAPSHOT.jar`，两者不一致是正常的
 - 产品功能：用户项目里的 `HAO.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆（本仓库自己的 `HAO.md` 只是导入本文件）
 - MCP：双协议（默认 2025-03-26，显式写 `protocolVersion: 2026-07-28` 才走新版，不协商、不降级）、OAuth 登录、MRTR（server 中途向用户要补充输入）的约束见 `docs/specs/mcp-*.md` 和 `docs/agents-reference.md`；不要实现旧的 sampling。进度写在 `docs/plans/active/PLAN-20261103-mcp-*.md`
@@ -170,7 +170,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 先看本文件 → `README.md` → `Main.java`，再按任务进入对应模块：命令行命令看 `Main` + `CliCommandParser`；规划看 `PlanExecuteAgent` + `Planner` + `ExecutionPlan`；工具看 `ToolRegistry` + `AgentLoop`；模型看 `llm/*Client` + `LlmClientFactory`；Multi-Agent 看 `AgentOrchestrator` + `SubAgent`；MCP 看 `McpServerManager` + `McpClient`；界面输出看 `render/Renderer` + `RendererFactory`；评测看 `haocli-eval/` 里的 `BenchmarkCoordinatorMain` + `BenchmarkWorkerMain`。
 
-做分阶段的功能前，先找对应的计划和规格：当前主线 `docs/plans/active/PLAN-20261126-runtime-roadmap.md`、架构决定 `docs/adr/`、`docs/plans/active/PLAN-*.md`（进行中的计划）、`docs/specs/`（协议和行为规格）、`docs/*-implementation-plan.md`（比如执行中动态指令）。
+维护时按问题查阅 `docs/adr/` 的架构决定和 `docs/specs/` 的行为规格。`ROADMAP.md` 与 `docs/plans/active/` 保留历次设计和验收记录，旧计划中的待办默认暂停。
 
 ## 还没做到的
 
