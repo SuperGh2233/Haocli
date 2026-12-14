@@ -1,6 +1,7 @@
 package com.haocli.runtime;
 
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 public final class CancellationContext {
     private static final AtomicReference<CancellationToken> CURRENT = new AtomicReference<>();
@@ -26,6 +27,21 @@ public final class CancellationContext {
     public static CancellationToken startIsolatedRun(CancellationToken token) {
         LOCAL.set(token);
         return token;
+    }
+
+    /** SDK 允许同线程嵌套调用其他实例。只覆盖本线程的令牌，返回时恢复原来的绑定。 */
+    public static <T> T withIsolatedRun(CancellationToken token, Supplier<T> task) {
+        CancellationToken previous = LOCAL.get();
+        LOCAL.set(token);
+        try {
+            return task.get();
+        } finally {
+            if (previous == null) {
+                LOCAL.remove();
+            } else {
+                LOCAL.set(previous);
+            }
+        }
     }
 
     public static CancellationToken current() {

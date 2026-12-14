@@ -1,6 +1,6 @@
 # Hao CLI 迭代路线图（21 期）
 
-从零开始，逐步构建生产级 Java Agent CLI
+> 历史记录。Hao CLI 已进入维护期，保留各期设计和未完成项供查阅。当前范围与验证方式见 [README](README.md)。
 
 ---
 
