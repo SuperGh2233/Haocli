@@ -1,6 +1,6 @@
 # Hao CLI 收尾计划与上下文实验设计
 
-**2026-12-20 · 第 0–3 步已完成（正式对照为一次版），停在复核与展示之前。** [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
+**2026-12-21 · 第 0–3 步已完成（正式对照为一次版），压缩修复已提交（分支 `closeout/context-eval`），停在修复后重跑和第 4 步之前。** 合并上游后快速回归 2,068 项全部通过，`HaoRuntimeExampleTest`、`HaoRuntimeCancellationTest`、`ToolRegistryTest` 通过。 [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
 
 ## 1. 收尾要回答什么
 
