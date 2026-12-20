@@ -1,11 +1,15 @@
 # 开发文档入口
 
-当前处于维护期。[快速验证与维护范围](../README.md) · [上下文对照结果](evals/results/2026-11-28-context-ablation.md)。下表保留各阶段文档当时的状态，旧计划中的后续功能已暂停。
+当前处于维护期。[快速验证与维护范围](../README.md) · [12 题上下文对照结果](evals/results/2026-12-20-formal/README.md) · [修复后重跑](evals/results/2026-12-21-rerun/README.md)。下表保留各阶段文档当时的状态，旧计划中的后续功能已暂停。
 
 | 文件 | 状态 | 用途 |
 |---|---|---|
 | [运行时架构](architecture/HAO-RUNTIME-ARCHITECTURE.md) | active | 最小内核 AgentLoop、模块组装、Plan / Team / SDK 统一执行、职责边界 |
 | [上下文工程](architecture/CONTEXT-ENGINEERING.md) | active | 统一上下文生命周期、五层压缩、渐进式提示词加载、ContextBlock 元数据 |
+| [项目收尾与上下文实验](plans/active/PLAN-20261220-haocli-closeout.md) | active | 收尾目标、三组实验设计、预算、停止条件和当前进度 |
+| [Context Collapse 稳定清理修复](plans/active/PLAN-20261220-context-collapse-fix.md) | completed | 正式对照暴露的反复重读问题、改法、离线验证和重跑方案 |
+| [12 题上下文正式对照](evals/results/2026-12-20-formal/README.md) | completed | 三组各 12 次的通过率、缓存命中率、点数和失败机制 |
+| [修复后三组重跑](evals/results/2026-12-21-rerun/README.md) | completed | 按开跑前登记的标准判定修复有效：C 组 11/12，点数比简单截断少 32.7% |
 | [架构收敛路线](plans/active/HAO-ARCHITECTURE-ROADMAP.md) | active | 2026-11-28 冲刺完成项、未完成项和下一步 |
 | [可恢复 Harness 审计与升级](plans/active/PLAN-20261128-recoverable-harness.md) | active | 六个模块的代码审计、后续顺序与 P0 经验记忆验收 |
 | [完整说明（原 README）](guide.md) | legacy | 配置、全部命令和工具、各期功能与演进历程；首页 README 只放概览 |

@@ -21,12 +21,12 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 
 ## 项目概况
 
-- 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 和 `docs/UPSTREAM_ATTRIBUTION.md` 里的旧名是历史记录和对上游项目的致谢，不要改
+- 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 里的旧名是历史记录，不要改
 - Hao CLI 是用 Java 实现的终端编码 Agent，已进入维护期。保留现有能力，优先处理可复现的故障、回归和文档偏差。没有新的明确需求时，不按旧计划继续扩功能。
 - 启动画面显示的版本是 `v16.1.0`，Maven 打出的 jar 是 `haocli-1.0-SNAPSHOT.jar`，两者不一致是正常的
 - 产品功能：用户项目里的 `HAO.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆（本仓库自己的 `HAO.md` 只是导入本文件）
 - MCP：双协议（默认 2025-03-26，显式写 `protocolVersion: 2026-07-28` 才走新版，不协商、不降级）、OAuth 登录、MRTR（server 中途向用户要补充输入）的约束见 `docs/specs/mcp-*.md` 和 `docs/agents-reference.md`；不要实现旧的 sampling。进度写在 `docs/plans/active/PLAN-20261103-mcp-*.md`
-- 配套教程和面试文章以 `docs/articles/` 为准，改完用 `tools/sync-articles-to-javabetter.sh` 同步副本（取舍见 `docs/interview-upgrade-plan.md`）
+- 配套文章放在 `docs/articles/`，内容以当前源码为准
 
 ### 评测（Native AgentBench）
 
@@ -94,7 +94,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 - 短期上下文就是各个 Agent 实际发给模型的 `conversationHistory`，不要再额外维护一份消息副本
 - 会话记录（`~/.haocli/history/raw/`，由 `ConversationLedger` 写入）只追加、不改写，`/resume` 靠它还原 ReAct 对话（所以要写 `view_checkpoint`，见“最容易踩的坑”）
-- 上下文按五层管理：大结果落盘 → 模型按消息 ID 选择 Snip → 空闲超过 60 分钟清理旧的可恢复工具输出 → API 请求时读取压缩投影 → 生成摘要。投影不改会话视图或原始记录。摘要失败或 Token 未减少时保留现有视图。触发线见 `docs/architecture/CONTEXT-ENGINEERING.md`
+- 上下文按五层管理：大结果落盘 → 模型按消息 ID 选择 Snip → 空闲超过 60 分钟清理旧的可恢复工具输出 → API 请求时读取压缩投影 → 生成摘要。投影不改会话视图或原始记录，但清过哪些结果记在会话里、只增不减，触发时一次清到预算 60% 以下；不要改回“每次请求只留最近 N 个”（每次都会触发，刚读的代码两轮就被清掉，模型反复重读，前缀也一直在变）。摘要失败或 Token 未减少时保留现有视图。触发线见 `docs/architecture/CONTEXT-ENGINEERING.md`
 - 长期记忆默认只对当前项目生效（project），跨项目都适用的偏好才存成 global；只存长期不变的事实。用户明确要求保存时，先去重，再检查冲突（数字、版本号不同，或 Dice 相似度 ≥ 0.8 时不写入，由用户选 replace 或 force），模型不能替用户选；超过 30 天没核实的记忆标“可能已过时”
 - 长期记忆文件会被多个进程同时读写：修改必须通过 `withStorageLock`（加锁后重新读取 → 修改 → 整体写回），不要绕过它直接写文件
 - 自动提取记忆只能从用户原话里逐字摘取，最多 3 条、只存为 project 级、标“待核实”，重复或冲突的一律跳过；会话里读过网页、浏览器、MCP、curl 等外部内容后，暂停自动写入。`save_memory` 只在用户本轮明确要求“记住”时调用
@@ -106,7 +106,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 ### 工具执行
 
-- 模型回复因输出长度上限被截断（MAX_TOKENS）时，ReAct 内核不执行其中的工具调用（参数可能是半截 JSON），每个调用回一条“未执行、请缩短参数重试”的结果。Plan / Team 迁移到内核前还没有这层保护
+- 模型回复因输出长度上限被截断（MAX_TOKENS）时，ReAct 内核不执行其中的工具调用（参数可能是半截 JSON），每个调用回一条“未执行、请缩短参数重试”的结果；既没有正文也没有工具调用时返回 PARTIAL / `output_truncated`，不当成完成。Plan / Team 迁移到内核前还没有这层保护
 - 只有 `ToolRegistry.PARALLEL_SAFE_TOOLS` 里的只读工具可以并行（最多 4 个）；写文件、执行命令、MCP、`save_memory`、`revert_turn` 和不认识的工具都按原顺序一个一个执行。新增只读工具要加进这个名单。一批里有浏览器工具，整批串行。结果按原顺序返回
 - 工具执行前按 JSON Schema 校验参数（`ToolArgumentValidator`）：内置工具只拦结构问题（评测复算依赖这套语义），MCP 工具按 server 的原始 Schema 严格校验，不能用清洗后给模型看的那份
 - 工具选择提示：模型用 `execute_command` 单独跑 `cat` / `grep` / `find` / `ls` 这类简单读命令时，`ToolRoutingHook` 追加一条内部提示（`[HAOCLI_TOOL_ROUTING]`，每种专用工具一个会话只给一次），建议改用 `read_file` / `grep_code` / `glob_files` / `list_dir`；只提醒不拦截，带管道、重定向、拼接的命令不算；`-Dhaocli.tool.routing=off` 关闭

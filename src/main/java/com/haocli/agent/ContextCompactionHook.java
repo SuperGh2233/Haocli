@@ -13,6 +13,7 @@ import com.haocli.tool.ToolResultBoundary;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -37,6 +38,8 @@ final class ContextCompactionHook implements TurnHook {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int COLLAPSE_AT = 90;
     private static final int STRONG_COLLAPSE_AT = 95;
+    /** 触发后一次清到预算的这个比例以下，留出余量让后面的请求只在末尾追加。 */
+    private static final int COLLAPSE_TARGET = 60;
     private static final int MAX_SNIP_CANDIDATES = 12;
     private static final int KEEP_RECENT_RESULTS = 5;
     private static final int STRONG_KEEP_RECENT_RESULTS = 2;
@@ -50,6 +53,7 @@ final class ContextCompactionHook implements TurnHook {
     private int lastToolTokens;
     private int lastCollapseKeep = Integer.MAX_VALUE;
     private boolean forceCollapse;
+    private boolean collapseGrew;
 
     ContextCompactionHook(AutoCompactionManager.Layers layers, ToolRegistry registry) {
         this(layers, registry, System::currentTimeMillis);
@@ -102,26 +106,56 @@ final class ContextCompactionHook implements TurnHook {
                 }
             }
         }
-        if (projection.count() > 0) {
+        if (projection.count() > 0 && (collapseGrew || emergencyProjection)) {
             emit(context, emergencyProjection ? "emergency" : "context_collapse", 0, 0, projection.count(), false,
                     estimate(source) + lastToolTokens, estimate(projection.messages()) + lastToolTokens);
         }
         return offerSnip(context, request, source, projection.messages(), budget);
     }
 
+    /**
+     * 请求投影。缩短过的结果记在会话里，只增不减：没到 {@link #COLLAPSE_AT}% 时原样沿用，前缀不变；
+     * 到了就从最旧的结果起一次清到 {@link #COLLAPSE_TARGET}% 以下，至少保留最近
+     * {@link #KEEP_RECENT_RESULTS} 个，仍超过 {@link #STRONG_COLLAPSE_AT}% 才降到
+     * {@link #STRONG_KEEP_RECENT_RESULTS} 个。
+     *
+     * <p>不要改回“每次请求只保留最近 N 个”：原始历史一直在涨，那样每次都会触发，刚重读的文件两轮后
+     * 就被清掉，模型反复重读（2026-12-20 正式对照里 C 组多挂 3 题就是这个原因）。</p>
+     */
     private ContextPruning.Reduction collapse(List<LlmClient.Message> source, Context context,
                                                int budget, boolean forced) {
-        int tokens = estimate(source) + lastToolTokens;
         lastCollapseKeep = Integer.MAX_VALUE;
+        collapseGrew = false;
         var config = context.conversation().compaction().toolResultClearingConfig();
-        if (!layers.collapse() || !config.enabled()
-                || (!forced && tokens * 100L < (long) COLLAPSE_AT * budget)) {
+        if (!layers.collapse() || !config.enabled()) {
             return new ContextPruning.Reduction(source, 0);
         }
-        lastCollapseKeep = forced ? EMERGENCY_KEEP_RECENT_RESULTS
-                : tokens * 100L >= (long) STRONG_COLLAPSE_AT * budget
-                    ? STRONG_KEEP_RECENT_RESULTS : KEEP_RECENT_RESULTS;
-        return ContextPruning.clearResults(source, lastCollapseKeep, config.excludedTools());
+        Set<String> excluded = config.excludedTools();
+        List<String> ids = ContextPruning.clearableResultIds(source, excluded);
+        Set<String> collapsed = context.conversation().collapsedToolResults();
+        collapsed.retainAll(new HashSet<>(ids));
+        if (forced) {
+            lastCollapseKeep = EMERGENCY_KEEP_RECENT_RESULTS;
+            collapseGrew = collapsed.addAll(ids.subList(0, Math.max(0, ids.size() - lastCollapseKeep)));
+            return ContextPruning.clearResultIds(source, collapsed, excluded);
+        }
+        ContextPruning.Reduction projection = ContextPruning.clearResultIds(source, collapsed, excluded);
+        int tokens = estimate(projection.messages()) + lastToolTokens;
+        if (tokens * 100L < (long) COLLAPSE_AT * budget) {
+            return projection;
+        }
+        for (int keep : new int[] {KEEP_RECENT_RESULTS, STRONG_KEEP_RECENT_RESULTS}) {
+            List<String> pending = ids.stream().filter(id -> !collapsed.contains(id)).toList();
+            for (int i = 0; i < pending.size() - keep && tokens * 100L >= (long) COLLAPSE_TARGET * budget; i++) {
+                collapsed.add(pending.get(i));
+                collapseGrew = true;
+                projection = ContextPruning.clearResultIds(source, collapsed, excluded);
+                tokens = estimate(projection.messages()) + lastToolTokens;
+            }
+            lastCollapseKeep = keep;
+            if (tokens * 100L < (long) STRONG_COLLAPSE_AT * budget) break;
+        }
+        return projection;
     }
 
     private Request offerSnip(Context context, Request request, List<LlmClient.Message> source,

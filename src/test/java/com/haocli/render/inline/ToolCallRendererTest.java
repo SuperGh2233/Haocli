@@ -24,23 +24,23 @@ class ToolCallRendererTest {
     @Test
     void singleWebSearchCollapsedHeaderShowsQuery() {
         var grouped = ToolCallSummary.group(List.of(
-                tc("web_search", "{\"query\":\"沉默王二 程序员 博主\"}")));
+                tc("web_search", "{\"query\":\"Java 程序员 博客\"}")));
 
         String header = ToolCallRenderer.collapsedHeader(grouped);
 
         assertTrue(header.contains("WebSearch"), header);
-        assertTrue(header.contains("沉默王二 程序员 博主"), header);
+        assertTrue(header.contains("Java 程序员 博客"), header);
     }
 
     @Test
     void singleWebFetchCollapsedHeaderShowsUrl() {
         var grouped = ToolCallSummary.group(List.of(
-                tc("web_fetch", "{\"url\":\"https://www.itwanger.com/about\"}")));
+                tc("web_fetch", "{\"url\":\"https://www.example.com/about\"}")));
 
         String header = ToolCallRenderer.collapsedHeader(grouped);
 
         assertTrue(header.contains("WebFetch"), header);
-        assertTrue(header.contains("www.itwanger.com/about"), header);
+        assertTrue(header.contains("www.example.com/about"), header);
     }
 
     @Test

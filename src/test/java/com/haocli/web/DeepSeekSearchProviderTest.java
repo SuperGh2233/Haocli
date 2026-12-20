@@ -48,18 +48,18 @@ class DeepSeekSearchProviderTest {
         server.enqueue(new MockResponse().setBody("""
                 {"content":[
                   {"type":"text","text":"https://invented.example/answer","citations":[
-                    {"url":"https://paicoding.com/article/1","cited_text":"Java 教程"},
+                    {"url":"https://blog.example.com/article/1","cited_text":"Java 教程"},
                     {"url":"https://citation-only.example/","cited_text":"不可扩充来源"}
                   ]},
                   {"type":"web_search_tool_result","content":[
-                    {"type":"web_search_result","url":"https://paicoding.com/article/1","title":"技术派"},
+                    {"type":"web_search_result","url":"https://blog.example.com/article/1","title":"示例博客"},
                     {"type":"web_search_result","url":"https://example.com/","title":"无摘要来源"}
                   ]}
                 ]}
                 """));
         var results = provider().search("Java 教程", 5);
         assertEquals(2, results.size());
-        assertEquals(SearchResult.of(1, "技术派", "https://paicoding.com/article/1", "Java 教程"), results.get(0));
+        assertEquals(SearchResult.of(1, "示例博客", "https://blog.example.com/article/1", "Java 教程"), results.get(0));
         assertEquals("", results.get(1).snippet());
         var request = server.takeRequest(1, TimeUnit.SECONDS);
         assertNotNull(request);
