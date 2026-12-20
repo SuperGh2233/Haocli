@@ -41,6 +41,8 @@ def main(action):
     check(name in run.ORDER,'trial')
     if action=='start':
         run.trial(name,True,line=lines[name[:2]])
+    elif action=='recheck':
+        run.trial(name,True,line=lines[name[:2]],resume=True)
     elif action=='judge':
         run.judge(name)
     else:
