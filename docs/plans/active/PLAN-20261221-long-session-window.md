@@ -1,6 +1,6 @@
 # 长会话超窗口实验：同一会话连续修 12 个缺陷
 
-**2026-12-21 · 已登记，开跑前写定。** 来源：[修复后重跑](../../evals/results/2026-12-21-rerun/README.md) · [收尾计划](PLAN-20261220-haocli-closeout.md) · 代码在 `benchmarks/closeout/longsession/`
+**2026-12-21 · 已完成。按登记标准判定为“压缩体现价值”：C 通过 11/12，A 3/12（[结果](../../evals/results/2026-12-21-long-session/README.md)）。** 以下设计和判定标准为开跑前写定的原文。 来源：[修复后重跑](../../evals/results/2026-12-21-rerun/README.md) · [收尾计划](PLAN-20261220-haocli-closeout.md) · 代码在 `benchmarks/closeout/longsession/`
 
 ## 要回答的问题
 
@@ -33,4 +33,4 @@
 
 ## 交接
 
-下一步第一个动作：按 B、C、A 的顺序，依次运行 `chain.py W run ARM live`，每组跑完、核对补丁后再 `judge ARM`。
+本计划已完成。三组共 158.56 点，没有触及上限，没有其他客户端的请求混入。原始记录在 `benchmarks/closeout/artifacts/longsession-20261221`。A 组 4 次空回复的原因未查明，要查需要另行授权多跑几次。
