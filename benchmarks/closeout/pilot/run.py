@@ -63,6 +63,8 @@ def trial(name, live, *, line=None):
     prefix = '/private/tmp/haocli-formal.' if formal else '/private/tmp/haocli-pilot.'
     check(name in ORDER and str(W).startswith(prefix),'bad trial or working directory')
     key,arm=name.split('-')
+    # 新运行时改了 C 组的投影，上一轮离线重放的首次请求大小和初始可见性不再适用：只记录，不比对
+    free = formal and arm=='C' and os.environ.get('HAOCLI_CLOSEOUT_FREE_C')=='1'
     root=W/('live' if live else 'dry')
     root.mkdir(exist_ok=True)
     used=0
@@ -91,7 +93,7 @@ def trial(name, live, *, line=None):
     args=[str(BIN/'jdk/bin/java'),'-Dhaocli.llm.retry.max-attempts=1','-Dhaocli.llm.call.timeout.seconds=240',
           '-Dhaocli.context.budget.tokens=32000','-Dhaocli.tools.defer=off','-Dhaocli.memory.nested=false',
           '-Djava.net.preferIPv4Stack=true','-Djava.net.useSystemProxies=false','-cp',f'{BIN}/classes:{BIN}/hao.jar','com.haocli.agent.Formal' if formal else 'com.haocli.agent.Pilot',
-          arm,spec['allowed'],str(line) if formal else '265' if key=='P1' else '107','pilot' if live else 'dry',str(CAP-used),first['sent']]
+          arm,spec['allowed'],str(line) if formal else '265' if key=='P1' else '107','pilot' if live else 'dry',str(CAP-used),'-1' if free else first['sent']]
     if live:
         write_json(run/'prior.json',sorted(seen))
     code=sandbox(agent,live,args,run/'agent.log',920)
@@ -104,7 +106,7 @@ def trial(name, live, *, line=None):
     print(name,'agent',code,'requests',n,'tokens',tokens,'total',used+tokens,flush=True)
     check(code==0 and n and n==len(values('request')) and values('done')[0]['total']==tokens,'agent or usage incomplete')
     initial=values('visible')[0]['original'] if formal else values('request')[0]['originalReadVisible']
-    check(initial==(first['defectLine']=='True'),'visibility mismatch')
+    check(free or initial==(first['defectLine']=='True'),'visibility mismatch')
     check(tokens+used<=CAP,'total cap')
     if live:
         for _ in range(8):
