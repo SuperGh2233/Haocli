@@ -72,7 +72,7 @@ public class Pilot extends MagpieClient {
         if (stopped || attempts>=20 || total>=600000 || total>=budget) throw new IOException("Pilot stopped");
         List<Tool> defs=tools==null?List.of():tools;
         int size=OldestFirst.estimate(messages,defs);
-        if (attempts==0 && size!=firstEstimate) throw new IOException("Frozen first request mismatch: "+size+" vs "+firstEstimate);
+        if (attempts==0 && firstEstimate>=0 && size!=firstEstimate) throw new IOException("Frozen first request mismatch: "+size+" vs "+firstEstimate);
         boolean visible=messages.stream().filter(m -> "tool".equals(m.role()) && m.content()!=null)
                 .anyMatch(m -> m.content().contains(originalLine));
         boolean initial=messages.stream().anyMatch(m -> ("read"+((line-1)/60)).equals(m.toolCallId())

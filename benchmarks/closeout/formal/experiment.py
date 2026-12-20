@@ -25,6 +25,7 @@ def manifest():
            run.HERE/'OldestFirst.java',run.HERE/'pilot/run.py',run.HERE/'pilot/Pilot.java',
            run.HERE/'pilot/PilotRegistry.java',Path(__file__).resolve(),run.HERE/'formal/Formal.java']
     return dict(base=BASE,seed=20261220,order=run.ORDER,cap=run.CAP,model=run.MODEL,
+                freeC=os.environ.get('HAOCLI_CLOSEOUT_FREE_C')=='1',
                 runtime=digest((run.BIN/'hao.jar').read_bytes()),
                 files={p.name:digest(p.read_bytes()) for p in paths})
 
