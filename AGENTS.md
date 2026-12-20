@@ -21,12 +21,12 @@ AI 编码助手进入本仓库时先读这个文件。它是 Codex、Claude Code
 
 ## 项目概况
 
-- 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 和 `docs/UPSTREAM_ATTRIBUTION.md` 里的旧名是历史记录和对上游项目的致谢，不要改
+- 名字统一是 Hao CLI：包名 `com.haocli`、配置目录 `~/.haocli`、环境变量 `HAOCLI_*`、系统属性 `haocli.*`、项目记忆 `HAO.md`、jar `haocli-*.jar`（2026-11-27 全量改名，不兼容旧名字）。`docs/reviews/` 里的旧名是历史记录，不要改
 - Hao CLI 是用 Java 实现的终端编码 Agent，已进入维护期。保留现有能力，优先处理可复现的故障、回归和文档偏差。没有新的明确需求时，不按旧计划继续扩功能。
 - 启动画面显示的版本是 `v16.1.0`，Maven 打出的 jar 是 `haocli-1.0-SNAPSHOT.jar`，两者不一致是正常的
 - 产品功能：用户项目里的 `HAO.md` 是项目级记忆，启动时放进 system prompt，写团队共享、长期不变的规则；个人的、会变化的事实用 `/save` 存成长期记忆（本仓库自己的 `HAO.md` 只是导入本文件）
 - MCP：双协议（默认 2025-03-26，显式写 `protocolVersion: 2026-07-28` 才走新版，不协商、不降级）、OAuth 登录、MRTR（server 中途向用户要补充输入）的约束见 `docs/specs/mcp-*.md` 和 `docs/agents-reference.md`；不要实现旧的 sampling。进度写在 `docs/plans/active/PLAN-20261103-mcp-*.md`
-- 配套教程和面试文章以 `docs/articles/` 为准，改完用 `tools/sync-articles-to-javabetter.sh` 同步副本（取舍见 `docs/interview-upgrade-plan.md`）
+- 配套文章放在 `docs/articles/`，内容以当前源码为准
 
 ### 评测（Native AgentBench）
 

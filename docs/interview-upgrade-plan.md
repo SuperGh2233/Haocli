@@ -1,6 +1,6 @@
 # Hao CLI 面试题对齐升级计划
 
-来源：2026-10-09 面试文章《海康 Agent 面试 7 问》（toBeBetterJavaer `docs/src/sidebar/itwanger/ai/haikang-robot-agent-mianshi.md`）。文章按面试官期望的方案作答，下面是当前代码（HEAD `4ae374d`）和文章答案之间的差距，做完一项勾一项。路径相对 `src/main/java/com/haocli/`。
+来源：2026-10-09 一篇 Agent 面试题文章。文章按面试官期望的方案作答，下面是当前代码（HEAD `4ae374d`）和文章答案之间的差距，做完一项勾一项。路径相对 `src/main/java/com/haocli/`。
 
 ## P0：安全
 
@@ -67,7 +67,7 @@
 ## 同步修改
 
 - [x] 进程生命周期做完后更新 `AGENTS.md` 的“下一步”和“还没做到的”（都写着 server 断线恢复 / 自动重启没做）
-- MCP 改动按 `AGENTS.md` 的同步表一起改 HITL、AuditLog、提示词、文档、测试，以及 `docs/articles/haocli-interview-mcp.md`
+- MCP 改动按 `AGENTS.md` 的同步表一起改 HITL、AuditLog、提示词、文档、测试，以及受影响的 `docs/articles/` 文章
 
 ## 执行顺序
 
@@ -79,7 +79,7 @@
 ## 实测记录（2026-10-09，文章 04、05 题的数据来源）
 
 - 环境：Apple M3 Max，JDK 21.0.9，`-Xmx2g`，javaparser-core 3.28.0，配置和 `rag/JavaSourceParser.java:16-17` 相同（Java 17 语言级别）
-- 样本：本地 flexmark-java、PaiFlow、pmhub、ruoyi-ai、paicoding 五个项目，按 `CodeIndex` 的目录过滤规则取 `.java` 文件，共 5874 个文件、2061 万字符、58 万行；解析出 6297 个类、30809 个方法、189455 处方法调用，1 个文件解析失败
+- 样本：本地五个 Java 开源项目，按 `CodeIndex` 的目录过滤规则取 `.java` 文件，共 5874 个文件、2061 万字符、58 万行；解析出 6297 个类、30809 个方法、189455 处方法调用，1 个文件解析失败
 - 解析 + findAll 类/方法/方法调用：单线程首轮 5.5 秒，预热后约 4.6 秒；ThreadLocal 实例并行 2 线程 2.4–2.6 秒、4 线程 1.9–2.0 秒、8 线程 2.3–2.4 秒、16 线程约 3.0 秒（`-Xmx8g` 结果相同）
 - 单线程一轮分配约 4.8GB；整个测试 Young GC 70 次，累计约 0.1 秒，Old GC 0 次
 - Embedding：本地 Ollama `nomic-embed-text`，取 Hao CLI 源码里的 200 个真实方法体（平均 454 字符），逐条 `/api/embeddings` 平均 16.4ms/条；`/api/embed` 每批 10 条 8.1ms/条，每批 50 条 7.2ms/条。按 37106 个 chunk 估算，逐条约 10 分钟

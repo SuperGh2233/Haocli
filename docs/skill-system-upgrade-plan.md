@@ -175,7 +175,7 @@ scripts 继续走 `execute_command` 和既有 HITL，不注册成虚拟工具，
 ### S9 文档清理
 
 - `docs/phase-15-skill-system.md` 的 §3.5、§3.6、§4 文件清单中关于 `SkillContextBuffer`、下一轮注入、最多保留 3 个的描述，统一加已废弃标注，指向本文和 `cc864aa`。
-- `docs/articles/` 中介绍 Skill 加载机制的文章同步修正，改完按 `AGENTS.md` 用 `tools/sync-articles-to-javabetter.sh` 同步。
+- `docs/articles/` 中介绍 Skill 加载机制的文章同步修正。
 - `README.md` 中 Skill 相关说明按新行为更新。
 
 ## 6. 执行顺序
