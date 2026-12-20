@@ -770,7 +770,7 @@ if (stale) {
 
 `CodeSearchGoldenSetTest` 用固定的代码问题和搜索词检查，确认 `grep_code` 能在输出限制内定位到目标文件，接着用 `read_file` 读到预期代码。该测试固定使用 Java 扫描，`SearchToolsStatusTest` 另外检查搜索状态和 ripgrep 返回路径的处理。
 
-源码从 [GrepCodeTool](../src/main/java/com/haocli/tool/builtin/GrepCodeTool.java) 读起。早期语义检索的实现记录见 [第四期历史教程](articles/build-agent-p4-rag.md)。
+源码从 [GrepCodeTool](../src/main/java/com/haocli/tool/builtin/GrepCodeTool.java) 读起。
 
 ## 8. 多模型接入
 

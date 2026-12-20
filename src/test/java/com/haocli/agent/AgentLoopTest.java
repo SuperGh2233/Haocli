@@ -231,6 +231,22 @@ class AgentLoopTest {
     }
 
     @Test
+    void truncatedReplyWithNeitherAnswerNorToolCallIsPartial(@TempDir Path projectDir) {
+        ScriptedLlmClient llm = ScriptedLlmClient.ofSteps(truncated(answer("")));
+        Fixture f = fixture(llm, projectDir, "修复窄屏显示");
+
+        AgentLoop.Result result = f.loop().run(f.turn());
+
+        assertEquals(AgentLoop.Status.PARTIAL, result.status());
+        assertEquals("output_truncated", result.reason());
+        assertTrue(result.answer().contains(AgentLoop.EMPTY_TRUNCATED_REPLY), result.answer());
+        assertEquals(1, llm.requests().size());
+        LlmClient.Message last = f.conversation().messages().get(f.conversation().messages().size() - 1);
+        assertEquals("assistant", last.role());
+        assertFalse(last.content().isBlank(), "对话里不能留下空的助手消息");
+    }
+
+    @Test
     void streamedAnswerSendsTrailingNoticeSeparately(@TempDir Path projectDir) {
         ScriptedLlmClient llm = ScriptedLlmClient.ofSteps(truncated(answer("第一部分……")));
         Fixture f = fixture(llm, projectDir, "写一篇长文");

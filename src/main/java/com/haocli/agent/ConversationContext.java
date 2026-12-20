@@ -8,8 +8,10 @@ import com.haocli.memory.TokenBudget;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongSupplier;
 
 /**
@@ -27,6 +29,11 @@ final class ConversationContext {
     private final AutoCompactionManager compaction;
     private final LongSupplier extraRequestTokens;
     private long lastModelRequestMillis;
+    /**
+     * Context Collapse 已决定在请求里缩短的工具结果（调用 ID）。只增不减，跨轮次保留：
+     * 两次扩大之间请求只在末尾追加，前缀不变，提示缓存才能命中；每轮重新挑选会让前缀反复变化。
+     */
+    private final Set<String> collapsedToolResults = new LinkedHashSet<>();
     private ConversationLedger ledger = ConversationLedger.disabled();
 
     /**
@@ -91,6 +98,7 @@ final class ConversationContext {
 
     void clearHistory(String source) {
         lastModelRequestMillis = 0L;
+        collapsedToolResults.clear();
         compaction.clear(messages);
         int retained = Math.min(1, messages.size());
         ledger.appendEvent(ConversationLedger.HISTORY_CLEAR_EVENT, mode, actor, source,
@@ -101,6 +109,7 @@ final class ConversationContext {
     void restoreHistory(LlmClient.Message systemMessage, List<LlmClient.Message> history,
                         String fromSessionId, long lastRequestMillis) {
         lastModelRequestMillis = lastRequestMillis;
+        collapsedToolResults.clear();
         List<LlmClient.Message> restored = history == null ? List.of() : history.stream()
                 .filter(message -> message != null && !"system".equals(message.role()))
                 .toList();
@@ -110,6 +119,11 @@ final class ConversationContext {
         messages.addAll(restored);
         recordViewCheckpoint("resume", Map.of("resumedFrom", fromSessionId == null ? "" : fromSessionId,
                 "lastModelRequestMillis", lastModelRequestMillis));
+    }
+
+    /** 可修改的集合，只由 {@link ContextCompactionHook} 使用。 */
+    Set<String> collapsedToolResults() {
+        return collapsedToolResults;
     }
 
     long lastModelRequestMillis() {

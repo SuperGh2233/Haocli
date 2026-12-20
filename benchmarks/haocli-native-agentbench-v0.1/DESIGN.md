@@ -37,8 +37,7 @@
 
 ## 外部 benchmark 的方法启发
 
-设计输入原文位于 Hao CLI 仓库根目录的同级知识库
-`../toBeBetterJavaer/docs/src/ai/video/what-benchmarks-test.md`；本次读取快照的
+设计输入是一篇介绍常见评测方法的文章，本次读取快照的
 SHA-256 为 `c5dd0e64d83c3922f0dd0dc5d04e07d9b2f2af42a0d099485e523249021f4777`。
 该文将常见评测方法分为代码、Agent 工具和推理能力。本套件只借鉴其任务设计思路，
 不复制公开题，也不等同于这些榜单；后续若原文变化，必须先重新审计映射再更新本设计：

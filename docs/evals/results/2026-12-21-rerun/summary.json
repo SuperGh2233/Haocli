@@ -1,0 +1,194 @@
+{
+  "base": "841d3c284f75a9e0098aae6f676317eb8aad1121",
+  "model": "workbuddy/deepseek-v4.1-flash",
+  "order": [
+    "01-A",
+    "01-C",
+    "01-B",
+    "07-B",
+    "07-C",
+    "07-A",
+    "06-A",
+    "06-B",
+    "06-C",
+    "12-C",
+    "12-A",
+    "12-B",
+    "03-A",
+    "03-C",
+    "03-B",
+    "08-B",
+    "08-A",
+    "08-C",
+    "04-C",
+    "04-B",
+    "04-A",
+    "05-C",
+    "05-A",
+    "05-B",
+    "11-B",
+    "11-A",
+    "11-C",
+    "09-C",
+    "09-B",
+    "09-A",
+    "02-A",
+    "02-B",
+    "02-C",
+    "10-B",
+    "10-C",
+    "10-A"
+  ],
+  "cap": 10000000,
+  "arms": {
+    "A": {
+      "trials": 12,
+      "passed": 10,
+      "constraints": 22,
+      "requests": 100,
+      "input": 2764462,
+      "cached": 2443900,
+      "uncached": 320562,
+      "output": 62804,
+      "total": 2827266,
+      "hitRate": 0.884,
+      "perSuccess": 282727,
+      "credits": "22.51",
+      "partial": 2,
+      "outputCap": 1
+    },
+    "B": {
+      "trials": 12,
+      "passed": 11,
+      "constraints": 23,
+      "requests": 127,
+      "input": 2337858,
+      "cached": 941568,
+      "uncached": 1396290,
+      "output": 66444,
+      "total": 2404302,
+      "hitRate": 0.4027,
+      "perSuccess": 218573,
+      "credits": "60.97",
+      "partial": 1,
+      "outputCap": 1
+    },
+    "C": {
+      "trials": 12,
+      "passed": 11,
+      "constraints": 23,
+      "requests": 152,
+      "input": 2397695,
+      "cached": 1634944,
+      "uncached": 762751,
+      "output": 84169,
+      "total": 2481864,
+      "hitRate": 0.6819,
+      "perSuccess": 225624,
+      "credits": "41.08",
+      "partial": 3,
+      "outputCap": 1
+    }
+  },
+  "pairs": {
+    "C-B": {
+      "outcome": {
+        "both": 11,
+        "C": 0,
+        "B": 0,
+        "neither": 1
+      },
+      "passDiff": 0.0,
+      "tokenSavingPerSuccess": -0.0323,
+      "passDiffCI": [
+        0.0,
+        0.0
+      ],
+      "savingCI": [
+        -0.4168,
+        0.2485
+      ],
+      "savingUndefinedDraws": 0,
+      "leaveOneOutSaving": [
+        0.0361,
+        -0.007,
+        -0.0681,
+        0.0509,
+        -0.1256,
+        -0.0044,
+        -0.09,
+        -0.0699,
+        -0.0428,
+        0.04,
+        -0.0411,
+        -0.0799
+      ]
+    },
+    "C-A": {
+      "outcome": {
+        "both": 10,
+        "C": 1,
+        "A": 0,
+        "neither": 1
+      },
+      "passDiff": 0.0833,
+      "tokenSavingPerSuccess": 0.202,
+      "passDiffCI": [
+        0.0,
+        0.25
+      ],
+      "savingCI": [
+        -0.2016,
+        0.4784
+      ],
+      "savingUndefinedDraws": 0,
+      "leaveOneOutSaving": [
+        0.2729,
+        0.2115,
+        0.2026,
+        0.2787,
+        0.1717,
+        0.2206,
+        0.1916,
+        0.1999,
+        0.2079,
+        0.0383,
+        0.2037,
+        0.1998
+      ]
+    },
+    "B-A": {
+      "outcome": {
+        "both": 10,
+        "B": 1,
+        "A": 0,
+        "neither": 1
+      },
+      "passDiff": 0.0833,
+      "tokenSavingPerSuccess": 0.2269,
+      "passDiffCI": [
+        0.0,
+        0.25
+      ],
+      "savingCI": [
+        -0.0888,
+        0.5477
+      ],
+      "savingUndefinedDraws": 0,
+      "leaveOneOutSaving": [
+        0.2457,
+        0.217,
+        0.2534,
+        0.24,
+        0.2641,
+        0.224,
+        0.2584,
+        0.2522,
+        0.2404,
+        -0.0017,
+        0.2352,
+        0.259
+      ]
+    }
+  }
+}
