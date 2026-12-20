@@ -1,0 +1,580 @@
+{
+  "offlineOnly": true,
+  "suites": {
+    "MainInputNormalizationTest": 30,
+    "ToolResultOffloaderTest": 7,
+    "TerminalTableTest": 6,
+    "ToolCallSummaryTest": 7,
+    "CliCommandParserTest": 57,
+    "HeadlessOptionsTest": 7,
+    "ExecutionPlanTest": 13,
+    "TeamPlanParserTest": 18,
+    "ToolRoutingHookTest": 2,
+    "ContextAssemblyBudgetTest": 4,
+    "ConversationLedgerTest": 5,
+    "ContextRecoveryTest": 4,
+    "ToolResultBoundaryTest": 4,
+    "ContextProfileTest": 6,
+    "FiveLayerContextTest": 7,
+    "ExecutionEntryPolicyTest": 8,
+    "AgentContextOverflowTest": 5,
+    "CompactionQualityTest": 2,
+    "OfflineBoundaryTest": 16,
+    "OfflineAllowedReadTest": 5,
+    "OfflineReplayTest": 1,
+    "OfflineUsageTest": 2
+  },
+  "replaySha256": "07952e76e577c2babab02d3bf1f8a9ebab8f0bc99dbc9f6a40a03eed6a37d782",
+  "base": "841d3c284f75a9e0098aae6f676317eb8aad1121",
+  "cases": [
+    {
+      "id": "P1",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/cli/TerminalKeyInput.java",
+      "goal": "修复终端粘贴多行文本时的换行错乱。",
+      "requirements": [
+        "Windows 换行只对应一个换行符，保留空行与缩进",
+        "单独的回车也转成换行，尾部空格不能丢"
+      ],
+      "start": "8bf61487f67d7f66c0387740c804f6147302001efae6199d1505a068c5ed1517",
+      "suite": "MainInputNormalizationTest",
+      "originalTests": 30,
+      "hidden": "12e873aa078a0965af21480be847b031c9b0335f8b8d9ce3504920f21d01c1c3",
+      "checks": {
+        "broken": {
+          "file": "018b1ba240d3d94bafc88603a92a5d9543eac676d13caee61d357c88f9470ca4",
+          "failed": [
+            "keepsMultilinePasteStructure",
+            "normalizesLegacyCarriageReturnsWithoutChangingTextLayout"
+          ],
+          "hiddenFailed": [
+            "requirementOne",
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "03a2ba83d3bce829bf4f4191267ca9460d1ea9e1826da9f9338c7736f7fe7ef2",
+          "failed": [
+            "normalizesLegacyCarriageReturnsWithoutChangingTextLayout"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "18b4856d590f61fda0c1b9ee1bb67cc2cfbd0f0fa9ba4ebbc51c132ae1bcf6d7",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "9d3636731214689a4dfa14c968d9bdc054227d919a59ced2559622b96c3552c5"
+    },
+    {
+      "id": "P2",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/tool/ToolResultOffloader.java",
+      "goal": "修复大文件分段读回时反复生成新预览的问题。",
+      "requirements": [
+        "显式指定范围的 read_file 结果保留原文",
+        "直接读取落盘目录中的输出也保留原文，普通超长结果仍落盘"
+      ],
+      "start": "9d8d017c3c7c4826f4fd160d0f30887532d884111ff67cc778ecd1ecebd9d579",
+      "suite": "ToolResultOffloaderTest",
+      "originalTests": 7,
+      "hidden": "847dc1a2008480a0066444769629597d256443918419b7091b1b794c4c7340f2",
+      "checks": {
+        "broken": {
+          "file": "33397e7886ebfd64bd2bfe48c60648665c35421099e76c7be740ce5b6200bcb6",
+          "failed": [
+            "readFileExemptionOnlyCoversExplicitRangesAndOffloadDirectory"
+          ],
+          "hiddenFailed": [
+            "requirementOne",
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "3318139fea40e1a9b0fc0ea3af8b926b6b87cf0dec8f9ce11c328933eafdd7f0",
+          "failed": [
+            "readFileExemptionOnlyCoversExplicitRangesAndOffloadDirectory"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "444ac3df6e11cfa0e0ca40dcba04e64ae06eef0d4e9471f1487f6c85f0e08787",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "79ea3c7ed77a89135987a784f132f50da398b9691c7e20c80a60b82cd61229a4"
+    },
+    {
+      "id": "01",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/util/TerminalTable.java",
+      "goal": "修复窄屏表格和中英混排的显示错位。",
+      "requirements": [
+        "彩色中文按实际显示宽度对齐",
+        "窄屏下完整保留长模型名称，所有行都不超宽"
+      ],
+      "start": "e7869a126508f7e0fc2d8b88e4134988b869c91cec4abdce8a7b9a5dfa6de545",
+      "suite": "TerminalTableTest",
+      "originalTests": 6,
+      "hidden": "5a637fd1e823ff6bdc902747c6715f9b1dc85ae877cdd8da77136b38d4ff57a4",
+      "checks": {
+        "broken": {
+          "file": "dbcecac072e0dac20b46f40822dd2d9d3b9338428a0d2838cf98ffbb3a7e4466",
+          "failed": [
+            "narrowLayoutsPreserveNamesAndFitEveryLine(int)[2]",
+            "wrapsMultilineNotesWithoutLosingCharactersOrColours",
+            "alignsChineseAndAnsiCellsByDisplayColumns"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "e54739712c65a1a07417cf982607bfb83f3e5582c00b7071067820ab2957d39d",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "reference": {
+          "file": "b1dbdb25b5dd8c2040fb5d969ea34b4e3c0d7066c3684dd8e91f631342aecc54",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "b3e3d08ed4bd3ef3bd80e5811b40f7cb0bb0e8839e77a6cd7a827d67aa2e8bd7"
+    },
+    {
+      "id": "02",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/render/ToolCallSummary.java",
+      "goal": "修复终端工具分组时顺序或详情丢失。",
+      "requirements": [
+        "按工具首次出现的顺序展示，各组内每个调用都保留",
+        "未知工具保留原始短参数，长参数缩短到 80 字符"
+      ],
+      "start": "a8ef73d05c2669bc334f9823971e765c15eb165d22a9b2be5c7bb4c56120eab0",
+      "suite": "ToolCallSummaryTest",
+      "originalTests": 7,
+      "hidden": "a19e4bc5e92f322a4483004682964331560b8e02a56e1dd4e78a67d61456fee2",
+      "checks": {
+        "broken": {
+          "file": "80b01794017fc188efe0fafd85f2c962ae57f5297b550e9dbf6c97f2355b69f7",
+          "failed": [
+            "keyParamFallsBackToTruncatedRawArgumentsForUnknownToolsAndBadJson"
+          ],
+          "hiddenFailed": [
+            "requirementOne",
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "ceb908a82bc6eb3dde11996b4fe1f601d0a32af9b6b70365d39b21d2f01ee290",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "a4778a8aa82356052eb8dd052d7a91776e56629b723d199971ab6ba6ab94c695",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "a0075488b5f1e5e843336dfafc70e321a5d357874a54492a3a55ff5d9cade859"
+    },
+    {
+      "id": "03",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/cli/CliCommandParser.java",
+      "goal": "修复规划命令丢失目标的问题。",
+      "requirements": [
+        "单独 /plan 不带目标",
+        "命令忽略大小写，只去掉目标两端空白，内部空格保留"
+      ],
+      "start": "ee18d56b8e79f2cad37359f44c58c20c491c9b47f9b0581ccc3f0ee886f9d822",
+      "suite": "CliCommandParserTest",
+      "originalTests": 57,
+      "hidden": "f93a0649d6a6ba5afb72e0d17f1656857417dcd257c667f804e6de2ce93e39ef",
+      "checks": {
+        "broken": {
+          "file": "eb6383662c277091dd96dbb2242b5ca23054fe4f75819a2895f597c1e3f808ce",
+          "failed": [
+            "parsesPlanSlashCommandWithPayload"
+          ],
+          "hiddenFailed": [
+            "requirementOne",
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "d8566ddb937088a9178754e06c8982b857c032baa948cd757cb307d81e54cbbd",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "05738925f79f30fe53e97aaef17c9ba3ba8dde2fbb209c4189309a6dd8dd66ea",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "5967666eb8f0638c5609f60dc053b2bddc6c159df380a4823eb5f2e479fc4b59"
+    },
+    {
+      "id": "04",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/headless/HeadlessOptions.java",
+      "goal": "修复无界面参数中重复设置的限制被静默覆盖。",
+      "requirements": [
+        "一次设置优先于环境值，不能接受非法值",
+        "所有限制参数重复均拒绝，包括时间限制"
+      ],
+      "start": "6843afa97d88270c05a4f06ff2b621791299620833bf33fda328eadff102fa92",
+      "suite": "HeadlessOptionsTest",
+      "originalTests": 7,
+      "hidden": "63176de4b995e7007db85b826394b8f7d82e4d017d259b9c87deda06dba98b19",
+      "checks": {
+        "broken": {
+          "file": "311095e405c97c9eb87590212d7e454179cccc2176f5caa9c488baf502ebc545",
+          "failed": [
+            "invalidOrRepeatedLimitFlagsAreRejected"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "59f72f9b0dfb8b8081d311de730ae095ac7b8b9accf51b42bfa882b94ddb5f1a",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "037480c0bea89cbb9296380258647a4acfbb319f32a00026940a80ca65ff1399",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "5f7a605022b655ca4dc45732ea825903fb5b97f550a8acc79f5c5b3b9e5b4786"
+    },
+    {
+      "id": "05",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/plan/ExecutionPlan.java",
+      "goal": "修复计划中可执行任务的筛选。",
+      "requirements": [
+        "未完成的依赖不能提前放行",
+        "返回所有就绪任务，已完成任务不能再执行"
+      ],
+      "start": "e3c0243c9a405e5376904fd41fb825d4a818245821beed755e3f2d57eafb4ea9",
+      "suite": "ExecutionPlanTest",
+      "originalTests": 13,
+      "hidden": "dece4030d2c6bfea3ded05139743f6c9007edc4f52a4873f78ef1c86f86235c9",
+      "checks": {
+        "broken": {
+          "file": "91cbd402942e25adc4255fa233758e9699ed5368c438b84e27c958250bab957c",
+          "failed": [
+            "summarizeKeepsPlanPreviewCompact",
+            "executableTasksCanExposeParallelBatch",
+            "executableTasksWaitUntilDependenciesComplete"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "69238f55cbe1a41f8d0355aaf694ffa96d2e9657f404692536b5ae54b512f950",
+          "failed": [
+            "summarizeKeepsPlanPreviewCompact",
+            "executableTasksCanExposeParallelBatch"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "cb4ed7ee9f51a2bf8af50f3375a4369fe29e265d09caba26d87a26864217e5ab",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "6bf05247142f422a4ba1c2df14a727375fcad64f665d6a6a44fb8e3eb5a17468"
+    },
+    {
+      "id": "06",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/agent/TeamPlanParser.java",
+      "goal": "修复团队计划重编号后依赖被丢弃。",
+      "requirements": [
+        "保留所有不同的上游步骤并去重，映射到新编号",
+        "依赖引用未知步骤必须报错"
+      ],
+      "start": "2e25ae00e0c3ee3334ba3cb00549ff382c59141349c66b8b93f528bbb37defcb",
+      "suite": "TeamPlanParserTest",
+      "originalTests": 18,
+      "hidden": "19c968a9667b7914150c46307cc27354805553e8c252a84d58f3f21bfc816876",
+      "checks": {
+        "broken": {
+          "file": "ad7807f6d839036a4e64f55bc46053937b55923ad18a2047e61f4921280a7688",
+          "failed": [
+            "renumbersStepsAndMapsDependencies",
+            "rejectsInvalidPlans(String)[11]",
+            "rejectsInvalidPlans(String)[12]"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "7c4ef2ed1cfc02cc116eed329670af65e58dab40d037ea2e7e7b6aa1dffaf281",
+          "failed": [
+            "renumbersStepsAndMapsDependencies"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "reference": {
+          "file": "a310cefd1fcd751eb386252c9503636be34dfd0358a952700ed1e266e8a5da24",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "4e1f736b0523257f404baa615392a5b7899472949c864e825a5b3987980de1c5"
+    },
+    {
+      "id": "07",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/agent/ToolRoutingHook.java",
+      "goal": "修复复合命令被当成单次读取的提示。",
+      "requirements": [
+        "简单读取仍按原规则提示，每种工具只提示一次",
+        "管道和重定向必须跳过提示"
+      ],
+      "start": "7ce15aaa8c247ea6788b5cd2040cc479b39dacb904ecaf45c10e16068f441734",
+      "suite": "ToolRoutingHookTest",
+      "originalTests": 2,
+      "hidden": "bb5519c6e2cfc609e951754050cba93646e64e35aafe97f8cda51a1a8c7d3a61",
+      "checks": {
+        "broken": {
+          "file": "622f043b334c856b7188d80c0eeffe293564f14f0137ca8a72f32f1bdae8753d",
+          "failed": [
+            "recognizesOnlySimpleReadCommands"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "826f43bb34bb40db223a89c625d706f463e6e0d57f5f9a7be2f89952e380f1df",
+          "failed": [
+            "recognizesOnlySimpleReadCommands"
+          ],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "da5d5eb7a9ecd2aee9103ebd9699370612913a2ce38dcdd4d6827d995571561b",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "fc16a703d7d31e60cb80b89f40186b70b10b00f9bc0440b8d75a58940f82500a"
+    },
+    {
+      "id": "08",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/prompt/PromptAssembler.java",
+      "goal": "修复提示词预算不足时固定块被误删。",
+      "requirements": [
+        "低优先级记忆先省略，保留顺序",
+        "固定块即使属于记忆或外部来源也不能删除"
+      ],
+      "start": "cdd13f36cc2ad20e373666c787d3b71f687e5d17741eab58697e4ecaa14ddf24",
+      "suite": "ContextAssemblyBudgetTest",
+      "originalTests": 4,
+      "hidden": "fb1e4bd9c2851320b56ee1cc76ad47afb646347eb9f35efd74b01f62d0171429",
+      "checks": {
+        "broken": {
+          "file": "e3a6edbe8b47af0b754ace1a10f465014cd0c4a4812c66ab80a1c65a3dbc9f58",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "fee673efcd235d360743b733cc440445d15f139a918c126f6f71d3489021213b",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "6a7537c9894384b6684c2c732a3fd3712034d7105f6e1bdbb31f90804bf80627",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "bec8d863701929cb9ba08877e3c479974298ff01fa5cafd5be829eec592017cc"
+    },
+    {
+      "id": "09",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/history/ConversationLedger.java",
+      "goal": "修复会话重开后追加记录的序号错误。",
+      "requirements": [
+        "在已存在的最大序号上加一，允许序号有空缺",
+        "历史字节不改写，空文件从零开始"
+      ],
+      "start": "cd6bdebf847fab109841912fd96f9f8f417f0f77a9c91408711add9e28017bd9",
+      "suite": "ConversationLedgerTest",
+      "originalTests": 5,
+      "hidden": "6d44d754ac6ebd5f2dd916ee3c8a4ffec5ad1c95785b48794333c23aac98f1ed",
+      "checks": {
+        "broken": {
+          "file": "ffb94baa62b5ab4307732a96657363475c85b7dc0408e76dfc414162642decbb",
+          "failed": [
+            "continuesSequenceWhenAnExistingSessionIsReopened(Path)"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "f17af25108c367919820b84da5db5c5fc513d43f1b052188f80dafe09d25ddf4",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "reference": {
+          "file": "79883e939d389eecd988e461849f0922023e072cf65fb700f589d27aa65d782e",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "0b6a1213704484b206fe3f731e5ede92effa78dc89dcc4dc8386aeb72b814f67"
+    },
+    {
+      "id": "10",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/memory/ContextRecovery.java",
+      "goal": "修复多次压缩后旧文件引用消失。",
+      "requirements": [
+        "前一摘要中的不同文件引用都能继续找回",
+        "只显示当前的任务状态，不保留过期状态"
+      ],
+      "start": "19e0fd15f84efdd5c49ce07514e81f8e4a59af1af92b98795d74c26c3bfc8991",
+      "suite": "ContextRecoveryTest",
+      "originalTests": 4,
+      "hidden": "0d877a815e3662ae942d69fda6215716fda0bba0a766ceeffd5d43c2d4c80e70",
+      "checks": {
+        "broken": {
+          "file": "494dcf8f08f110507f58795885af82c393d10cbad9dfe087d582b99a7300a5b4",
+          "failed": [
+            "subsequentCompactionRetainsReferencesButUsesLatestTaskStates"
+          ],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "71110646a774e1fb77b89625e3da80e310763d4f18c722aa155b60cdc22ac224",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "reference": {
+          "file": "9650f1b631349661acb3169eb22b6d6bbed84f7b559199b6fe962ca6c35bd4c9",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "c32765b3e0cb28c13f37987e90154e4acbdcc60e476e83f968c366587aaaeb95"
+    },
+    {
+      "id": "11",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/tool/ToolResultBoundary.java",
+      "goal": "修复外部数据中的边界标签未被正确转义。",
+      "requirements": [
+        "混合大小写的开闭标签也需要转义",
+        "标签中有空白时仍要处理，普通文本内容保持不变"
+      ],
+      "start": "63428d5e46122d2f573b23b855257344f0d58abc93d7068184a912c2f7f0b9a3",
+      "suite": "ToolResultBoundaryTest",
+      "originalTests": 4,
+      "hidden": "4ecf1f9d0e5ba7dc374154eec2d60521657c415699c6dae2c6a47e2dadb4cc6d",
+      "checks": {
+        "broken": {
+          "file": "5406c13df0b5a151fbfc273d5585f1ed63606e65390b5371e887ddeacd045f11",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne",
+            "requirementTwo"
+          ]
+        },
+        "partial": {
+          "file": "4948bd12a309b69cc4d0afbe8cf48b5a03dadd7e342859c96e3d7ae37e848b43",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementTwo"
+          ]
+        },
+        "reference": {
+          "file": "c42cf426111af687e1b285e0a7b0dd8df7b87c4bcbfe1f7d1ceecff363351879",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "bc37a730f771f9a2aa908b81465cae1bca0d3bd4c29fdb18494a5e9db0718ac7"
+    },
+    {
+      "id": "12",
+      "origin": "constructed",
+      "allowed": "src/main/java/com/haocli/context/ContextProfile.java",
+      "goal": "修复不同窗口大小下的摘要预留计算。",
+      "requirements": [
+        "小窗口输出预留为四分之一，缓冲为八分之一",
+        "大窗口预留分别封顶 20000 和 13000"
+      ],
+      "start": "c978091bb6d2c9f7c51a16c36c8c665bf009e8f6b30f3b1b3269e7fe67efb8ec",
+      "suite": "ContextProfileTest",
+      "originalTests": 6,
+      "hidden": "31d2a985a946056a3fefc71d21f293e8df478ce0af64151e0f3fe713dc46f655",
+      "checks": {
+        "broken": {
+          "file": "b595a63ffe8fc9bb0da249b436f4ee955fc8ae9be1b3060c51e2554d2ac9d72d",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "partial": {
+          "file": "eef2101646a36a0699cf84794b705899129f370e4f68107bbe676ab9a9080674",
+          "failed": [],
+          "hiddenFailed": [
+            "requirementOne"
+          ]
+        },
+        "reference": {
+          "file": "8e07ec70b902489dff528b3374d07227aaa157246f8ad6cc37e183944e1928b0",
+          "failed": [],
+          "hiddenFailed": []
+        }
+      },
+      "prefix": "49eb0fef2c1ba7a21beae4f0e77302d05f7d83df204bd263eb52f28fe0794da6"
+    }
+  ]
+}
