@@ -48,6 +48,8 @@ final class AgentLoop {
     static final String TRUNCATED_TOOL_CALL_RESULT =
             "工具未执行：这次回复达到了模型输出长度上限，工具调用的参数被截断（可能是不完整的 JSON）。"
                     + "请缩短参数后重新调用，比如把大文件拆成几次写入，或先写骨架再用 edit_file 补充。";
+    /** 输出额度全被思考用掉、既没有正文也没有工具调用时的说明。 */
+    static final String EMPTY_TRUNCATED_REPLY = "模型输出达到长度上限，没有给出回答或工具调用";
     /** 最终回复被长度截断时给用户的提示。 */
     static final String TRUNCATED_ANSWER_NOTICE =
             "  ⚠ 回答达到了模型输出长度上限，后面的内容被截断；可以让它“继续”";
@@ -341,6 +343,22 @@ final class AgentLoop {
                     }
                     turn.checkpoints().afterTools().run();
                     continue;
+                }
+
+                if (reply.stopReason() == StopReason.MAX_TOKENS
+                        && (response.content() == null || response.content().isBlank())) {
+                    // 当成完成会交出空答案，掩盖任务其实没做完（正式对照 01 题出现过两次）。记成部分完成。
+                    appendReasoning(reasoningTranscript, response.reasoningContent());
+                    String partial = formatPartialResult(EMPTY_TRUNCATED_REPLY, null);
+                    conversation.appendWithFullRecord(LlmClient.Message.assistant(partial),
+                            LlmClient.Message.assistant(response.reasoningContent(), partial), "llm_response");
+                    host.recordTokenUsage(budget);
+                    notice(turn, AnsiStyle.subtle("  ⚠ " + EMPTY_TRUNCATED_REPLY));
+                    if (turn.steering() != null) turn.steering().completeTurn();
+                    String text = host.answerStreamed()
+                            ? (host.returnFinalResponseWhenStreamed() ? partial : "")
+                            : host.formatAnswer(reasoningTranscript.toString(), partial);
+                    return new Result(Status.PARTIAL, text, partial, "output_truncated");
                 }
 
                 // 没有工具调用：这是最终回复。

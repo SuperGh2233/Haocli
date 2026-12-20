@@ -147,27 +147,73 @@ class FiveLayerContextTest {
     }
 
     @Test
-    void collapseEscalatesAtNinetyFivePercentWithoutChangingTheHistory() throws Exception {
+    void collapseClearsOldestResultsOnceAndLaterRequestsOnlyAppend() throws Exception {
         var conversation = conversation(ScriptedLlmClient.of());
         for (int i = 0; i < 10; i++) appendBatch(conversation, "read_file", i, 4_000);
         appendBatch(conversation, "task_status", 10, 1_000);
         var original = List.copyOf(conversation.messages());
         var ledger = ConversationLedger.open(directory, "projection");
         conversation.attachLedger(ledger);
-        var hook = new ContextCompactionHook(new AutoCompactionManager.Layers(false, false, true, false), registry());
+        var layers = new AutoCompactionManager.Layers(false, false, true, false);
         int tokens = TokenBudget.estimateMessagesTokens(original);
-        var below = hook.prepareRequest(request(conversation), context(conversation, (int) Math.ceil(tokens / 0.89)));
+        var below = new ContextCompactionHook(layers, registry())
+                .prepareRequest(request(conversation), context(conversation, (int) Math.ceil(tokens / 0.89)));
         assertEquals(original, below.messages());
-        var moderate = hook.prepareRequest(request(conversation), context(conversation, (int) (tokens / 0.92)));
-        var strong = hook.prepareRequest(request(conversation), context(conversation, (int) (tokens / 0.96)));
+        assertTrue(conversation.collapsedToolResults().isEmpty());
 
-        assertEquals(5, cleared(moderate.messages()));
-        assertEquals(8, cleared(strong.messages()));
-        assertEquals(result(original, 10), result(strong.messages(), 10));
-        assertToolCallsPaired(strong.messages());
-        assertEquals(original, conversation.messages());
+        int budget = (int) (tokens / 0.92);
+        var events = new AtomicInteger();
+        var first = new ContextCompactionHook(layers, registry())
+                .prepareRequest(request(conversation), context(conversation, budget, events));
+        assertTrue(TokenBudget.estimateMessagesTokens(first.messages()) * 100L < 60L * budget);
+        assertTrue(cleared(first.messages()) >= 1 && cleared(first.messages()) <= 5);
+        for (int i = 5; i <= 10; i++) assertEquals(result(original, i), result(first.messages(), i));
+        assertEquals(1, events.get());
+
+        // 每轮都会新建 hook；重读的结果只在末尾追加，清过的集合不变，前缀逐字相同。
+        List<Message> previous = first.messages();
+        for (int i = 11; i < 14; i++) {
+            appendBatch(conversation, "read_file", i, 1_000);
+            var next = new ContextCompactionHook(layers, registry())
+                    .prepareRequest(request(conversation), context(conversation, budget, events));
+            assertEquals(previous, next.messages().subList(0, previous.size()));
+            previous = next.messages();
+        }
+        for (int i = 11; i < 14; i++) assertEquals(result(conversation.messages(), i), result(previous, i));
+        assertEquals(1, events.get(), "清过的集合没变时不算再次触发");
+        assertToolCallsPaired(previous);
+        assertEquals(original, conversation.messages().subList(0, original.size()));
         assertTrue(ledger.readAll().stream().noneMatch(entry ->
                 ConversationLedger.VIEW_CHECKPOINT_EVENT.equals(entry.event())));
+    }
+
+    @Test
+    void collapseKeepsOnlyTwoRecentResultsWhenFiveStillExceedNinetyFivePercent() {
+        var conversation = conversation(ScriptedLlmClient.of());
+        for (int i = 0; i < 10; i++) appendBatch(conversation, "read_file", i, 4_000);
+        var original = List.copyOf(conversation.messages());
+        var hook = new ContextCompactionHook(new AutoCompactionManager.Layers(false, false, true, false), registry());
+        int tokens = TokenBudget.estimateMessagesTokens(original);
+
+        var strong = hook.prepareRequest(request(conversation), context(conversation, (int) (tokens / 1.94)));
+
+        assertEquals(8, cleared(strong.messages()));
+        for (int i = 8; i < 10; i++) assertEquals(result(original, i), result(strong.messages(), i));
+        assertEquals(original, conversation.messages());
+    }
+
+    @Test
+    void clearingHistoryForgetsWhichResultsWereCollapsed() {
+        var conversation = conversation(ScriptedLlmClient.of());
+        for (int i = 0; i < 10; i++) appendBatch(conversation, "read_file", i, 4_000);
+        int tokens = TokenBudget.estimateMessagesTokens(conversation.messages());
+        new ContextCompactionHook(new AutoCompactionManager.Layers(false, false, true, false), registry())
+                .prepareRequest(request(conversation), context(conversation, (int) (tokens / 0.92)));
+        assertFalse(conversation.collapsedToolResults().isEmpty());
+
+        conversation.clearHistory("test");
+
+        assertTrue(conversation.collapsedToolResults().isEmpty());
     }
 
     @Test
@@ -237,6 +283,19 @@ class FiveLayerContextTest {
             public ConversationContext conversation() { return conversation; }
             public int compressionTriggerTokens() { return budget; }
             public void notice(String text) { }
+        };
+    }
+
+    private static TurnHook.Context context(ConversationContext conversation, int budget, AtomicInteger events) {
+        return new TurnHook.Context() {
+            public ConversationContext conversation() { return conversation; }
+            public int compressionTriggerTokens() { return budget; }
+            public void notice(String text) { }
+            public void emit(AgentEvent event) {
+                if (event instanceof AgentEvent.ContextCompacted c && "context_collapse".equals(c.trigger())) {
+                    events.incrementAndGet();
+                }
+            }
         };
     }
 

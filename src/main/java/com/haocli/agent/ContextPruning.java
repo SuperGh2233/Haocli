@@ -7,6 +7,7 @@ import com.haocli.tool.ToolResultBoundary;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
@@ -40,16 +41,39 @@ final class ContextPruning {
 
     private static Reduction clearResults(List<Message> history, int keepRecent,
                                           Set<String> excludedTools, boolean clearShortBodies) {
+        List<String> ids = clearableResultIds(history, excludedTools);
+        Set<String> older = new HashSet<>(ids.subList(0, Math.max(0, ids.size() - keepRecent)));
+        return clear(history, older, excludedTools, clearShortBodies);
+    }
+
+    /** 能在请求里缩短的工具结果，按调用 ID 从旧到新排列。 */
+    static List<String> clearableResultIds(List<Message> history, Set<String> excludedTools) {
+        List<String> ids = new ArrayList<>();
+        for (Batch batch : batches(history)) {
+            for (ToolCall call : batch.calls()) {
+                String name = call.function().name();
+                if (RECOVERABLE_RESULTS.contains(name) && !excludedTools.contains(name)) ids.add(call.id());
+            }
+        }
+        return ids;
+    }
+
+    /** 只缩短指定调用 ID 的结果。同一组 ID 每次得到相同的消息，请求前缀因此保持不变。 */
+    static Reduction clearResultIds(List<Message> history, Set<String> ids, Set<String> excludedTools) {
+        return clear(history, ids, excludedTools, false);
+    }
+
+    private static Reduction clear(List<Message> history, Set<String> selected,
+                                   Set<String> excludedTools, boolean clearShortBodies) {
+        if (selected.isEmpty()) return new Reduction(history, 0);
         List<Message> copy = new ArrayList<>(history);
-        List<Batch> batches = batches(history);
-        int seen = 0;
         int cleared = 0;
-        for (int b = batches.size() - 1; b >= 0; b--) {
-            Batch batch = batches.get(b);
-            for (int n = batch.calls().size() - 1; n >= 0; n--) {
-                String name = batch.calls().get(n).function().name();
-                if (!RECOVERABLE_RESULTS.contains(name) || excludedTools.contains(name)) continue;
-                if (++seen <= keepRecent) continue;
+        for (Batch batch : batches(history)) {
+            for (int n = 0; n < batch.calls().size(); n++) {
+                ToolCall call = batch.calls().get(n);
+                String name = call.function().name();
+                if (!RECOVERABLE_RESULTS.contains(name) || excludedTools.contains(name)
+                        || !selected.contains(call.id())) continue;
                 int index = batch.start() + n + 1;
                 Message message = history.get(index);
                 String content = message.content();
