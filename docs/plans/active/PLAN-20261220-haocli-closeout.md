@@ -1,6 +1,6 @@
 # Hao CLI 收尾计划与上下文实验设计
 
-**2026-12-21 · 第 0–3 步已完成（正式对照为一次版），压缩修复已提交（分支 `closeout/context-eval`），停在修复后重跑和第 4 步之前。** 合并上游后快速回归 2,068 项全部通过，`HaoRuntimeExampleTest`、`HaoRuntimeCancellationTest`、`ToolRegistryTest` 通过。 [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
+**2026-12-21 · 第 0–3 步和修复后的三组重跑都已完成，停在第 4 步（复核与展示）之前。** 修复后 C 组通过 11/12，与简单截断持平，每成功一题点数少 32.7%（[重跑结果](../../evals/results/2026-12-21-rerun/README.md)）。分支 `closeout/context-eval`，合并上游后快速回归 2,068 项全部通过。 [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
 
 ## 1. 收尾要回答什么
 

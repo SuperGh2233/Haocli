@@ -20,3 +20,11 @@ python3 -B benchmarks/closeout/formal/export.py benchmarks/closeout/artifacts/fo
 4. 每组结束后先看用量和文件差异，人工检查补丁，再运行 judge。它只把目标文件放进干净源码，加入隐藏用例，在禁网沙箱里离线运行原有测试和隐藏测试。
 
 本轮 01-A 由上一个会话启动，其余 35 组由接手的会话依次执行。两段都使用同一份 manifest.json，导出时再次核对顺序。
+
+## 修复后重跑（2026-12-21）
+
+[结果](../../../docs/evals/results/2026-12-21-rerun/README.md)。复核命令把目录换成 `benchmarks/closeout/artifacts/formal-20261221`，导出时设 `HAOCLI_CLOSEOUT_CAP=10000000`。和上一轮相比有三处不同：
+
+- `HAOCLI_CLOSEOUT_CAP` 指定总上限，这次是 1,000 万。
+- `HAOCLI_CLOSEOUT_FREE_C=1` 时，C 组的首次请求大小和初始可见性只记录、不和上一轮的离线重放比对，因为修复本身改变了它们。这个开关写进冻结清单，A、B 组的检查不变。
+- 网关记录按“输入加缓存、输出”逐条配对，其他客户端的同期请求另存为 `gateway-foreign.json`。`recheck NAME` 只给已跑完、还没核对的一组补做核对，不调用模型。这项改动是在 07-B 之后加的，修订前的清单另存为 `manifest-1.json`，修订记录在 `manifest-amendments.json`。
