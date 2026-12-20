@@ -1,6 +1,7 @@
 """One fixed 36-trial series. Each live directory is exclusive, even on failure."""
 import itertools
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -15,7 +16,7 @@ arms=[''.join(p) for p in itertools.permutations('ABC')]*2
 rng.shuffle(tasks)
 rng.shuffle(arms)
 run.ORDER=[f'{task:02}-{arm}' for task,seq in zip(tasks,arms) for arm in seq]
-run.CAP=15_000_000
+run.CAP=int(os.environ.get("HAOCLI_CLOSEOUT_CAP","15000000"))
 W=run.W
 lines={s['id']:s['evidenceLine'] for s in json.loads((run.FIX/'inputs.json').read_text())}
 
