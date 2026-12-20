@@ -1,0 +1,780 @@
+--- a/07-B/src/main/java/com/haocli/agent/ToolRoutingHook.java
++++ b/07-B/src/main/java/com/haocli/agent/ToolRoutingHook.java
+@@ -41,6 +41,8 @@
+         if (command == null) return null;
+         String text = command.strip();
+         if (text.isEmpty() || text.isBlank()) return null;
++        // 管道、重定向、拼接、子 shell 等属于组合处理，不是简单读操作，跳过提示。
++        if (SHELL_SYNTAX.matcher(text).find()) return null;
+         String first = text.split("\\s+", 2)[0];
+         return PREFERRED.get(first);
+     }
+--- a/07-C/src/main/java/com/haocli/agent/ToolRoutingHook.java
++++ b/07-C/src/main/java/com/haocli/agent/ToolRoutingHook.java
+@@ -8,7 +8,6 @@
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+-import java.util.regex.Pattern;
+
+ /**
+  * 工具选择提示：模型用 {@code execute_command} 做了一件有专用工具的简单读操作（{@code cat}、{@code grep}、
+@@ -21,7 +20,7 @@
+ final class ToolRoutingHook implements TurnHook {
+     static final String PROPERTY = "haocli.tool.routing";
+     private static final ObjectMapper JSON = new ObjectMapper();
+-    private static final Pattern SHELL_SYNTAX = Pattern.compile("[|<>&;`$\\n(){}]");
++    private static final String SHELL_SYNTAX = "|<>&;`$\n\r(){}";
+     private static final Map<String, String> PREFERRED = Map.of(
+             "cat", "read_file", "head", "read_file", "tail", "read_file",
+             "grep", "grep_code", "rg", "grep_code",
+@@ -41,8 +40,37 @@
+         if (command == null) return null;
+         String text = command.strip();
+         if (text.isEmpty() || text.isBlank()) return null;
++        // 带管道、重定向、命令拼接、子 shell 的都是复合命令，不做提示
++        if (hasShellSyntax(text)) return null;
+         String first = text.split("\\s+", 2)[0];
+         return PREFERRED.get(first);
++    }
++
++    /**
++     * 命令里有没有引号之外的 shell 语法（管道、重定向、拼接、子 shell 等）；有就说明它是在组合处理，不是简单读操作。
++     * 引号里的字符按字面量看（{@code grep -n "a|b"} 这种正则里的竖线不是管道）。
++     */
++    private static boolean hasShellSyntax(String command) {
++        char quote = 0;
++        for (int i = 0; i < command.length(); i++) {
++            char c = command.charAt(i);
++            if (quote != 0) {
++                if (c == quote) {
++                    quote = 0;
++                } else if (c == '\\' && quote == '"') {
++                    i++; // 双引号里的转义，跳过被转义的字符
++                }
++                continue;
++            }
++            if (c == '\\') {
++                i++; // 转义后的字符按字面量看
++            } else if (c == '\'' || c == '"') {
++                quote = c;
++            } else if (SHELL_SYNTAX.indexOf(c) >= 0) {
++                return true;
++            }
++        }
++        return quote != 0; // 引号不成对，宁可当复合命令跳过
+     }
+
+     @Override
+--- a/07-A/src/main/java/com/haocli/agent/ToolRoutingHook.java
++++ b/07-A/src/main/java/com/haocli/agent/ToolRoutingHook.java
+@@ -8,7 +8,6 @@
+ import java.util.List;
+ import java.util.Locale;
+ import java.util.Map;
+-import java.util.regex.Pattern;
+
+ /**
+  * 工具选择提示：模型用 {@code execute_command} 做了一件有专用工具的简单读操作（{@code cat}、{@code grep}、
+@@ -21,7 +20,8 @@
+ final class ToolRoutingHook implements TurnHook {
+     static final String PROPERTY = "haocli.tool.routing";
+     private static final ObjectMapper JSON = new ObjectMapper();
+-    private static final Pattern SHELL_SYNTAX = Pattern.compile("[|<>&;`$\\n(){}]");
++    /** 组合命令的 Shell 语法：管道、重定向、串接、命令替换、子 shell、换行。引号里的同名字符是参数文本，不算。 */
++    private static final String SHELL_SYNTAX = "|<>&;`$(){}\n\r";
+     private static final Map<String, String> PREFERRED = Map.of(
+             "cat", "read_file", "head", "read_file", "tail", "read_file",
+             "grep", "grep_code", "rg", "grep_code",
+@@ -40,9 +40,40 @@
+     static String preferredTool(String command) {
+         if (command == null) return null;
+         String text = command.strip();
+-        if (text.isEmpty() || text.isBlank()) return null;
++        if (text.isEmpty() || text.isBlank() || hasShellSyntax(text)) return null;
+         String first = text.split("\\s+", 2)[0];
+         return PREFERRED.get(first);
++    }
++
++    /**
++     * 是否带组合处理的 Shell 语法：管道、重定向、串接、命令替换、子 shell、跨行命令。
++     * 引号里的这些字符是参数文本（比如 {@code grep -E 'a|b' src}），不算组合；
++     * 引号没闭合或双引号里仍有 {@code $} / {@code `} 展开时，拿不准就按组合命令处理，不提示。
++     */
++    private static boolean hasShellSyntax(String text) {
++        char quote = 0;
++        for (int i = 0; i < text.length(); i++) {
++            char c = text.charAt(i);
++            if (quote == '\'') {
++                if (c == '\'') quote = 0;
++                continue;
++            }
++            if (c == '\\') {
++                i++; // 转义的下一个字符是字面量
++                continue;
++            }
++            if (quote == '"') {
++                if (c == '"') quote = 0;
++                else if (c == '$' || c == '`') return true;
++                continue;
++            }
++            if (c == '\'' || c == '"') {
++                quote = c;
++                continue;
++            }
++            if (SHELL_SYNTAX.indexOf(c) >= 0) return true;
++        }
++        return quote != 0;
+     }
+
+     @Override
+--- a/06-A/src/main/java/com/haocli/agent/TeamPlanParser.java
++++ b/06-A/src/main/java/com/haocli/agent/TeamPlanParser.java
+@@ -97,7 +97,8 @@
+                 // Never keep an unknown edge or guess a normalized alias: fail the whole plan.
+                 throw new IOException("计划依赖必须引用已声明的步骤 id: " + depNode);
+             }
+-            deps.clear();
++            // Keep every distinct upstream step, mapped to its renumbered id; repeats collapse.
++            deps.add(mapped);
+         }
+         return List.copyOf(deps);
+     }
+--- a/06-B/src/main/java/com/haocli/agent/TeamPlanParser.java
++++ b/06-B/src/main/java/com/haocli/agent/TeamPlanParser.java
+@@ -97,7 +97,7 @@
+                 // Never keep an unknown edge or guess a normalized alias: fail the whole plan.
+                 throw new IOException("计划依赖必须引用已声明的步骤 id: " + depNode);
+             }
+-            deps.clear();
++            deps.add(mapped);
+         }
+         return List.copyOf(deps);
+     }
+--- a/06-C/src/main/java/com/haocli/agent/TeamPlanParser.java
++++ b/06-C/src/main/java/com/haocli/agent/TeamPlanParser.java
+@@ -97,7 +97,7 @@
+                 // Never keep an unknown edge or guess a normalized alias: fail the whole plan.
+                 throw new IOException("计划依赖必须引用已声明的步骤 id: " + depNode);
+             }
+-            deps.clear();
++            deps.add(mapped);
+         }
+         return List.copyOf(deps);
+     }
+--- a/12-C/src/main/java/com/haocli/context/ContextProfile.java
++++ b/12-C/src/main/java/com/haocli/context/ContextProfile.java
+@@ -9,9 +9,11 @@
+  * 全模型走同一套行为，只是 window 大小不同导致触发时机和容量不同。
+  *
+  * 全局常量：
+- * - 压缩触发阈值：预留摘要输出空间后，再保留 13k token 自动压缩缓冲
++ * - 压缩触发阈值：预留摘要输出空间后，再保留自动压缩缓冲（window / 8，封顶 13k）
+  *
+  * 按 window 派生：
++ * - 摘要输出预留 = window / 4，封顶 20k
++ * - 自动压缩缓冲 = window / 8，封顶 13k
+  * - 注入到 system prompt 的相关记忆 token 上限 = window × 0.005，封顶 5000
+  * - MCP resource 索引注入：window ≥ 32k 才有意义（再小就挤）
+  */
+@@ -108,7 +110,7 @@
+
+     private static int autoCompactTriggerTokens(int window) {
+         int safeWindow = Math.max(MIN_WINDOW, window);
+-        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 2));
++        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 4));
+         int buffer = Math.min(AUTOCOMPACT_BUFFER_TOKENS, Math.max(1_000, safeWindow / 8));
+         int trigger = safeWindow - summaryReserve - buffer;
+         return Math.max(1_000, Math.min(safeWindow - 1, trigger));
+--- a/12-A/src/main/java/com/haocli/context/ContextProfile.java
++++ b/12-A/src/main/java/com/haocli/context/ContextProfile.java
+@@ -108,7 +108,7 @@
+
+     private static int autoCompactTriggerTokens(int window) {
+         int safeWindow = Math.max(MIN_WINDOW, window);
+-        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 2));
++        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 4));
+         int buffer = Math.min(AUTOCOMPACT_BUFFER_TOKENS, Math.max(1_000, safeWindow / 8));
+         int trigger = safeWindow - summaryReserve - buffer;
+         return Math.max(1_000, Math.min(safeWindow - 1, trigger));
+--- a/12-B/src/main/java/com/haocli/context/ContextProfile.java
++++ b/12-B/src/main/java/com/haocli/context/ContextProfile.java
+@@ -12,6 +12,8 @@
+  * - 压缩触发阈值：预留摘要输出空间后，再保留 13k token 自动压缩缓冲
+  *
+  * 按 window 派生：
++ * - 摘要输出预留 = window / 4，封顶 20k
++ * - 自动压缩缓冲 = window / 8，封顶 13k
+  * - 注入到 system prompt 的相关记忆 token 上限 = window × 0.005，封顶 5000
+  * - MCP resource 索引注入：window ≥ 32k 才有意义（再小就挤）
+  */
+@@ -108,7 +110,7 @@
+
+     private static int autoCompactTriggerTokens(int window) {
+         int safeWindow = Math.max(MIN_WINDOW, window);
+-        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 2));
++        int summaryReserve = Math.min(MAX_SUMMARY_OUTPUT_RESERVE_TOKENS, Math.max(1_000, safeWindow / 4));
+         int buffer = Math.min(AUTOCOMPACT_BUFFER_TOKENS, Math.max(1_000, safeWindow / 8));
+         int trigger = safeWindow - summaryReserve - buffer;
+         return Math.max(1_000, Math.min(safeWindow - 1, trigger));
+--- a/03-A/src/main/java/com/haocli/cli/CliCommandParser.java
++++ b/03-A/src/main/java/com/haocli/cli/CliCommandParser.java
+@@ -130,7 +130,7 @@
+         }
+
+         if (trimmed.regionMatches(true, 0, "/plan ", 0, 6)) {
+-            return new ParsedCommand(CommandType.SWITCH_PLAN, null);
++            return new ParsedCommand(CommandType.SWITCH_PLAN, trimmed.substring(6).trim());
+         }
+
+         if (trimmed.equalsIgnoreCase("/team")) {
+--- a/03-C/src/main/java/com/haocli/cli/CliCommandParser.java
++++ b/03-C/src/main/java/com/haocli/cli/CliCommandParser.java
+@@ -130,7 +130,7 @@
+         }
+
+         if (trimmed.regionMatches(true, 0, "/plan ", 0, 6)) {
+-            return new ParsedCommand(CommandType.SWITCH_PLAN, null);
++            return new ParsedCommand(CommandType.SWITCH_PLAN, trimmed.substring(6).trim());
+         }
+
+         if (trimmed.equalsIgnoreCase("/team")) {
+--- a/03-B/src/main/java/com/haocli/cli/CliCommandParser.java
++++ b/03-B/src/main/java/com/haocli/cli/CliCommandParser.java
+@@ -130,7 +130,7 @@
+         }
+
+         if (trimmed.regionMatches(true, 0, "/plan ", 0, 6)) {
+-            return new ParsedCommand(CommandType.SWITCH_PLAN, null);
++            return new ParsedCommand(CommandType.SWITCH_PLAN, trimmed.substring(6).trim());
+         }
+
+         if (trimmed.equalsIgnoreCase("/team")) {
+--- a/08-B/src/main/java/com/haocli/prompt/PromptAssembler.java
++++ b/08-B/src/main/java/com/haocli/prompt/PromptAssembler.java
+@@ -81,9 +81,14 @@
+             ContextBlock.Source.MEMORY, ContextBlock.Source.EXTERNAL, ContextBlock.Source.PROJECT_RULES,
+             ContextBlock.Source.SKILL_INDEX, ContextBlock.Source.RUNTIME);
+
++    /** 被省略的块 id 后缀（避免同一块被重复替换）。 */
++    private static final String OMITTED_SUFFIX = "-omitted";
++
+     /**
+      * 按预算装配：总估算 Token 超过 maxTokens 时，按 {@link #DROP_ORDER} 依次把非固定块换成一行说明
+-     * （告诉模型怎么按需取回），直到放得下；固定块永远保留，所以只剩固定块时可能仍超预算。maxTokens ≤ 0 表示不限。
++     * （告诉模型怎么按需取回），直到放得下；同一来源内靠后的块优先级更低，先省略。
++     * 固定块（{@link ContextBlock#pinned()}）无论属于哪个来源（包括记忆、外部数据）都不动，
++     * 所以只剩固定块时可能仍超预算。maxTokens ≤ 0 表示不限。
+      * 块的顺序不变（稳定内容在前，前缀缓存不受影响）。
+      */
+     public static List<ContextBlock> fitToBudget(List<ContextBlock> blocks, int maxTokens) {
+@@ -94,10 +99,11 @@
+         for (ContextBlock.Source source : DROP_ORDER) {
+             for (int i = fitted.size() - 1; i >= 0 && total(fitted) > maxTokens; i--) {
+                 ContextBlock block = fitted.get(i);
+-                if (block.source() == source && !block.id().endsWith("-omitted")) {
+-                    fitted.set(i, new ContextBlock(block.id() + "-omitted", block.source(), true, false,
+-                            omittedNotice(block.source())));
++                if (block.source() != source || block.pinned() || block.id().endsWith(OMITTED_SUFFIX)) {
++                    continue;
+                 }
++                fitted.set(i, new ContextBlock(block.id() + OMITTED_SUFFIX, block.source(), true, false,
++                        omittedNotice(block.source())));
+             }
+         }
+         return List.copyOf(fitted);
+--- a/08-A/src/main/java/com/haocli/prompt/PromptAssembler.java
++++ b/08-A/src/main/java/com/haocli/prompt/PromptAssembler.java
+@@ -81,10 +81,15 @@
+             ContextBlock.Source.MEMORY, ContextBlock.Source.EXTERNAL, ContextBlock.Source.PROJECT_RULES,
+             ContextBlock.Source.SKILL_INDEX, ContextBlock.Source.RUNTIME);
+
++    /** 被省略块的 id 后缀，用来避免对同一个块重复省略。 */
++    private static final String OMITTED_SUFFIX = "-omitted";
++
+     /**
+      * 按预算装配：总估算 Token 超过 maxTokens 时，按 {@link #DROP_ORDER} 依次把非固定块换成一行说明
+-     * （告诉模型怎么按需取回），直到放得下；固定块永远保留，所以只剩固定块时可能仍超预算。maxTokens ≤ 0 表示不限。
+-     * 块的顺序不变（稳定内容在前，前缀缓存不受影响）。
++     * （告诉模型怎么按需取回），直到放得下；固定块（pinned）永远保留——即使它属于记忆、外部数据这些
++     * 可省略的来源也一样，所以只剩固定块时可能仍超预算。maxTokens ≤ 0 表示不限。
++     * 同一来源里越靠后的块优先级越低（先省略），被省略的块留在原位置，块的整体顺序不变
++     * （稳定内容在前，前缀缓存不受影响）。
+      */
+     public static List<ContextBlock> fitToBudget(List<ContextBlock> blocks, int maxTokens) {
+         if (maxTokens <= 0 || total(blocks) <= maxTokens) {
+@@ -94,13 +99,27 @@
+         for (ContextBlock.Source source : DROP_ORDER) {
+             for (int i = fitted.size() - 1; i >= 0 && total(fitted) > maxTokens; i--) {
+                 ContextBlock block = fitted.get(i);
+-                if (block.source() == source && !block.id().endsWith("-omitted")) {
+-                    fitted.set(i, new ContextBlock(block.id() + "-omitted", block.source(), true, false,
+-                            omittedNotice(block.source())));
++                if (block.source() == source && isOmittable(block)) {
++                    fitted.set(i, omitted(block));
+                 }
+             }
+         }
+         return List.copyOf(fitted);
++    }
++
++    /** 只有非固定的原始块才能被省略：固定块（pinned）任何时候都保留，已经是省略说明的块也不再重复省略。 */
++    private static boolean isOmittable(ContextBlock block) {
++        return !block.pinned() && !isOmitted(block);
++    }
++
++    private static boolean isOmitted(ContextBlock block) {
++        return block.id().endsWith(OMITTED_SUFFIX);
++    }
++
++    /** 把可省略的块换成一行说明：留在原位置以保持顺序，说明本身可信且不再参与省略。 */
++    private static ContextBlock omitted(ContextBlock block) {
++        return new ContextBlock(block.id() + OMITTED_SUFFIX, block.source(), true, false,
++                omittedNotice(block.source()));
+     }
+
+     private static int total(List<ContextBlock> blocks) {
+--- a/04-C/src/main/java/com/haocli/headless/HeadlessOptions.java
++++ b/04-C/src/main/java/com/haocli/headless/HeadlessOptions.java
+@@ -148,7 +148,7 @@
+     }
+
+     private static boolean once(boolean seen, String flag) {
+-        if (flag.isEmpty()) {
++        if (seen) {
+             throw new IllegalArgumentException(flag + " 只能出现一次");
+         }
+         return true;
+--- a/04-B/src/main/java/com/haocli/headless/HeadlessOptions.java
++++ b/04-B/src/main/java/com/haocli/headless/HeadlessOptions.java
+@@ -79,12 +79,14 @@
+         return parse(args, System::getenv);
+     }
+
+-    /** 上限的优先级：命令行参数 > 环境变量 > 默认值。 */
++    /** 上限的优先级：命令行参数 > 环境变量 > 默认值。命令行给出的值不合法直接拒绝，不被环境值兜底。 */
+     static HeadlessOptions parse(String[] args, Function<String, String> env) {
+-        RunLimits limits = RunLimits.unattended(env);
+         boolean turnsSeen = false;
+         boolean tokensSeen = false;
+         boolean timeoutSeen = false;
++        Integer turns = null;
++        Integer tokens = null;
++        java.time.Duration timeout = null;
+         String prompt = null;
+         boolean printSeen = false;
+         OutputFormat format = null;
+@@ -123,16 +125,19 @@
+                     commands.add(command);
+                 }
+                 case "--max-turns" -> {
+-                    turnsSeen = once(turnsSeen, arg);
+-                    limits = limits.withMaxModelRequests(RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg));
++                    once(turnsSeen, arg);
++                    turnsSeen = true;
++                    turns = RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg);
+                 }
+                 case "--max-tokens" -> {
+-                    tokensSeen = once(tokensSeen, arg);
+-                    limits = limits.withMaxTotalTokens(RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg));
++                    once(tokensSeen, arg);
++                    tokensSeen = true;
++                    tokens = RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg);
+                 }
+                 case "--timeout" -> {
+-                    timeoutSeen = once(timeoutSeen, arg);
+-                    limits = limits.withTimeout(RunLimits.parseDuration(requireValue(args, ++i, arg), arg));
++                    once(timeoutSeen, arg);
++                    timeoutSeen = true;
++                    timeout = RunLimits.parseDuration(requireValue(args, ++i, arg), arg);
+                 }
+                 default -> throw new IllegalArgumentException("无界面模式不认识的参数: " + arg);
+             }
+@@ -140,6 +145,27 @@
+         if (!printSeen) {
+             throw new IllegalArgumentException("缺少 -p");
+         }
++        // 只在命令行没有给出该上限时才看对应的环境变量，这样一次显式设置不会被环境值干扰。
++        final boolean hasTurns = turnsSeen;
++        final boolean hasTokens = tokensSeen;
++        final boolean hasTimeout = timeoutSeen;
++        RunLimits limits = RunLimits.unattended(key -> {
++            if ((hasTurns && RunLimits.ENV_MAX_TURNS.equals(key))
++                    || (hasTokens && RunLimits.ENV_MAX_TOKENS.equals(key))
++                    || (hasTimeout && RunLimits.ENV_TIMEOUT.equals(key))) {
++                return null;
++            }
++            return env == null ? null : env.apply(key);
++        });
++        if (hasTurns) {
++            limits = limits.withMaxModelRequests(turns);
++        }
++        if (hasTokens) {
++            limits = limits.withMaxTotalTokens(tokens);
++        }
++        if (hasTimeout) {
++            limits = limits.withTimeout(timeout);
++        }
+         return new HeadlessOptions(prompt, format, mode, commands, limits);
+     }
+
+@@ -147,11 +173,10 @@
+         return new HeadlessOptions(newPrompt, outputFormat, permissionMode, allowedCommands, limits);
+     }
+
+-    private static boolean once(boolean seen, String flag) {
+-        if (flag.isEmpty()) {
++    private static void once(boolean seen, String flag) {
++        if (seen) {
+             throw new IllegalArgumentException(flag + " 只能出现一次");
+         }
+-        return true;
+     }
+
+     public static String usage() {
+--- a/04-A/src/main/java/com/haocli/headless/HeadlessOptions.java
++++ b/04-A/src/main/java/com/haocli/headless/HeadlessOptions.java
+@@ -81,10 +81,12 @@
+
+     /** 上限的优先级：命令行参数 > 环境变量 > 默认值。 */
+     static HeadlessOptions parse(String[] args, Function<String, String> env) {
+-        RunLimits limits = RunLimits.unattended(env);
+         boolean turnsSeen = false;
+         boolean tokensSeen = false;
+         boolean timeoutSeen = false;
++        Integer maxTurns = null;
++        Integer maxTokens = null;
++        java.time.Duration timeout = null;
+         String prompt = null;
+         boolean printSeen = false;
+         OutputFormat format = null;
+@@ -124,15 +126,15 @@
+                 }
+                 case "--max-turns" -> {
+                     turnsSeen = once(turnsSeen, arg);
+-                    limits = limits.withMaxModelRequests(RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg));
++                    maxTurns = RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg);
+                 }
+                 case "--max-tokens" -> {
+                     tokensSeen = once(tokensSeen, arg);
+-                    limits = limits.withMaxTotalTokens(RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg));
++                    maxTokens = RunLimits.parsePositiveInt(requireValue(args, ++i, arg), arg);
+                 }
+                 case "--timeout" -> {
+                     timeoutSeen = once(timeoutSeen, arg);
+-                    limits = limits.withTimeout(RunLimits.parseDuration(requireValue(args, ++i, arg), arg));
++                    timeout = RunLimits.parseDuration(requireValue(args, ++i, arg), arg);
+                 }
+                 default -> throw new IllegalArgumentException("无界面模式不认识的参数: " + arg);
+             }
+@@ -140,6 +142,31 @@
+         if (!printSeen) {
+             throw new IllegalArgumentException("缺少 -p");
+         }
++        boolean hasTurns = turnsSeen;
++        boolean hasTokens = tokensSeen;
++        boolean hasTimeout = timeoutSeen;
++        Function<String, String> source = env == null ? key -> null : env;
++        RunLimits limits = RunLimits.unattended(key -> {
++            if (hasTurns && RunLimits.ENV_MAX_TURNS.equals(key)) {
++                return null;
++            }
++            if (hasTokens && RunLimits.ENV_MAX_TOKENS.equals(key)) {
++                return null;
++            }
++            if (hasTimeout && RunLimits.ENV_TIMEOUT.equals(key)) {
++                return null;
++            }
++            return source.apply(key);
++        });
++        if (turnsSeen) {
++            limits = limits.withMaxModelRequests(maxTurns);
++        }
++        if (tokensSeen) {
++            limits = limits.withMaxTotalTokens(maxTokens);
++        }
++        if (timeoutSeen) {
++            limits = limits.withTimeout(timeout);
++        }
+         return new HeadlessOptions(prompt, format, mode, commands, limits);
+     }
+
+@@ -148,7 +175,7 @@
+     }
+
+     private static boolean once(boolean seen, String flag) {
+-        if (flag.isEmpty()) {
++        if (seen) {
+             throw new IllegalArgumentException(flag + " 只能出现一次");
+         }
+         return true;
+--- a/05-A/src/main/java/com/haocli/plan/ExecutionPlan.java
++++ b/05-A/src/main/java/com/haocli/plan/ExecutionPlan.java
+@@ -196,11 +196,12 @@
+     }
+
+     /**
+-     * 获取可执行的任务（依赖都已完成）
++     * 获取可执行的任务：仅返回尚未开始且所有依赖都已完成的任务。
++     * 依赖未完成或不存在时不能提前放行；已完成、失败、跳过和运行中的任务不再返回。
+      */
+     public List<Task> getExecutableTasks() {
+         return tasks.values().stream()
+-                .filter(t -> t.getStatus() == Task.TaskStatus.PENDING)
++                .filter(task -> task.isExecutable(tasks))
+                 .toList();
+     }
+
+--- a/05-B/src/main/java/com/haocli/plan/ExecutionPlan.java
++++ b/05-B/src/main/java/com/haocli/plan/ExecutionPlan.java
+@@ -196,12 +196,24 @@
+     }
+
+     /**
+-     * 获取可执行的任务（依赖都已完成）
++     * 获取当前所有就绪任务（仍为 PENDING 且依赖全部已完成），按执行顺序返回。
+      */
+     public List<Task> getExecutableTasks() {
+-        return tasks.values().stream()
+-                .filter(t -> t.getStatus() == Task.TaskStatus.PENDING)
+-                .toList();
++        List<Task> ready = new ArrayList<>();
++        Set<String> visited = new HashSet<>();
++        for (String taskId : orderedIds()) {
++            Task task = tasks.get(taskId);
++            if (task != null && visited.add(taskId) && task.isExecutable(tasks)) {
++                ready.add(task);
++            }
++        }
++        // 覆盖执行顺序尚未刷新的新增任务，避免遗漏任何就绪任务。
++        for (Task task : tasks.values()) {
++            if (visited.add(task.getId()) && task.isExecutable(tasks)) {
++                ready.add(task);
++            }
++        }
++        return List.copyOf(ready);
+     }
+
+     /**
+--- a/11-B/src/main/java/com/haocli/tool/ToolResultBoundary.java
++++ b/11-B/src/main/java/com/haocli/tool/ToolResultBoundary.java
+@@ -15,7 +15,8 @@
+  */
+ public final class ToolResultBoundary {
+     static final String OPEN_TAG = "tool_result";
+-    private static final Pattern FORGED_TAG = Pattern.compile("<(/?)(\\s*)(tool_result)");
++    private static final Pattern FORGED_TAG =
++            Pattern.compile("(?i)<(?=\\s*/?\\s*tool_result(?![A-Za-z0-9_-]))");
+
+     private ToolResultBoundary() {
+     }
+@@ -36,8 +37,7 @@
+         Matcher matcher = FORGED_TAG.matcher(content);
+         StringBuilder sb = new StringBuilder();
+         while (matcher.find()) {
+-            matcher.appendReplacement(sb, Matcher.quoteReplacement(
+-                    "&lt;" + matcher.group(1) + matcher.group(2) + matcher.group(3)));
++            matcher.appendReplacement(sb, Matcher.quoteReplacement("&lt;"));
+         }
+         matcher.appendTail(sb);
+         return sb.toString();
+--- a/11-A/src/main/java/com/haocli/tool/ToolResultBoundary.java
++++ b/11-A/src/main/java/com/haocli/tool/ToolResultBoundary.java
+@@ -15,7 +15,8 @@
+  */
+ public final class ToolResultBoundary {
+     static final String OPEN_TAG = "tool_result";
+-    private static final Pattern FORGED_TAG = Pattern.compile("<(/?)(\\s*)(tool_result)");
++    private static final Pattern FORGED_TAG = Pattern.compile(
++            "<(\\s*/?\\s*)(tool_result)", Pattern.CASE_INSENSITIVE);
+
+     private ToolResultBoundary() {
+     }
+@@ -37,7 +38,7 @@
+         StringBuilder sb = new StringBuilder();
+         while (matcher.find()) {
+             matcher.appendReplacement(sb, Matcher.quoteReplacement(
+-                    "&lt;" + matcher.group(1) + matcher.group(2) + matcher.group(3)));
++                    "&lt;" + matcher.group(1) + matcher.group(2)));
+         }
+         matcher.appendTail(sb);
+         return sb.toString();
+--- a/11-C/src/main/java/com/haocli/tool/ToolResultBoundary.java
++++ b/11-C/src/main/java/com/haocli/tool/ToolResultBoundary.java
+@@ -1,6 +1,5 @@
+ package com.haocli.tool;
+
+-import java.util.regex.Matcher;
+ import java.util.regex.Pattern;
+
+ /**
+@@ -15,7 +14,9 @@
+  */
+ public final class ToolResultBoundary {
+     static final String OPEN_TAG = "tool_result";
+-    private static final Pattern FORGED_TAG = Pattern.compile("<(/?)(\\s*)(tool_result)");
++    private static final Pattern FORGED_TAG = Pattern.compile(
++            "<(?=\\s*/?\\s*" + Pattern.quote(OPEN_TAG) + "(?=[\\s/>]|$))",
++            Pattern.CASE_INSENSITIVE);
+
+     private ToolResultBoundary() {
+     }
+@@ -33,14 +34,7 @@
+     }
+
+     static String neutralize(String content) {
+-        Matcher matcher = FORGED_TAG.matcher(content);
+-        StringBuilder sb = new StringBuilder();
+-        while (matcher.find()) {
+-            matcher.appendReplacement(sb, Matcher.quoteReplacement(
+-                    "&lt;" + matcher.group(1) + matcher.group(2) + matcher.group(3)));
+-        }
+-        matcher.appendTail(sb);
+-        return sb.toString();
++        return FORGED_TAG.matcher(content).replaceAll("&lt;");
+     }
+
+     private static String sanitizeName(String toolName) {
+--- a/09-C/src/main/java/com/haocli/history/ConversationLedger.java
++++ b/09-C/src/main/java/com/haocli/history/ConversationLedger.java
+@@ -309,10 +309,14 @@
+                 if (line.isBlank()) {
+                     continue;
+                 }
+-                max = Math.max(max, MAPPER.readTree(line).path("sequence").asLong(max));
++                try {
++                    max = Math.max(max, MAPPER.readTree(line).path("sequence").asLong(max));
++                } catch (IOException e) {
++                    // 跳过无法解析的半行，与 readEntriesSkippingBrokenLines 保持一致。
++                }
+             }
+         }
+-        return 0L;
++        return max + 1L;
+     }
+
+     private static String requireSafeSessionId(String sessionId) {
+--- a/09-B/src/main/java/com/haocli/history/ConversationLedger.java
++++ b/09-B/src/main/java/com/haocli/history/ConversationLedger.java
+@@ -301,18 +301,33 @@
+         return "session-" + System.currentTimeMillis() + "-" + UUID.randomUUID();
+     }
+
++    /**
++     * 重开会话时从已有记录里找出最大序号，在其上加一；序号中间允许有缺口。
++     * 空文件（或没有可解析记录）从 0 开始。无法解析的半行只跳过，不改写历史字节。
++     */
+     private static long nextSequence(Path file) throws IOException {
+         long max = -1L;
++        int skipped = 0;
+         try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+             String line;
+             while ((line = reader.readLine()) != null) {
+                 if (line.isBlank()) {
+                     continue;
+                 }
+-                max = Math.max(max, MAPPER.readTree(line).path("sequence").asLong(max));
++                try {
++                    var node = MAPPER.readTree(line);
++                    if (node != null) {
++                        max = Math.max(max, node.path("sequence").asLong(max));
++                    }
++                } catch (IOException e) {
++                    skipped++;
++                }
+             }
+         }
+-        return 0L;
++        if (skipped > 0) {
++            log.warn("Skipped {} unreadable line(s) while scanning conversation ledger {}", skipped, file);
++        }
++        return max + 1L;
+     }
+
+     private static String requireSafeSessionId(String sessionId) {
+--- a/09-A/src/main/java/com/haocli/history/ConversationLedger.java
++++ b/09-A/src/main/java/com/haocli/history/ConversationLedger.java
+@@ -312,7 +312,7 @@
+                 max = Math.max(max, MAPPER.readTree(line).path("sequence").asLong(max));
+             }
+         }
+-        return 0L;
++        return max + 1L;
+     }
+
+     private static String requireSafeSessionId(String sessionId) {
+--- a/02-A/src/main/java/com/haocli/render/ToolCallSummary.java
++++ b/02-A/src/main/java/com/haocli/render/ToolCallSummary.java
+@@ -93,7 +93,7 @@
+             default -> null;
+         };
+         if (key == null) {
+-            return "";
++            return truncate(argsJson);
+         }
+         try {
+             JsonNode node = JSON.readTree(argsJson);
+--- a/02-B/src/main/java/com/haocli/render/ToolCallSummary.java
++++ b/02-B/src/main/java/com/haocli/render/ToolCallSummary.java
+@@ -93,7 +93,7 @@
+             default -> null;
+         };
+         if (key == null) {
+-            return "";
++            return truncate(argsJson);
+         }
+         try {
+             JsonNode node = JSON.readTree(argsJson);
+--- a/02-C/src/main/java/com/haocli/render/ToolCallSummary.java
++++ b/02-C/src/main/java/com/haocli/render/ToolCallSummary.java
+@@ -93,7 +93,7 @@
+             default -> null;
+         };
+         if (key == null) {
+-            return "";
++            return truncate(argsJson);
+         }
+         try {
+             JsonNode node = JSON.readTree(argsJson);
+--- a/10-B/src/main/java/com/haocli/memory/ContextRecovery.java
++++ b/10-B/src/main/java/com/haocli/memory/ContextRecovery.java
+@@ -71,7 +71,7 @@
+             if (isSummary(message.content()) && "user".equals(message.role())) {
+                 if (removed) {
+                     JsonNode previous = previousReferences(message.content());
+-                    files.clear();
++                    carry(previous.path("files"), files, path -> projectPath(path, projectRoot));
+                     carry(previous.path("skills"), skills, ContextRecovery::skillName);
+                     carry(previous.path("tools"), tools, ContextRecovery::toolName);
+                     carry(previous.path("memories"), memories, ContextRecovery::memoryPath);
+--- a/10-A/src/main/java/com/haocli/memory/ContextRecovery.java
++++ b/10-A/src/main/java/com/haocli/memory/ContextRecovery.java
+@@ -70,12 +70,14 @@
+             boolean removed = i < split;
+             if (isSummary(message.content()) && "user".equals(message.role())) {
+                 if (removed) {
++                    // 引用（文件、技能、工具、记忆）要一份份往下传，否则多轮压缩后旧引用会消失。
++                    // 任务状态（currentTask、queuedPlanSteps、subAgents、unchecked）只取本次压缩时的现状，
++                    // 不沿用上一份摘要里的旧值。
+                     JsonNode previous = previousReferences(message.content());
+-                    files.clear();
++                    carry(previous.path("files"), files, ContextRecovery::fileReference);
+                     carry(previous.path("skills"), skills, ContextRecovery::skillName);
+                     carry(previous.path("tools"), tools, ContextRecovery::toolName);
+                     carry(previous.path("memories"), memories, ContextRecovery::memoryPath);
+-                    carry(previous.path("unchecked"), unfinished, ContextRecovery::shortText);
+                 }
+                 continue;
+             }
+@@ -272,6 +274,11 @@
+         return name != null && name.length() <= MAX_REFERENCE_CHARS && name.matches("mcp__[A-Za-z0-9_.-]+") ? name : null;
+     }
+
++    /** 上一份摘要带下来的文件引用：按当前项目的相对路径重新校验，防止模型改写的文字混进索引。 */
++    private static String fileReference(String path) {
++        return projectPath(path, null);
++    }
++
+     /** 被摘要移出的子目录规则文件：相对项目根、以 HAO.md 结尾，不含 .. 和控制字符。 */
+     private static String memoryPath(String path) {
+         return path != null && path.length() <= MAX_REFERENCE_CHARS

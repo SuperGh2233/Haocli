@@ -1,0 +1,282 @@
+--- a/P1-B/src/main/java/com/haocli/cli/TerminalKeyInput.java
++++ b/P1-B/src/main/java/com/haocli/cli/TerminalKeyInput.java
+@@ -230,7 +230,7 @@
+
+     /** 粘贴内容去掉末尾换行后作为补充要求预填；只粘了空白就当没按键。 */
+     private static KeyReadResult pastedOrIgnored(String rawPaste) {
+-        String text = prepareSeedBuffer(rawPaste).stripTrailing();
++        String text = stripTrailingLineEndings(prepareSeedBuffer(rawPaste));
+         return text.isBlank() ? KeyReadResult.ignoredSequence() : KeyReadResult.pasted(text);
+     }
+
+@@ -261,8 +261,37 @@
+     }
+
+     static String normalizeLineEndings(String rawInput) {
+-        return rawInput
+-                .strip();
++        if (rawInput == null || rawInput.isEmpty()) {
++            return "";
++        }
++        StringBuilder normalized = new StringBuilder(rawInput.length());
++        for (int i = 0; i < rawInput.length(); i++) {
++            char c = rawInput.charAt(i);
++            if (c == '\r') {
++                // Windows 的 CRLF 只对应一个换行；孤立的 CR（老式回车）也归一成换行。
++                if (i + 1 < rawInput.length() && rawInput.charAt(i + 1) == '\n') {
++                    i++;
++                }
++                normalized.append('\n');
++            } else {
++                // 其余字符原样保留，包括空行、缩进和尾部空格。
++                normalized.append(c);
++            }
++        }
++        return normalized.toString();
++    }
++
++    /** 只去掉末尾换行，不裁剪行尾空格或缩进。 */
++    private static String stripTrailingLineEndings(String text) {
++        int end = text.length();
++        while (end > 0) {
++            char c = text.charAt(end - 1);
++            if (c != '\r' && c != '\n') {
++                break;
++            }
++            end--;
++        }
++        return end == text.length() ? text : text.substring(0, end);
+     }
+
+     private static String stripBracketedPasteEndMarker(String rawInput) {
+--- a/P1-C/src/main/java/com/haocli/cli/TerminalKeyInput.java
++++ b/P1-C/src/main/java/com/haocli/cli/TerminalKeyInput.java
+@@ -230,8 +230,17 @@
+
+     /** 粘贴内容去掉末尾换行后作为补充要求预填；只粘了空白就当没按键。 */
+     private static KeyReadResult pastedOrIgnored(String rawPaste) {
+-        String text = prepareSeedBuffer(rawPaste).stripTrailing();
++        String text = stripTrailingLineBreaks(prepareSeedBuffer(rawPaste));
+         return text.isBlank() ? KeyReadResult.ignoredSequence() : KeyReadResult.pasted(text);
++    }
++
++    /** 只去掉末尾换行符，保留行尾空格与缩进；用于把粘贴内容作为预填文本。 */
++    private static String stripTrailingLineBreaks(String text) {
++        int end = text.length();
++        while (end > 0 && text.charAt(end - 1) == '\n') {
++            end--;
++        }
++        return text.substring(0, end);
+     }
+
+     private static String readInputBurst(Terminal terminal, long firstWaitMs, long idleWaitMs, long maxWaitMs)
+@@ -261,8 +270,24 @@
+     }
+
+     static String normalizeLineEndings(String rawInput) {
+-        return rawInput
+-                .strip();
++        if (rawInput == null || rawInput.isEmpty()) {
++            return "";
++        }
++        StringBuilder normalized = new StringBuilder(rawInput.length());
++        for (int i = 0; i < rawInput.length(); i++) {
++            char c = rawInput.charAt(i);
++            if (c == '\r') {
++                // Windows 的 CRLF 只对应一个换行；单独的回车同样转成换行。
++                normalized.append('\n');
++                if (i + 1 < rawInput.length() && rawInput.charAt(i + 1) == '\n') {
++                    i++;
++                }
++            } else {
++                normalized.append(c);
++            }
++        }
++        // 不 strip：保留空行、缩进以及行尾空格。
++        return normalized.toString();
+     }
+
+     private static String stripBracketedPasteEndMarker(String rawInput) {
+--- a/P1-A/src/main/java/com/haocli/cli/TerminalKeyInput.java
++++ b/P1-A/src/main/java/com/haocli/cli/TerminalKeyInput.java
+@@ -230,8 +230,17 @@
+
+     /** 粘贴内容去掉末尾换行后作为补充要求预填；只粘了空白就当没按键。 */
+     private static KeyReadResult pastedOrIgnored(String rawPaste) {
+-        String text = prepareSeedBuffer(rawPaste).stripTrailing();
++        String text = stripTrailingLineBreaks(prepareSeedBuffer(rawPaste));
+         return text.isBlank() ? KeyReadResult.ignoredSequence() : KeyReadResult.pasted(text);
++    }
++
++    /** 只移除末尾换行，保留尾随空格（与普通文本布局一致）。 */
++    private static String stripTrailingLineBreaks(String text) {
++        int end = text.length();
++        while (end > 0 && text.charAt(end - 1) == '\n') {
++            end--;
++        }
++        return end == text.length() ? text : text.substring(0, end);
+     }
+
+     private static String readInputBurst(Terminal terminal, long firstWaitMs, long idleWaitMs, long maxWaitMs)
+@@ -261,8 +270,24 @@
+     }
+
+     static String normalizeLineEndings(String rawInput) {
+-        return rawInput
+-                .strip();
++        if (rawInput == null || rawInput.isEmpty()) {
++            return "";
++        }
++        // 保留原始文本布局（空行、缩进、尾部空格），只统一换行符：
++        // CRLF（Windows）折叠成一个 LF；孤立的 CR（旧式回车）也转成 LF。
++        StringBuilder normalized = new StringBuilder(rawInput.length());
++        for (int i = 0; i < rawInput.length(); i++) {
++            char current = rawInput.charAt(i);
++            if (current == '\r') {
++                normalized.append('\n');
++                if (i + 1 < rawInput.length() && rawInput.charAt(i + 1) == '\n') {
++                    i++;
++                }
++            } else {
++                normalized.append(current);
++            }
++        }
++        return normalized.toString();
+     }
+
+     private static String stripBracketedPasteEndMarker(String rawInput) {
+--- a/P2-C/src/main/java/com/haocli/tool/ToolResultOffloader.java
++++ b/P2-C/src/main/java/com/haocli/tool/ToolResultOffloader.java
+@@ -104,15 +104,32 @@
+     }
+
+     private boolean isExempt(String toolName, String argumentsJson) {
+-        if (toolName != null) {
++        // 只有 read_file 的读回结果可以豁免，其它工具的 offset/limit 参数不代表分段读回。
++        if (!"read_file".equals(toolName)) {
+             return false;
+         }
+         JsonNode args = parseArgs(argumentsJson);
++        if (args == null || !args.isObject()) {
++            return false;
++        }
+         if (args.hasNonNull("offset") || args.hasNonNull("limit")) {
+             return true;
+         }
+-        String path = args.path("path").asText("").replace('\\', '/');
+-        return path.startsWith(OUTPUT_DIR) || path.startsWith("./" + OUTPUT_DIR);
++        return isInsideOffloadDirectory(args.path("path").asText(""));
++    }
++
++    /** 直接读取落盘目录中的文件同样是读回，避免二次卸载生成新预览。 */
++    private boolean isInsideOffloadDirectory(String rawPath) {
++        if (rawPath == null || rawPath.isBlank()) {
++            return false;
++        }
++        try {
++            Path outputRoot = projectRoot.resolve(OUTPUT_DIR).normalize();
++            Path resolved = projectRoot.resolve(rawPath.replace('\\', '/')).normalize();
++            return resolved.startsWith(outputRoot);
++        } catch (RuntimeException e) {
++            return false;
++        }
+     }
+
+     private Path write(String toolName, String content) throws IOException {
+--- a/P2-A/src/main/java/com/haocli/tool/ToolResultOffloader.java
++++ b/P2-A/src/main/java/com/haocli/tool/ToolResultOffloader.java
+@@ -103,16 +103,44 @@
+         }
+     }
+
++    /**
++     * read_file 的“读回”豁免：模型按 offset/limit 分段读回卸载文件，或直接读 {@code .haocli/tool-outputs}
++     * 目录下的文件时保留原文，否则“卸载 → 读回 → 再卸载”会无限生成新预览。普通超长结果（含整份读
++     * 普通大文件）仍然落盘。
++     */
+     private boolean isExempt(String toolName, String argumentsJson) {
+-        if (toolName != null) {
++        if (toolName == null || !"read_file".equals(toolName)) {
+             return false;
+         }
+         JsonNode args = parseArgs(argumentsJson);
+         if (args.hasNonNull("offset") || args.hasNonNull("limit")) {
+             return true;
+         }
+-        String path = args.path("path").asText("").replace('\\', '/');
+-        return path.startsWith(OUTPUT_DIR) || path.startsWith("./" + OUTPUT_DIR);
++        return isInOutputDirectory(args.path("path").asText(""));
++    }
++
++    private boolean isInOutputDirectory(String rawPath) {
++        if (rawPath == null || rawPath.isBlank()) {
++            return false;
++        }
++        String trimmed = rawPath.trim();
++        Path path;
++        try {
++            path = Path.of(trimmed.replace('\\', '/'));
++            if (path.isAbsolute()) {
++                Path absolute = path.normalize();
++                if (!absolute.startsWith(projectRoot)) {
++                    return false;
++                }
++                path = projectRoot.relativize(absolute);
++            } else {
++                path = path.normalize();
++            }
++        } catch (RuntimeException e) {
++            return false;
++        }
++        String relative = path.toString().replace('\\', '/');
++        return relative.equals(OUTPUT_DIR) || relative.startsWith(OUTPUT_DIR + "/");
+     }
+
+     private Path write(String toolName, String content) throws IOException {
+--- a/P2-B/src/main/java/com/haocli/tool/ToolResultOffloader.java
++++ b/P2-B/src/main/java/com/haocli/tool/ToolResultOffloader.java
+@@ -104,15 +104,41 @@
+     }
+
+     private boolean isExempt(String toolName, String argumentsJson) {
+-        if (toolName != null) {
++        if (!"read_file".equals(toolName)) {
+             return false;
+         }
+         JsonNode args = parseArgs(argumentsJson);
++        // 显式指定 offset/limit 的分段读回保留原文，避免“卸载 → 读回 → 再卸载”的循环
+         if (args.hasNonNull("offset") || args.hasNonNull("limit")) {
+             return true;
+         }
+-        String path = args.path("path").asText("").replace('\\', '/');
+-        return path.startsWith(OUTPUT_DIR) || path.startsWith("./" + OUTPUT_DIR);
++        // 直接读取卸载目录里的会话文件同样保留原文
++        return isOffloadOutputPath(args.path("path").asText(""));
++    }
++
++    /** 只认卸载目录本身及其子路径，避免 `.haocli/tool-outputs-xxx` 这类前缀相似的目录被误豁免。 */
++    private boolean isOffloadOutputPath(String rawPath) {
++        if (rawPath == null || rawPath.isBlank()) {
++            return false;
++        }
++        String normalized = rawPath.trim().replace('\\', '/');
++        try {
++            Path path = Path.of(normalized).normalize();
++            if (path.isAbsolute()) {
++                Path root = projectRoot == null ? null : projectRoot.toAbsolutePath().normalize();
++                if (root == null || !path.startsWith(root)) {
++                    return false;
++                }
++                path = root.relativize(path);
++            }
++            String relative = path.toString().replace('\\', '/');
++            while (relative.startsWith("./")) {
++                relative = relative.substring(2);
++            }
++            return relative.equals(OUTPUT_DIR) || relative.startsWith(OUTPUT_DIR + "/");
++        } catch (RuntimeException e) {
++            return false;
++        }
+     }
+
+     private Path write(String toolName, String content) throws IOException {
