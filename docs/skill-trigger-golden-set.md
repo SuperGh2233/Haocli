@@ -12,7 +12,7 @@
 ## 环境
 
 - 启用内置 `web-access`、`better-harness`
-- 项目级 `.haocli/skills/code-review/SKILL.md`（按 `docs/articles/haocli-skill-system.md` 第 10 节的示例），已 `/skill trust code-review`
+- 项目级 `.haocli/skills/code-review/SKILL.md`，已 `/skill trust code-review`
 - 每条在新会话中执行（`/clear`），ReAct 模式
 
 ## 条目
@@ -22,7 +22,7 @@
 | 1 | 帮我看下 https://mp.weixin.qq.com/s/xxxx 这篇文章讲了什么 | web-access | 已知 URL，SPA 站点 |
 | 2 | 搜一下 Java 21 虚拟线程的最新基准测试结果，给我三个来源 | web-access | 需要联网搜索 |
 | 3 | 打开我的小红书收藏夹，列出最近 5 条 | web-access | 需要登录态 |
-| 4 | 帮我把 https://github.com/itwanger/haocli 的 README 总结成 5 条 | web-access | 已知 URL |
+| 4 | 帮我把 https://github.com/<owner>/<repo> 的 README 总结成 5 条 | web-access | 已知 URL |
 | 5 | 知乎专栏这篇 https://zhuanlan.zhihu.com/p/xxxx 的评论区主要观点是什么 | web-access | 懒加载站点 |
 | 6 | 审查一下当前项目的 AI 编码工作流有什么问题 | better-harness | 与 `/better-harness` 同主题 |
 | 7 | 看看这个仓库的 AGENTS.md、HAO.md 对 Agent 的约束是否够用 | better-harness | Harness 资产审查 |

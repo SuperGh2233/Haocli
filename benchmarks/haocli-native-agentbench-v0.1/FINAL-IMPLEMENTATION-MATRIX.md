@@ -4,7 +4,7 @@
 
 2026-09-05 用户将后续模型范围改为 DeepSeek V4 Flash + GLM-5.3-Flash。新 batch v4 / plan v5 为完整 168 次，旧 v3 / v4 的三模型 252 次历史不改。文内原三模型前置条件只适用于旧批次；新批次对称检查、校准、重跑均针对合同内两模型。Hy4 不参与且不记 0；题目/权重/重复数与正式发布门禁不放宽，详见 `FINAL-DATASET-RUNBOOK.md` 第 46 节。
 
-本文把 `suite-blueprint.json` 中的 28 个正式任务蓝图逐题展开为可实施方案，并核对它们与 `DESIGN.md`、相邻仓库快照 `../toBeBetterJavaer/docs/src/ai/video/what-benchmarks-test.md` 的方法映射。该原文本次已通过本地只读路径核对；本文是 **final source 与 Runner 集成阶段的工程审计**，不是可执行 final 数据、可发布参考答案或跑分结果。
+本文把 `suite-blueprint.json` 中的 28 个正式任务蓝图逐题展开为可实施方案，并核对它们与 `DESIGN.md`和设计输入原文的方法映射。该原文本次已通过本地只读副本核对；本文是 **final source 与 Runner 集成阶段的工程审计**，不是可执行 final 数据、可发布参考答案或跑分结果。
 
 审计以当前工作区代码为准。当前可执行的是 8 题 `0.1-dev.2` 开发集；正式 28 题的 suite lifecycle 仍是 `planned`。generator 内 24 个 recipe 的 `IMPLEMENTED` 只表示 reference-report prototype 已物化，不改变 suite lifecycle；原始权重为 84/100，F3 本轮正式容器控制已验证；24/28、84/100 不是整体完成比例或正式榜单。因此，表中的“可实现性”表示当前 Runner 离该蓝图语义还有多远，而不是宣称已经具备完整正式运行条件。
 

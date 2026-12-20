@@ -65,14 +65,14 @@ class ZhipuSearchProviderTest {
                         {
                           "search_result": [
                             {
-                              "title": "技术派 - PaiCoding",
-                              "link": "https://paicoding.com",
+                              "title": "示例博客 - Example",
+                              "link": "https://blog.example.com",
                               "content": "一个开源 Java 学习社区",
                               "publish_date": "2026-01-01"
                             },
                             {
                               "title": "Hao CLI 教程",
-                              "link": "https://paicoding.com/article/haocli",
+                              "link": "https://blog.example.com/article/2",
                               "content": "从零打造 Java Agent CLI"
                             }
                           ],
@@ -81,13 +81,13 @@ class ZhipuSearchProviderTest {
                         """));
 
         ZhipuSearchProvider provider = new ZhipuSearchProvider("test-key", "search_pro", client);
-        List<SearchResult> results = provider.search("技术派", 5);
+        List<SearchResult> results = provider.search("示例博客", 5);
 
         assertEquals(2, results.size());
         assertEquals(1, results.get(0).position());
-        assertEquals("技术派 - PaiCoding", results.get(0).title());
-        assertEquals("paicoding.com", results.get(0).source());
-        assertEquals("https://paicoding.com/article/haocli", results.get(1).url());
+        assertEquals("示例博客 - Example", results.get(0).title());
+        assertEquals("blog.example.com", results.get(0).source());
+        assertEquals("https://blog.example.com/article/2", results.get(1).url());
 
         // 验证请求格式
         RecordedRequest req = server.takeRequest();
@@ -95,7 +95,7 @@ class ZhipuSearchProviderTest {
         assertEquals("Bearer test-key", req.getHeader("Authorization"));
         String body = req.getBody().readUtf8();
         assertTrue(body.contains("\"search_engine\":\"search_pro\""), body);
-        assertTrue(body.contains("\"search_query\":\"技术派\""), body);
+        assertTrue(body.contains("\"search_query\":\"示例博客\""), body);
         assertTrue(body.contains("\"count\":5"), body);
     }
 

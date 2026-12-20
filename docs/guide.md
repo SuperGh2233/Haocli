@@ -23,7 +23,6 @@ Hao · 好用的 Java Agent
 
 Hao CLI 是一个由 GitHub 账号 **SuperGh2233** 独立开发和维护的 Java Agent CLI 项目，重点探索 Agent Harness、任务规划、工具执行、上下文管理、记忆机制和终端交互。
 
-
 ## 核心能力
 
 | 模块 | 能力 |

@@ -88,7 +88,7 @@ unset CANARY_HEX
 先对当前代码构建 jar。正式冻结必须使用已经审阅且记录 commit/diff 状态的同一份源码产物；构建成功和数据集冻结成功属于两类证据，分别记录。
 
 ```bash
-PUBLIC_REPO=/Users/itwanger/Documents/GitHub/haocli
+PUBLIC_REPO=<REPO>
 PRIVATE_SOURCE=/private/tmp/haocli-final-owner/private-final-source-v1
 FROZEN_ROOT=/private/tmp/haocli-final-owner/frozen/final-v1-freeze-001
 
@@ -141,7 +141,7 @@ manifest 和 marker 自身最终为 `0400`。marker 存在但 digest 不匹配�
 冻结后、每次正式批次前、以及归档恢复后都运行：
 
 ```bash
-PUBLIC_REPO=/Users/itwanger/Documents/GitHub/haocli
+PUBLIC_REPO=<REPO>
 FROZEN_ROOT=/private/tmp/haocli-final-owner/frozen/final-v1-freeze-001
 
 java -cp "$PUBLIC_REPO/target/haocli-1.0-SNAPSHOT.jar" \
@@ -357,8 +357,8 @@ mvn -q -DskipTests=false -Dtest=D1LiveDockerDiagnosticTest \
   -Dhaocli.test.d1.live=true \
   -Dhaocli.test.d1.output="$D1_OUTPUT" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 示例路径是本机 checkout；其他机器应改为自己的绝对路径。镜像是现有开发 runtime，
@@ -463,8 +463,8 @@ D2_OUTPUT="$(mktemp -d /private/tmp/haocli-d2-diagnostic.XXXXXX)"
 mvn -q -DskipTests=false -Dtest=D2LiveDockerDiagnosticTest \
   -Dhaocli.test.d2.live=true -Dhaocli.test.d2.output="$D2_OUTPUT" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 这是付费模型调用，不是普通本地回归。上述镜像仍是现有开发 runtime，不是正式 Worker
@@ -2343,8 +2343,8 @@ mvn -o -B -ntp -DskipTests=false -Dtest=E1LiveDockerDiagnosticTest \
   -Dhaocli.test.e1.output="$e1_check_root" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
   -Dhaocli.test.verifier.image=sha256:770224998e34bdd809f205a26d31bff62684b65e78751a3ab5c319d5791632e8 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 真实调用前仍需 web-access 前置选择（本次 check-deps exit 2：Chrome 已有远程调试，但尚无
@@ -2523,8 +2523,8 @@ mvn -o -B -ntp -DskipTests=false -Dtest=F4DockerControlTest \
   -Dhaocli.test.f4.docker=true -Dhaocli.test.f4.output="$f4_control_root" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
   -Dhaocli.test.verifier.image=sha256:770224998e34bdd809f205a26d31bff62684b65e78751a3ab5c319d5791632e8 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 ### 37.3 接续要求
@@ -2641,8 +2641,8 @@ mvn -o -B -ntp -DskipTests=false -Dtest=F4FormalIntegrationTest,GeneratedFormalV
   -Dhaocli.test.f4.formal.docker=true -Dhaocli.test.f4.formal.output="$f4_formal_root" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
   -Dhaocli.test.verifier.image=sha256:770224998e34bdd809f205a26d31bff62684b65e78751a3ab5c319d5791632e8 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 ### 38.3 后续范围
@@ -2746,8 +2746,8 @@ mvn -o -B -ntp -DskipTests=false -Dtest=F1DockerControlTest \
   -Dhaocli.test.f1.docker=true -Dhaocli.test.f1.output="$f1_control_root" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
   -Dhaocli.test.verifier.image=sha256:770224998e34bdd809f205a26d31bff62684b65e78751a3ab5c319d5791632e8 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 ### 39.3 接续边界
@@ -2857,8 +2857,8 @@ mvn -o -B -ntp -DskipTests=false -Dtest=F1FormalIntegrationTest,GeneratedFormalV
   -Dhaocli.test.f1.formal.docker=true -Dhaocli.test.f1.formal.output="$f1_formal_root" \
   -Dhaocli.test.worker.image=sha256:742ecfeab2543923dffe37aee61ae8b7e3490d88ad28b205f574a07b01754608 \
   -Dhaocli.test.verifier.image=sha256:770224998e34bdd809f205a26d31bff62684b65e78751a3ab5c319d5791632e8 \
-  -Dhaocli.test.candidate.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT.jar \
-  -Dhaocli.test.runner.jar=/Users/itwanger/Documents/GitHub/haocli/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
+  -Dhaocli.test.candidate.jar=<REPO>/target/haocli-1.0-SNAPSHOT.jar \
+  -Dhaocli.test.runner.jar=<REPO>/target/haocli-1.0-SNAPSHOT-agentbench-runner.jar test
 ```
 
 ### 40.3 收尾审查：Candidate 工作区超限分类
