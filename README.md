@@ -84,9 +84,11 @@ java -jar target/haocli-1.0-SNAPSHOT.jar
 
 ### 压缩上下文，能让任务完成得更好吗？
 
-我用相同模型对 5 个 Terminal-Bench 任务做过一次小样本对照。两组通过的都是同样 4 题。开启上下文策略的一组输入合计 692 万 Token，关闭组为 618 万。只有一道题触发过两次压缩，而且实验同时切换了重复调用提醒。仅凭这轮结果，无法把差异归因于压缩，也无法证明它节省成本。
+2026-12-20 用 12 道长会话续做题做了三组对照（DeepSeek V4.1 Flash，32K 上下文预算，每组每题一次，外部测试和隐藏用例验收）。保留历史和简单截断各过 11 题，五层策略只过 8 题：请求投影每次请求都会触发，只留最近 2 条工具结果，模型反复重读同一个文件，直到用完请求上限。简单截断用的 Token 最少，但缓存命中率只有 41%，实际扣费是保留历史的 2.14 倍。
 
-[逐题数据、实验设置与局限](docs/evals/results/2026-11-28-context-ablation.md) · [历史使用指南](docs/guide.md) · [设计参考与致谢](docs/UPSTREAM_ATTRIBUTION.md)
+请求投影已改为只增不减的稳定清理集合，离线重放中整理次数从 20 次降到 4 次，相邻请求能复用的前缀从 53% 升到 79%。改完之后的真实模型重跑还没做，所以还不能说五层策略比简单办法更好。
+
+[正式对照结果](docs/evals/results/2026-12-20-formal/README.md) · [踩坑记录](docs/articles/haocli-context-collapse-pitfall.md) · [更早的 5 题小样本对照](docs/evals/results/2026-11-28-context-ablation.md) · [历史使用指南](docs/guide.md)
 
 ## 作者
 
