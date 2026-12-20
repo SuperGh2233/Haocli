@@ -30,9 +30,26 @@ def get(path):
 
 
 def requests():
-    rows = get('magpie/usage/requests?limit=100&provider=workbuddy')['rows']
+    rows = get('magpie/usage/requests?limit=300&provider=workbuddy')['rows']
     return [{k:r.get(k) for k in ('rid','t','req','model','status','in','out','cache_read','cache_write',
                                    'access','credits','ms')} for r in rows if r.get('req')==MODEL]
+
+
+def match(rows, usage):
+    """Pair each local request with one gateway row by (input incl. cache, output).
+
+    Other clients may use the same gateway model at the same time; their rows are returned separately.
+    Returns (ours, foreign), or (None, rows) if some local request has no row or a pair is ambiguous."""
+    def key(r):
+        return (r['in']+(r['cache_read'] or 0)+(r['cache_write'] or 0), r['out'])
+    pool=sorted(rows, key=lambda r: r['t'])
+    ours=[]
+    for want in [(u['input'], u['output']) for u in usage]:
+        hits=[r for r in pool if key(r)==want]
+        if not hits: return None, rows
+        ours.append(hits[0]); pool.remove(hits[0])
+    if any(key(r) in {(u['input'], u['output']) for u in usage} for r in pool): return None, rows
+    return ours, pool
 
 
 def sandbox(folder, online, args, log, timeout):
@@ -58,7 +75,7 @@ def sandbox(folder, online, args, log, timeout):
                               stdout=f,stderr=subprocess.STDOUT,timeout=timeout).returncode
 
 
-def trial(name, live, *, line=None):
+def trial(name, live, *, line=None, resume=False):
     formal = line is not None
     prefix = '/private/tmp/haocli-formal.' if formal else '/private/tmp/haocli-pilot.'
     check(name in ORDER and str(W).startswith(prefix),'bad trial or working directory')
@@ -85,18 +102,23 @@ def trial(name, live, *, line=None):
         check(any(m['id']==MODEL and m['max_output_tokens']<=128000 for m in get('models')['data']),'model')
         seen={r['rid'] for r in requests()}
     run=root/name
-    run.mkdir()  # do not resume or overwrite a trial
     agent=run/'agent'
     project=agent/'project'
-    shutil.copytree(frozen/'project',project)
-    shutil.copyfile(frozen/'prefix.json',agent/'prefix.json')
+    if resume:
+        # Accounting only: the model is never called again for a trial that already ran.
+        check(live and run.exists() and not (run/'checked.json').exists(),'nothing to recheck')
+        seen=set(json.loads((run/'prior.json').read_text()))
+    else:
+        run.mkdir()  # do not resume or overwrite a trial
+        shutil.copytree(frozen/'project',project)
+        shutil.copyfile(frozen/'prefix.json',agent/'prefix.json')
     args=[str(BIN/'jdk/bin/java'),'-Dhaocli.llm.retry.max-attempts=1','-Dhaocli.llm.call.timeout.seconds=240',
           '-Dhaocli.context.budget.tokens=32000','-Dhaocli.tools.defer=off','-Dhaocli.memory.nested=false',
           '-Djava.net.preferIPv4Stack=true','-Djava.net.useSystemProxies=false','-cp',f'{BIN}/classes:{BIN}/hao.jar','com.haocli.agent.Formal' if formal else 'com.haocli.agent.Pilot',
           arm,spec['allowed'],str(line) if formal else '265' if key=='P1' else '107','pilot' if live else 'dry',str(CAP-used),'-1' if free else first['sent']]
-    if live:
+    if live and not resume:
         write_json(run/'prior.json',sorted(seen))
-    code=sandbox(agent,live,args,run/'agent.log',920)
+    code=0 if resume else sandbox(agent,live,args,run/'agent.log',920)
     events=[json.loads(line) for line in (agent/'events.jsonl').read_text().splitlines()]
     def values(tag):
         return [e['data'] for e in events if e['event']==tag]
@@ -111,13 +133,13 @@ def trial(name, live, *, line=None):
     if live:
         for _ in range(8):
             new=[r for r in requests() if r['rid'] not in seen]
-            if len(new)>=n: break
+            ours,foreign=match(new,usage)
+            if ours is not None: break
             time.sleep(1)
-        write_json(run/'gateway.json',new)
-        check(len(new)==n and all(r['status']==200 and r['access']=='subscription' and
-                                  r['model']=='deepseek-v4.1-flash' for r in new),'review gateway records')
-        gateway=sorted((r['in']+(r['cache_read'] or 0)+(r['cache_write'] or 0),r['out']) for r in new)
-        check(gateway==sorted((u['input'],u['output']) for u in usage),'check gateway input format')
+        write_json(run/'gateway.json',ours if ours is not None else new)
+        if foreign: write_json(run/'gateway-foreign.json',foreign)
+        check(ours is not None and all(r['status']==200 and r['access']=='subscription' and
+                                       r['model']=='deepseek-v4.1-flash' for r in ours),'review gateway records')
     original=files(frozen/'project')
     after=files(project)
     # Isolate only tool output data created by the runtime. Model has no permission to edit it.
