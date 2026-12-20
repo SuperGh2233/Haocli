@@ -69,7 +69,7 @@
 
 ## 5. 还没做的
 
-- 2026-12-20 正式对照里旧版 Context Collapse 每次请求都触发、只留 2 条，C 组多挂 3 题（[结果](../evals/results/2026-12-20-formal/README.md)）。现行做法已改为上面的稳定清理集合，`ContextCollapseReplayTest` 离线复现了旧问题，真实模型重跑还没做
+- 2026-12-20 正式对照里旧版 Context Collapse 每次请求都触发、只留 2 条，C 组多挂 3 题（[结果](../evals/results/2026-12-20-formal/README.md)）。现行做法已改为上面的稳定清理集合，`ContextCollapseReplayTest` 离线复现了旧问题。修复后三组重跑，C 组通过 11/12，与简单截断持平（[重跑结果](../evals/results/2026-12-21-rerun/README.md)）
 
 - 会话记忆摘要的真实模型对照数据（见上；实现和并发测试已有）
 - 摘要调用本身的 Token 消耗还没计入统计

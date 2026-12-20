@@ -86,9 +86,9 @@ java -jar target/haocli-1.0-SNAPSHOT.jar
 
 2026-12-20 用 12 道长会话续做题做了三组对照（DeepSeek V4.1 Flash，32K 上下文预算，每组每题一次，外部测试和隐藏用例验收）。保留历史和简单截断各过 11 题，五层策略只过 8 题：请求投影每次请求都会触发，只留最近 2 条工具结果，模型反复重读同一个文件，直到用完请求上限。简单截断用的 Token 最少，但缓存命中率只有 41%，实际扣费是保留历史的 2.14 倍。
 
-请求投影已改为只增不减的稳定清理集合，离线重放中整理次数从 20 次降到 4 次，相邻请求能复用的前缀从 53% 升到 79%。改完之后的真实模型重跑还没做，所以还不能说五层策略比简单办法更好。
+请求投影已改为只增不减的稳定清理集合。2026-12-21 修复后三组重跑：五层策略通过 11/12，与简单截断持平，因为缓存命中率更高，每成功一题的点数少 32.7%；保留历史通过 10/12，仍然最省点数。每组每题只跑一次，只能说明方向。
 
-[正式对照结果](docs/evals/results/2026-12-20-formal/README.md) · [踩坑记录](docs/articles/haocli-context-collapse-pitfall.md) · [更早的 5 题小样本对照](docs/evals/results/2026-11-28-context-ablation.md) · [历史使用指南](docs/guide.md)
+[正式对照结果](docs/evals/results/2026-12-20-formal/README.md) · [修复后重跑](docs/evals/results/2026-12-21-rerun/README.md) · [踩坑记录](docs/articles/haocli-context-collapse-pitfall.md) · [更早的 5 题小样本对照](docs/evals/results/2026-11-28-context-ablation.md) · [历史使用指南](docs/guide.md)
 
 ## 作者
 
