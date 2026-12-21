@@ -14,6 +14,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -65,6 +66,7 @@ class ConcurrentFileEditTest {
                             "第 " + round + " 轮 worker " + i + " 的修改丢了:\n" + after);
                 }
             }
+            assertFalse(ToolRegistry.hasFileWriteLock(file.toRealPath()), "用完的文件锁从表里移除");
         } finally {
             pool.shutdownNow();
         }

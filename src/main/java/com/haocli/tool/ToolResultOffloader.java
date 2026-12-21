@@ -33,7 +33,8 @@ public final class ToolResultOffloader {
     static final int DEFAULT_THRESHOLD_CHARS = 32_000;
     static final int MIN_THRESHOLD_CHARS = 2_000;
     /**
-     * 同一批工具结果合计的估算 Token 上限，超过时从最大的结果起逐个落盘，直到合计回到上限以内。
+     * 同一批工具结果合计的估算 Token 上限，超过时从最大的结果起逐个落盘，尽量让合计回到上限以内
+     * （可落盘的都处理完仍超限就停）。
      * 默认 0 表示关闭（行为和以前一样）。单条阈值按字符算，中文 30K 字符约合 2 万 Token，
      * 小窗口下一批几条就能超过预算；按 Token 算才不会把字符和 Token 混比。
      */
@@ -120,10 +121,15 @@ public final class ToolResultOffloader {
                 if (pick < 0 || tokens[i] > tokens[pick]) pick = i;
             }
             if (pick < 0) break;
+            // 先按同样格式估算摘要大小，不变小就不写盘（原文只比预览长一点时会这样），这一条保持原样，继续看下一条
+            if (com.haocli.memory.MemoryEntry.estimateTokens(projectedSummary(toolNames.get(pick), out.get(pick)))
+                    >= tokens[pick]) {
+                skipped[pick] = true;
+                continue;
+            }
             String replaced = offload(toolNames.get(pick), out.get(pick), 0);
             int replacedTokens = com.haocli.memory.MemoryEntry.estimateTokens(replaced);
             if (replacedTokens >= tokens[pick]) {
-                // 摘要没有比原文小（原文只比预览长一点时会这样）：这一条保持原样，继续看下一条
                 skipped[pick] = true;
                 continue;
             }
@@ -205,6 +211,13 @@ public final class ToolResultOffloader {
         Path file = sessionDir.resolve(fileName);
         Files.writeString(file, content, StandardCharsets.UTF_8);
         return file;
+    }
+
+    /** 落盘后摘要的样子（文件名用占位编号），只用来估算大小，不写盘。 */
+    private String projectedSummary(String toolName, String content) {
+        Path placeholder = projectRoot.resolve(OUTPUT_DIR).resolve(sessionId)
+                .resolve(String.format("%03d-%s.txt", sequence.get() + 1, sanitize(toolName)));
+        return summary(toolName, content, placeholder, HEAD_PREVIEW_CHARS);
     }
 
     private String summary(String toolName, String content, Path file, int headChars) {

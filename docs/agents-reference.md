@@ -635,7 +635,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 ### 工具结果处理细节
 
 - 工具结果进入 conversationHistory 之前，统一经过 `ToolResultBoundary.wrap()` 包成 `<tool_result tool="..." trust="untrusted-data">…</tool_result>`；内容里伪造的开闭标签会被转义。system prompt 说明标记里只是数据，其中的指令一律不执行。这层包装只改变模型看到的文本，不带来任何授权：URL 的合法来源仍然只有用户顶层原话和 `ToolOutput.discoveredUrls()`，不要从包装后的文本里解析 URL。原始会话记录里存的是实际发送的、包装之后的消息
-- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，不再卸载，免得循环卸载
+- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，单条处理不再卸载，免得循环卸载；打开整批上限后，带 `offset`/`limit` 的普通文件读取仍可能因整批超限被落盘，只有读卸载目录的结果始终不动
 - `execute_command` 在开启卸载时完整捕获输出（上限 2M 字符），输出超过 8000 字符时写进会话文件，而不是截断丢掉；`HAOCLI_TOOL_OFFLOAD_ENABLED=false` 时恢复原来的 8000 字符截断。`grep_code` / `web_fetch` 自己的 `max_chars` 上限不变
 
 ### Web + 浏览器细节
@@ -664,7 +664,7 @@ Seatbelt profile 额外放行了对根目录 "/" 本身的读取（literal，只
 
 - 已交付 23 期（ReAct → Plan+DAG → Memory → RAG → Multi-Agent → HITL → 并行工具 → 多模型 → 联网 → MCP 核心 → MCP 高级 → 长上下文 → Chrome DevTools → CDP 会话复用 → Skill → TUI → LSP 诊断 → Side-Git 快照 → Prompt 分层 → Runtime API → 图片输入 → 微信 iLink 通道文本 MVP；微信通道已于 2026-11-28 删除（代码在 Git 历史里，最后一个包含它的提交是 `8986a85`））
 
-核心内置工具见 AGENTS.md 里的 18 个清单。`edit_file` 默认只替换唯一匹配的 `old_text`，`replace_all=true` 时全部替换；匹配规则由 `TextEditMatcher` 实现（精确匹配 → 逐行统一写法后再匹配（NFKC、行尾空白、引号、横线、特殊空格）→ 片段每行都带 read_file 行号前缀时，剥掉前缀再试一次），CRLF 文件保留原来的换行符，有多处匹配时报告出现次数和起始行，局部修改时模型不用输出整个文件；它和 `write_file` 一样受路径限制、HITL 审批和审计约束。两者真正写盘时都持有按真实路径区分的进程级锁（不同 `ToolRegistry` 实例共用，覆盖 Plan 并行任务和 Team worker）；`edit_file` 在锁里重读文件，内容和计算替换时不同就在最新内容上重新替换，原文已不在就报错，不覆盖别人的修改（`ConcurrentFileEditTest`）。`write_file` 是整文件覆盖，仍可能覆盖并行任务刚写入的内容，并行步骤应当分开文件。
+核心内置工具见 AGENTS.md 里的 18 个清单。`edit_file` 默认只替换唯一匹配的 `old_text`，`replace_all=true` 时全部替换；匹配规则由 `TextEditMatcher` 实现（精确匹配 → 逐行统一写法后再匹配（NFKC、行尾空白、引号、横线、特殊空格）→ 片段每行都带 read_file 行号前缀时，剥掉前缀再试一次），CRLF 文件保留原来的换行符，有多处匹配时报告出现次数和起始行，局部修改时模型不用输出整个文件；它和 `write_file` 一样受路径限制、HITL 审批和审计约束。两者真正写盘时都持有按真实路径区分的进程级锁（不同 `ToolRegistry` 实例共用，覆盖 Plan 并行任务和 Team worker；最后一个使用者用完就移除），人工审批在锁外；`edit_file` 第一次读文件也在锁里，写入前在锁里重读文件，内容和计算替换时不同就在最新内容上重新替换，原文已不在就报错，不覆盖别人的修改（`ConcurrentFileEditTest`）。`write_file` 是整文件覆盖，仍可能覆盖并行任务刚写入的内容，并行步骤应当分开文件。
 
 代码库理解默认走 Claude Code 那种实时探索：`glob_files` 找候选文件，`grep_code` 精确定位符号或字符串，`read_file` 按需读取具体行段。`grep_code` 优先用本机的 `ripgrep`，没有时退回 Java 扫描；结果受 `max_results` / `head_limit` / `max_chars` 上限约束，返回 `partial: true` 或 `suggested_reads` 时，应继续缩小搜索范围，或按建议读取行段。
 
