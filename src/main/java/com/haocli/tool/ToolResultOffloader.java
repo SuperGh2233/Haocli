@@ -87,7 +87,8 @@ public final class ToolResultOffloader {
 
     /**
      * 按整批合计控制上下文里的结果大小：合计超过 {@link #batchMaxTokens()} 时，从估算 Token 最大的结果起
-     * 逐个落盘（同样大时先落靠前的），直到合计回到上限以内或没有可落盘的结果。结果的数量和顺序不变，
+     * 逐个落盘（同样大时先落靠前的），直到合计回到上限以内或没有可落盘的结果（所以不保证一定回到上限以内）。
+     * 落盘后摘要不比原文小的那条保持原样，继续处理下一条。结果的数量和顺序不变，
      * 只替换被落盘那几条的正文；已经落过盘的、读回落盘文件的、不到 {@link #MIN_THRESHOLD_CHARS} 字符的不动。
      *
      * @return 和输入等长的新正文列表；没有变化时返回同一个列表
@@ -106,11 +107,12 @@ public final class ToolResultOffloader {
             total += tokens[i];
         }
         boolean changed = false;
+        boolean[] skipped = new boolean[out.size()];
         while (total > batchMaxTokens) {
             int pick = -1;
             for (int i = 0; i < out.size(); i++) {
                 String content = out.get(i);
-                if (content == null || content.length() <= MIN_THRESHOLD_CHARS
+                if (skipped[i] || content == null || content.length() <= MIN_THRESHOLD_CHARS
                         || content.startsWith(OFFLOAD_MARKER)
                         || readsOffloadedOutput(toolNames.get(i), argumentsJson.get(i))) {
                     continue;
@@ -120,7 +122,11 @@ public final class ToolResultOffloader {
             if (pick < 0) break;
             String replaced = offload(toolNames.get(pick), out.get(pick), 0);
             int replacedTokens = com.haocli.memory.MemoryEntry.estimateTokens(replaced);
-            if (replacedTokens >= tokens[pick]) break;
+            if (replacedTokens >= tokens[pick]) {
+                // 摘要没有比原文小（原文只比预览长一点时会这样）：这一条保持原样，继续看下一条
+                skipped[pick] = true;
+                continue;
+            }
             total -= tokens[pick] - replacedTokens;
             tokens[pick] = replacedTokens;
             out.set(pick, replaced);
@@ -290,10 +296,14 @@ public final class ToolResultOffloader {
         }
     }
 
+    /** 系统属性 → 进程环境变量 → .env 文件（和 .env.example 的写法一致）。 */
     private static String configValue(String property, String env) {
         String raw = System.getProperty(property);
         if (raw == null || raw.isBlank()) {
             raw = System.getenv(env);
+        }
+        if (raw == null || raw.isBlank()) {
+            raw = com.haocli.config.DotEnv.lookupNonBlank(env);
         }
         return raw == null || raw.isBlank() ? null : raw;
     }

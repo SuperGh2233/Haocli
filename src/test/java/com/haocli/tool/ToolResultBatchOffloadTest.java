@@ -143,6 +143,22 @@ class ToolResultBatchOffloadTest {
         assertSame(batch, registry.offloadBatchForContext(batch), "上限为 0 时整批原样返回");
     }
 
+    @Test
+    void aResultWhoseSummaryIsNotSmallerIsSkippedAndTheRestAreStillOffloaded() {
+        ToolResultOffloader offloader = new ToolResultOffloader(projectRoot, true, 32_000, 2_000);
+        // 2,050 个汉字约 1,367 Token，是最大的一条；摘要带 2,000 字开头预览和说明，反而不比原文小。
+        String notShrinkable = "汉".repeat(2_050);
+        // 5,000 个英文字符约 1,250 Token；摘要只留首尾预览，能明显变小。
+        String shrinkable = "a".repeat(5_000);
+        List<String> contents = List.of(notShrinkable, shrinkable);
+
+        List<String> out = offloader.offloadBatchIfOversized(names(2), args(2), contents);
+
+        assertEquals(notShrinkable, out.get(0), "摘要不比原文小的那条保持原样");
+        assertTrue(out.get(1).startsWith(ToolResultOffloader.OFFLOAD_MARKER),
+                "跳过它之后继续处理下一条（以前会直接退出，整批都不处理）");
+    }
+
     /** 每条 3 万字符左右的中文（不到 32,000 字符的单条阈值），越往后越大，末尾带一个表情符号。 */
     private static List<String> cjkBatch(int count) {
         List<String> contents = new ArrayList<>();
