@@ -16,33 +16,18 @@
   "arms": [
     "B",
     "C",
-    "A"
+    "A",
+    "D"
   ],
   "window": 256000,
   "caps": {
     "A": 80.0,
     "B": 100.0,
-    "C": 120.0
+    "C": 120.0,
+    "D": 60.0
   },
   "runtime": "a2d1cddc0c748a46a17e25be845e8816dba4bae2cf21dceccd0cfe921699bee1",
   "summary": {
-    "A": {
-      "passed": 3,
-      "requests": 49,
-      "overflows": 4,
-      "firstOverflowTask": "11",
-      "collapses": 0,
-      "snips": 0,
-      "summaries": 0,
-      "emergencies": 0,
-      "input": 6595410,
-      "cached": 6365440,
-      "output": 86737,
-      "hitRate": 0.9651,
-      "credits": "25.53",
-      "creditsPerPass": "8.51",
-      "skipped": 0
-    },
     "B": {
       "passed": 11,
       "requests": 53,
@@ -75,6 +60,40 @@
       "hitRate": 0.8843,
       "credits": "39.33",
       "creditsPerPass": "3.58",
+      "skipped": 0
+    },
+    "A": {
+      "passed": 3,
+      "requests": 49,
+      "overflows": 4,
+      "firstOverflowTask": "11",
+      "collapses": 0,
+      "snips": 0,
+      "summaries": 0,
+      "emergencies": 0,
+      "input": 6595410,
+      "cached": 6365440,
+      "output": 86737,
+      "hitRate": 0.9651,
+      "credits": "25.53",
+      "creditsPerPass": "8.51",
+      "skipped": 0
+    },
+    "D": {
+      "passed": 11,
+      "requests": 46,
+      "overflows": 0,
+      "firstOverflowTask": null,
+      "collapses": 2,
+      "snips": 0,
+      "summaries": 0,
+      "emergencies": 0,
+      "input": 5865315,
+      "cached": 5092864,
+      "output": 39212,
+      "hitRate": 0.8683,
+      "credits": "74.85",
+      "creditsPerPass": "6.80",
       "skipped": 0
     }
   }
