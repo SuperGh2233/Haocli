@@ -155,6 +155,11 @@ class ToolResultBatchOffloadTest {
         List<String> out = offloader.offloadBatchIfOversized(names(2), args(2), contents);
 
         assertEquals(notShrinkable, out.get(0), "摘要不比原文小的那条保持原样");
+        try (var files = Files.list(projectRoot.resolve(offloader.sessionDirectory()))) {
+            assertEquals(1, files.count(), "跳过的那条不写盘，只有真正落盘的一条留下文件");
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
         assertTrue(out.get(1).startsWith(ToolResultOffloader.OFFLOAD_MARKER),
                 "跳过它之后继续处理下一条（以前会直接退出，整批都不处理）");
     }

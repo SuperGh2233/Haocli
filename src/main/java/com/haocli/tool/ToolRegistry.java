@@ -633,7 +633,8 @@ public class ToolRegistry {
             throw new IllegalArgumentException("目标不是已有的普通文件: " + path);
         }
         try {
-            String before = Files.readString(safe, StandardCharsets.UTF_8);
+            // 读也在文件锁里：并行任务写文件时会先截空再写入，锁外读可能读到半个文件
+            String before = withFileWriteLock(safe, () -> Files.readString(safe, StandardCharsets.UTF_8));
             TextEditMatcher.Result edit = TextEditMatcher.apply(before, oldText, newText, replaceAll, path);
             String after = edit.content();
             if (after.equals(before)) {
@@ -2017,26 +2018,49 @@ public class ToolRegistry {
     }
 
     /**
+     * 按真实路径区分的进程级写锁：不同 ToolRegistry 实例（Team worker、并行 Plan 任务）也共用。
+     * 每个路径记着正在用的线程数，最后一个用完就从表里移除，表不会随编辑过的文件数一直增长。
+     */
+    private static final ConcurrentHashMap<Path, FileLock> FILE_WRITE_LOCKS = new ConcurrentHashMap<>();
+
+    private static final class FileLock {
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        int users;
+    }
+
+    private static <T> T withFileWriteLock(Path target, LockedBody<T> body) throws Exception {
+        Path key = target.toAbsolutePath().normalize();
+        FileLock entry = FILE_WRITE_LOCKS.compute(key, (ignored, existing) -> {
+            FileLock current = existing == null ? new FileLock() : existing;
+            current.users++;
+            return current;
+        });
+        try {
+            entry.lock.lockInterruptibly();
+            try {
+                return body.run();
+            } finally {
+                entry.lock.unlock();
+            }
+        } finally {
+            FILE_WRITE_LOCKS.compute(key, (ignored, existing) -> {
+                if (existing == null) return null;
+                existing.users--;
+                return existing.users == 0 ? null : existing;
+            });
+        }
+    }
+
+    /** 这个路径当前是否还登记着文件锁，测试用（只看自己的路径，不受其他测试影响）。 */
+    static boolean hasFileWriteLock(Path target) {
+        return FILE_WRITE_LOCKS.containsKey(target.toAbsolutePath().normalize());
+    }
+
+    /**
      * 写文件并区分两种出错：文件打不开（目标是目录、没有权限、父路径不是目录）时一个字节都没动，
      * 是明确的失败，模型可以换个做法；打开成功后写入或关闭出错，原内容可能已被截断或只写了一半，
      * 结果未知，交给副作用保护登记待核实。成功返回 null。
      */
-    /** 按真实路径区分的进程级写锁：不同 ToolRegistry 实例（Team worker、并行 Plan 任务）也共用。 */
-    private static final ConcurrentHashMap<Path, java.util.concurrent.locks.ReentrantLock> FILE_WRITE_LOCKS =
-            new ConcurrentHashMap<>();
-
-    private static <T> T withFileWriteLock(Path target, LockedBody<T> body) throws Exception {
-        Path key = target.toAbsolutePath().normalize();
-        java.util.concurrent.locks.ReentrantLock lock =
-                FILE_WRITE_LOCKS.computeIfAbsent(key, ignored -> new java.util.concurrent.locks.ReentrantLock());
-        lock.lockInterruptibly();
-        try {
-            return body.run();
-        } finally {
-            lock.unlock();
-        }
-    }
-
     static ToolOutput writeContent(Path target, String content, String displayPath) {
         OutputStream out;
         try {
