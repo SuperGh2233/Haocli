@@ -67,7 +67,7 @@ public class MemoryRetriever {
                 .filter(entry -> LongTermMemory.isVisibleInProject(entry, projectKey))
                 .map(entry -> new ScoredEntry(entry, computeRelevanceScore(entry, query) * 1.2, false))
                 .filter(scoredEntry -> scoredEntry.score() > 0)
-                // 分数相同时新写入的排前面：时间加权 24 小时后固定为 0.5，新旧冲突的两条（如“超时 30 秒”和
+                // 分数相同时新写入的排前面：时间加权 12 小时后固定为 0.5，新旧冲突的两条（如“超时 30 秒”和
                 // “已改为 60 秒”）分数常常一样，以前按存储顺序排，旧值可能在前。
                 .sorted(Comparator.comparingDouble(ScoredEntry::score).reversed()
                         .thenComparing((ScoredEntry scored) -> scored.entry().getTimestamp(), Comparator.reverseOrder())
@@ -187,7 +187,7 @@ public class MemoryRetriever {
         // 3. 时间衰减（越近分数越高，简单实现）
         long ageMs = System.currentTimeMillis() - entry.getTimestamp().toEpochMilli();
         double ageHours = ageMs / (1000.0 * 60 * 60);
-        double timeDecay = Math.max(0.5, 1.0 - ageHours / 24.0); // 24小时内从1.0衰减到0.5
+        double timeDecay = Math.max(0.5, 1.0 - ageHours / 24.0); // 12 小时内从 1.0 降到 0.5，之后固定为 0.5
 
         return keywordScore * timeDecay;
     }
