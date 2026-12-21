@@ -9,6 +9,8 @@
 | [项目收尾与上下文实验](plans/active/PLAN-20261220-haocli-closeout.md) | active | 收尾目标、三组实验设计、预算、停止条件和当前进度 |
 | [Context Collapse 稳定清理修复](plans/active/PLAN-20261220-context-collapse-fix.md) | completed | 正式对照暴露的反复重读问题、改法、离线验证和重跑方案 |
 | [12 题上下文正式对照](evals/results/2026-12-20-formal/README.md) | completed | 三组各 12 次的通过率、缓存命中率、点数和失败机制 |
+| [长会话超窗口实验](evals/results/2026-12-21-long-session/README.md) | completed | 同一会话连续修 12 题、256K 模拟窗口：保留历史 3/12，当前策略 11/12 |
+| [长会话实验计划](plans/active/PLAN-20261221-long-session-window.md) | completed | 设计、开跑前登记的判定标准和预算 |
 | [修复后三组重跑](evals/results/2026-12-21-rerun/README.md) | completed | 按开跑前登记的标准判定修复有效：C 组 11/12，点数比简单截断少 32.7% |
 | [架构收敛路线](plans/active/HAO-ARCHITECTURE-ROADMAP.md) | active | 2026-11-28 冲刺完成项、未完成项和下一步 |
 | [可恢复 Harness 审计与升级](plans/active/PLAN-20261128-recoverable-harness.md) | active | 六个模块的代码审计、后续顺序与 P0 经验记忆验收 |
