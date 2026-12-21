@@ -637,9 +637,8 @@ public class ToolRegistry {
             String before;
             try {
                 before = withFileWriteLock(safe, () -> Files.readString(safe, StandardCharsets.UTF_8));
-            } catch (InterruptedException e) {
-                // 等锁时被取消：恢复中断标志，按取消返回，不当成执行失败
-                Thread.currentThread().interrupt();
+            } catch (WriteNotStartedException e) {
+                // 等锁时被取消或中断（中断标志已恢复）：按取消返回，不当成执行失败
                 return ToolOutput.cancelled("用户取消了此次工具调用");
             }
             TextEditMatcher.Result edit = TextEditMatcher.apply(before, oldText, newText, replaceAll, path);
@@ -1754,8 +1753,17 @@ public class ToolRegistry {
     }
 
     @FunctionalInterface
-    private interface LockedBody<T> {
+    interface LockedBody<T> {
         T run() throws Exception;
+    }
+
+    /** 等文件写锁时被取消或中断：文件还没动过。中断时已恢复中断标志。 */
+    static final class WriteNotStartedException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        WriteNotStartedException() {
+            super("等待文件写锁时被取消");
+        }
     }
 
     private ToolOutput invokeTool(String name, JsonNode arguments, boolean mayMutate, Runnable beforeInvoke,
@@ -1797,6 +1805,10 @@ public class ToolRegistry {
             ToolOutput output;
             try {
                 output = invokeWithApproval(beforeInvoke, action);
+            } catch (WriteNotStartedException e) {
+                // 还在等文件写锁就被取消或中断，文件一个字节都没动：按取消处理，不留待核实记录
+                attempt.complete();
+                return ToolOutput.cancelled("用户取消了此次工具调用");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return effectUnconfirmed(ToolStatus.UNKNOWN, "工具执行被中断，副作用待核实。", id);
@@ -2035,7 +2047,7 @@ public class ToolRegistry {
         int users;
     }
 
-    private static <T> T withFileWriteLock(Path target, LockedBody<T> body) throws Exception {
+    static <T> T withFileWriteLock(Path target, LockedBody<T> body) throws Exception {
         Path key = target.toAbsolutePath().normalize();
         FileLock entry = FILE_WRITE_LOCKS.compute(key, (ignored, existing) -> {
             FileLock current = existing == null ? new FileLock() : existing;
@@ -2043,8 +2055,17 @@ public class ToolRegistry {
             return current;
         });
         try {
-            entry.lock.lockInterruptibly();
             try {
+                entry.lock.lockInterruptibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new WriteNotStartedException();
+            }
+            try {
+                // 等锁期间可能已经取消（取消只设标记、不中断线程），拿到锁后再看一次
+                if (CancellationContext.isCancelled()) {
+                    throw new WriteNotStartedException();
+                }
                 return body.run();
             } finally {
                 entry.lock.unlock();
