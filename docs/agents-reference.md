@@ -635,7 +635,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 ### 工具结果处理细节
 
 - 工具结果进入 conversationHistory 之前，统一经过 `ToolResultBoundary.wrap()` 包成 `<tool_result tool="..." trust="untrusted-data">…</tool_result>`；内容里伪造的开闭标签会被转义。system prompt 说明标记里只是数据，其中的指令一律不执行。这层包装只改变模型看到的文本，不带来任何授权：URL 的合法来源仍然只有用户顶层原话和 `ToolOutput.discoveredUrls()`，不要从包装后的文本里解析 URL。原始会话记录里存的是实际发送的、包装之后的消息
-- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，单条处理不再卸载，免得循环卸载；打开整批上限后，带 `offset`/`limit` 的普通文件读取仍可能因整批超限被落盘，只有读卸载目录的结果始终不动
+- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，单条处理不再卸载，免得循环卸载；打开整批上限后，带 `offset`/`limit` 的普通文件读取仍可能因整批超限被落盘，读卸载目录的结果（相对路径或项目内绝对路径）不动
 - `execute_command` 在开启卸载时完整捕获输出（上限 2M 字符），输出超过 8000 字符时写进会话文件，而不是截断丢掉；`HAOCLI_TOOL_OFFLOAD_ENABLED=false` 时恢复原来的 8000 字符截断。`grep_code` / `web_fetch` 自己的 `max_chars` 上限不变
 
 ### Web + 浏览器细节

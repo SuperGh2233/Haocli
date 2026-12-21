@@ -127,9 +127,19 @@ public final class ToolResultOffloader {
                 skipped[pick] = true;
                 continue;
             }
-            String replaced = offload(toolNames.get(pick), out.get(pick), 0);
-            int replacedTokens = com.haocli.memory.MemoryEntry.estimateTokens(replaced);
+            Written written = writeAndSummarize(toolNames.get(pick), out.get(pick));
+            String replaced = written == null ? null : written.summary();
+            int replacedTokens = replaced == null ? Integer.MAX_VALUE
+                    : com.haocli.memory.MemoryEntry.estimateTokens(replaced);
             if (replacedTokens >= tokens[pick]) {
+                // 预估和实际可能差一点（并行落盘时文件编号会多一位）：实际没变小就删掉刚写的文件，保持原文
+                if (written != null) {
+                    try {
+                        Files.deleteIfExists(written.file());
+                    } catch (IOException e) {
+                        log.warn("删除未使用的落盘文件失败: {}", written.file());
+                    }
+                }
                 skipped[pick] = true;
                 continue;
             }
@@ -178,6 +188,20 @@ public final class ToolResultOffloader {
         }
     }
 
+    private record Written(String summary, Path file) {
+    }
+
+    /** 整批处理用：写盘并返回摘要和文件；写盘失败返回 null（这一条保持原文，不截断）。 */
+    private Written writeAndSummarize(String toolName, String content) {
+        try {
+            Path file = write(toolName, content);
+            return new Written(summary(toolName, content, file, HEAD_PREVIEW_CHARS), file);
+        } catch (IOException | RuntimeException e) {
+            log.warn("整批落盘写文件失败，保持原文: tool={}, error={}", toolName, e.getMessage());
+            return null;
+        }
+    }
+
     private boolean isExempt(String toolName, String argumentsJson) {
         if (!"read_file".equals(toolName)) {
             return false;
@@ -190,12 +214,21 @@ public final class ToolResultOffloader {
     }
 
     /** 读回已落盘的输出：再落一次会形成“读回 → 落盘 → 再读回”的循环。 */
-    private static boolean readsOffloadedOutput(String toolName, String argumentsJson) {
+    private boolean readsOffloadedOutput(String toolName, String argumentsJson) {
         if (!"read_file".equals(toolName)) {
             return false;
         }
-        String path = parseArgs(argumentsJson).path("path").asText("").replace('\\', '/');
-        return path.startsWith(OUTPUT_DIR) || path.startsWith("./" + OUTPUT_DIR);
+        String raw = parseArgs(argumentsJson).path("path").asText("").replace('\\', '/');
+        if (raw.isBlank()) {
+            return false;
+        }
+        try {
+            // 相对路径、./ 开头和项目内绝对路径都按解析后的位置判断
+            Path resolved = projectRoot.resolve(raw).normalize();
+            return resolved.startsWith(projectRoot.resolve(OUTPUT_DIR));
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     private Path write(String toolName, String content) throws IOException {

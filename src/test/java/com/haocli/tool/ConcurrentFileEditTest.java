@@ -73,6 +73,27 @@ class ConcurrentFileEditTest {
     }
 
     @Test
+    void cancelledWhileWaitingIsReportedAsCancelledAndKeepsTheInterruptFlag() throws Exception {
+        ToolRegistry registry = new ToolRegistry();
+        registry.setProjectPath(projectRoot.toString());
+        Files.writeString(projectRoot.resolve("B.java"), "x = 1;\n");
+
+        Thread.currentThread().interrupt();
+        String result;
+        boolean stillInterrupted;
+        try {
+            result = registry.executeTool("edit_file",
+                    "{\"path\":\"B.java\",\"old_text\":\"x = 1;\",\"new_text\":\"x = 2;\"}");
+        } finally {
+            stillInterrupted = Thread.interrupted();
+        }
+
+        assertTrue(stillInterrupted, "中断标志不能丢");
+        assertTrue(result.contains("取消"), result);
+        assertEquals("x = 1;\n", Files.readString(projectRoot.resolve("B.java")), "取消时不改文件");
+    }
+
+    @Test
     void editStillFailsCleanlyWhenTheTextIsGone() throws Exception {
         ToolRegistry registry = new ToolRegistry();
         registry.setProjectPath(projectRoot.toString());
