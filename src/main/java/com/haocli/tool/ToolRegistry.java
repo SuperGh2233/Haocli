@@ -634,7 +634,14 @@ public class ToolRegistry {
         }
         try {
             // 读也在文件锁里：并行任务写文件时会先截空再写入，锁外读可能读到半个文件
-            String before = withFileWriteLock(safe, () -> Files.readString(safe, StandardCharsets.UTF_8));
+            String before;
+            try {
+                before = withFileWriteLock(safe, () -> Files.readString(safe, StandardCharsets.UTF_8));
+            } catch (InterruptedException e) {
+                // 等锁时被取消：恢复中断标志，按取消返回，不当成执行失败
+                Thread.currentThread().interrupt();
+                return ToolOutput.cancelled("用户取消了此次工具调用");
+            }
             TextEditMatcher.Result edit = TextEditMatcher.apply(before, oldText, newText, replaceAll, path);
             String after = edit.content();
             if (after.equals(before)) {
