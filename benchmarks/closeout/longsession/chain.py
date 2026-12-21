@@ -23,7 +23,7 @@ FIX = run.FIX
 DATA = run.DATA
 CHAIN = W/'chain'
 WINDOW = 256_000
-CAPS = {'A': 80.0, 'B': 100.0, 'C': 120.0}   # estimated points per arm
+CAPS = {'A': 80.0, 'B': 100.0, 'C': 120.0, 'D': 60.0}   # estimated points per arm
 TOKEN_CAP = 60_000_000                         # tokens per arm
 SEED = 20261220
 
@@ -131,7 +131,7 @@ def gateway_rows():
 
 def run_arm(arm, mode):
     live = mode == 'live'
-    check(arm in 'ABC' and mode in ('dry', 'live'), 'arm or mode')
+    check(arm in 'ABCD' and mode in ('dry', 'live'), 'arm or mode')
     manifest = load(CHAIN/'manifest.json')
     check(manifest['chain'] == digest((CHAIN/'chain.json').read_bytes()), 'chain changed')
     if live:
