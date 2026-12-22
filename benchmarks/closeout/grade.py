@@ -15,7 +15,10 @@ from cases import CASES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# Identity recorded in the frozen results. The 2026-12-22 history rewrite made this commit unreachable.
 BASE = '841d3c284f75a9e0098aae6f676317eb8aad1121'
+# The same commit after the rewrite: pom.xml and src/main are identical, three test files differ in sample text.
+SOURCE = '8688c811d48f7d37cbd2e09691cec8bda8d14887'
 PREFIX = 'src/test/java/com/haocli/'
 
 
@@ -30,7 +33,7 @@ def write_json(path, obj):
 
 def snapshot(where):
     # No local .env, settings, credentials, model caches, build output or project history.
-    archive = subprocess.check_output(['git', 'archive', BASE, 'pom.xml', 'src'], cwd=ROOT)
+    archive = subprocess.check_output(['git', 'archive', SOURCE, 'pom.xml', 'src'], cwd=ROOT)
     subprocess.run(['tar', 'xf', '-', '-C', str(where)], input=archive, check=True)
 
 
