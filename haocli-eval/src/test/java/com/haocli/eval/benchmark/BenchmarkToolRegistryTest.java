@@ -129,7 +129,7 @@ class BenchmarkToolRegistryTest {
         List<com.haocli.tool.ToolRegistry.ToolExecutionResult> observed = new ArrayList<>();
         registry.setExecutionObserver(observed::add);
 
-        var policy = com.haocli.tool.TurnToolPolicy.forExplicitTask("Read local files only", false, false);
+        var policy = com.haocli.tool.TurnToolPolicy.fromUserInput("Read local files only", false, false);
         List<com.haocli.tool.ToolRegistry.ToolExecutionResult> returned = policy.execute(registry, List.of(
                 new com.haocli.tool.ToolRegistry.ToolInvocation(
                         "call-2", "write_file", "{\"path\":\"blocked.txt\",\"content\":\"x\"}"),
@@ -156,7 +156,7 @@ class BenchmarkToolRegistryTest {
         registry.setProjectPath(workspace.toString());
         List<com.haocli.tool.ToolRegistry.ToolExecutionResult> observed = new ArrayList<>();
         registry.setExecutionObserver(observed::add);
-        var policy = com.haocli.tool.TurnToolPolicy.forExplicitTask("Read local files only", false, false);
+        var policy = com.haocli.tool.TurnToolPolicy.fromUserInput("Read local files only", false, false);
         var calls = List.of(
                 new com.haocli.tool.ToolRegistry.ToolInvocation("deny-first", "write_file", "{\"path\":\"blocked.txt\",\"content\":\"x\"}"),
                 new com.haocli.tool.ToolRegistry.ToolInvocation("read", "read_file", "{\"path\":\"input.txt\"}"),
@@ -175,7 +175,7 @@ class BenchmarkToolRegistryTest {
         BenchmarkToolRegistry registry = new BenchmarkToolRegistry(BenchmarkToolProfile.REASONING_ONLY);
         registry.setExecutionObserver(null);
 
-        var policy = com.haocli.tool.TurnToolPolicy.forExplicitTask("Read local files only", false, false);
+        var policy = com.haocli.tool.TurnToolPolicy.fromUserInput("Read local files only", false, false);
         List<com.haocli.tool.ToolRegistry.ToolExecutionResult> results = policy.execute(registry, List.of(
                 new com.haocli.tool.ToolRegistry.ToolInvocation(
                         "call-1", "read_file", "{\"path\":\"README.md\"}")), policy.expose(registry.getToolDefinitions()));

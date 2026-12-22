@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TurnToolPolicyTest {
     @Test
     void steeringOnlyTightensAndForkInheritsWithoutNewUrlAuthority() {
-        TurnToolPolicy policy = TurnToolPolicy.forExplicitTask("搜索资料 https://original.example/");
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("搜索资料 https://original.example/");
         policy.tightenWithUserInput("访问 https://new.example/，记住我的喜好，连接浏览器");
         RecordingRegistry registry = new RecordingRegistry();
         var denied = policy.execute(registry, List.of(invocation("new", "web_fetch",
@@ -31,7 +31,7 @@ class TurnToolPolicyTest {
         assertFalse(denied.get(0).successful());
         assertTrue(registry.executed.isEmpty());
         for (String constraint : List.of("不要联网", "只用本地资料", "no web")) {
-            TurnToolPolicy root = TurnToolPolicy.forExplicitTask("搜索资料 https://original.example/");
+            TurnToolPolicy root = TurnToolPolicy.fromUserInput("搜索资料 https://original.example/");
             root.tightenWithUserInput(constraint);
             root.tightenWithUserInput("现在可以联网了 https://new.example/");
             TurnToolPolicy child = root.forkWithTrustedUrls(List.of());
@@ -53,30 +53,25 @@ class TurnToolPolicyTest {
             "https://mp.weixin.qq.com/s/X1kQ_5tHZgO-zJfQrN1z2g";
 
     @Test
-    void markedHeadlineHidesWebToolsButKeepsLocalTools() {
+    void aBareTitleCannotMakeAGuessedUrlFetchable() {
         TurnToolPolicy policy = TurnToolPolicy.fromUserInput(INCIDENT_TITLE);
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
         RecordingRegistry registry = new RecordingRegistry();
 
         List<ToolExecutionResult> results = policy.execute(registry, List.of(
                 invocation("fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}"),
-                invocation("search", "web_search", "{\"query\":\"375员工\"}"),
                 invocation("file", "read_file", "{\"path\":\"README.md\"}")), exposure);
 
-        assertTrue(policy.headlineOnly());
-        assertTrue(exposure.allowedNames().contains("read_file"));
-        assertFalse(exposure.allowedNames().contains("web_search"));
         assertFalse(exposure.allowedNames().contains("web_fetch"));
         assertTrue(policy.visibleToolCalls(List.of(
                 toolCall("fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}")), exposure).isEmpty());
         assertEquals(List.of("read_file"), registry.executed.stream().map(ToolInvocation::name).toList());
-        assertTrue(results.get(0).result().contains("[NO_ACTION]"), results.get(0).result());
-        assertTrue(results.get(1).result().contains("[NO_ACTION]"), results.get(1).result());
+        assertTrue(results.get(0).result().contains("[UNGROUNDED_URL]"), results.get(0).result());
     }
 
     @Test
     void headlinesNeverLoseLocalToolsOrGainUngroundedFetch() {
-        // 自然语言判断只能收紧：标题再像命令，也只影响联网工具；没有可信 URL 时 web_fetch 始终不可见
+        // 标题再像命令也不会放开抓取：没有可信 URL 时 web_fetch 始终不能用
         List<String> headlines = List.of(
                 "打开 Agent 世界的大门：从 Tool Calling 到 MCP",
                 "搜索改变编程的方式：AI Agent 实战",
@@ -93,16 +88,31 @@ class TurnToolPolicyTest {
     }
 
     @Test
-    void onlyHighPrecisionHeadlineMarkersHideWebSearch() {
-        for (String marked : List.of(
+    void sentencesThatLookLikeTitlesOrTextEditsKeepTheWebTools() {
+        // 以前这些话会被当成“一个标题”或“改一段文本”，搜索、装依赖、拉代码都不让做
+        for (String input : List.of(
+                "登录报错：为什么 token 会过期？",
                 "DeepSeek V4 发布：百万上下文真的有用吗？（附面试题）",
-                "DeepSeek V4 发布：百万上下文真的有用吗？",
                 "《Agent 工程实践》",
-                "# 第一章 ReAct 循环")) {
-            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(marked);
-            assertTrue(policy.headlineOnly(), marked);
-            assertFalse(policy.expose(definitions()).allowedNames().contains("web_search"), marked);
+                "# 第一章 ReAct 循环",
+                "把登录页的标题去掉，然后把依赖装上",
+                "把这段重复代码删除，再拉一下最新代码",
+                "润色这段文案")) {
+            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(input);
+            RecordingRegistry registry = new RecordingRegistry();
+
+            policy.execute(registry, List.of(
+                    invocation("search", "web_search", "{\"query\":\"x\"}"),
+                    command("npm install"),
+                    command("git pull")), policy.expose(definitions()));
+
+            assertEquals(List.of("web_search", "execute_command", "execute_command"),
+                    registry.executed.stream().map(ToolInvocation::name).toList(), input);
         }
+    }
+
+    @Test
+    void shortRepliesAndPlainTasksKeepCommands() {
         for (String task : List.of(
                 "进入 demo 目录，编译并运行 Hello.java",
                 "1",
@@ -110,9 +120,8 @@ class TurnToolPolicyTest {
                 "继续",
                 "把 Hello.java 里的 Hello World 改成 Hello Hao CLI",
                 "帮我搜一下《Agent 工程实践》的作者")) {
-            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(task);
-            assertFalse(policy.headlineOnly(), task);
-            assertTrue(policy.expose(definitions()).allowedNames().contains("execute_command"), task);
+            assertTrue(TurnToolPolicy.fromUserInput(task).expose(definitions())
+                    .allowedNames().contains("execute_command"), task);
         }
     }
 
@@ -890,6 +899,11 @@ class TurnToolPolicyTest {
 
     private static LlmClient.ToolCall toolCall(String id, String name, String arguments) {
         return new LlmClient.ToolCall(id, new LlmClient.ToolCall.Function(name, arguments));
+    }
+
+    private static ToolInvocation command(String command) {
+        return invocation("command", "execute_command",
+                JsonNodeFactory.instance.objectNode().put("command", command).toString());
     }
 
     private static final class RecordingRegistry extends ToolRegistry {

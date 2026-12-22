@@ -182,7 +182,7 @@ public class SubAgent {
     AgentMessage execute(AgentMessage task, PrintStream out,
                           AgentOrchestrator.ActivationObservation observation) {
         TurnToolPolicy activeToolPolicy = turnToolPolicy == null
-                ? TurnToolPolicy.forExplicitTask(
+                ? TurnToolPolicy.fromUserInput(
                         task.content(),
                         toolRegistry.isSharedBrowserSession(),
                         toolRegistry.hasAgentOwnedCurrentBrowserPage())
@@ -349,7 +349,7 @@ public class SubAgent {
 
     public AgentMessage executeWithContext(AgentMessage task, String context, PrintStream out) {
         TurnToolPolicy activeToolPolicy = turnToolPolicy == null
-                ? TurnToolPolicy.forExplicitTask(
+                ? TurnToolPolicy.fromUserInput(
                         task.content(),
                         toolRegistry.isSharedBrowserSession(),
                         toolRegistry.hasAgentOwnedCurrentBrowserPage())

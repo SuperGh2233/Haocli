@@ -48,14 +48,6 @@ public final class TurnToolPolicy {
                     + "|without\\s+(?:browsing|web\\s+search)|offline\\s+only|no\\s+web");
     private static final Pattern REQUEST_PREFIX = Pattern.compile(
             "^(?:请|请你|请帮忙|帮我|帮忙|麻烦|能否|能不能|可以帮我|我想让你|我需要你|给我)" );
-    private static final Pattern CHINESE_WEB_ACTION = Pattern.compile(
-            "^(?:先|再|然后|接着|顺便|同时|并且?)?(?:"
-                    + "(?:搜索|搜)(?:一下|下|这个|这篇|该|标题|原文|资料|最新|关于|关键词|\\s|：|:|$)"
-                    + "|(?:查一下|查查|查找|查询|查证|检索)(?:一下|下|这个|这篇|该|标题|原文|资料|最新|关于|关键词|后|\\s|：|:|$)"
-                    + "|(?:打开|访问|浏览|阅读)(?:一下)?(?:这个|这篇|该|上面|上述|链接|网页|页面|网站|公众号文章|文章)"
-                    + "|(?:打开|访问|浏览|阅读|fetch|browse)\\s*https?://)" );
-    private static final Pattern HEADLINE_SUFFIX = Pattern.compile(
-            "(?i)[（(【\\[].{0,12}(?:附|含).{0,24}(?:面试题|源码|答案|资料|清单|PDF|福利).*[）)】\\]]$");
     private static final Pattern NETWORK_COMMAND = Pattern.compile(
             "(?i)(?:^|[;&|\\s])(?:curl|wget|httpie|lynx|ssh|scp|sftp|telnet|nc)(?:$|\\s)"
                     + "|(?:^|[;&|\\s])git\\s+(?:clone|fetch|pull)(?:$|\\s)"
@@ -117,9 +109,7 @@ public final class TurnToolPolicy {
             "evaluate_script", "evaluate", "select_option", "type", "type_text", "click_at",
             "close_page", "close");
 
-    /** 输入带明确的标题 / 摘录标记且没有提出请求：本轮只收掉联网工具，本地工具照常开放。 */
-    private final boolean headlineOnly;
-    private volatile boolean explicitNoWeb;
+    /** 用户明确说了不要联网。 */
     private volatile boolean webForbidden;
     private final BrowserIntent browserIntent;
     private final boolean existingBrowserContextRequested;
@@ -143,15 +133,10 @@ public final class TurnToolPolicy {
     private final AtomicBoolean externalContentConsumed = new AtomicBoolean(false);
     private volatile boolean memoryGuardEnabled = ExternalContextTracker.guardEnabledByConfiguration();
 
-    private TurnToolPolicy(String submittedUserInput, boolean explicitTask,
+    private TurnToolPolicy(String submittedUserInput,
                            boolean sharedBrowserSession, boolean agentOwnedCurrentPage) {
         String input = submittedUserInput == null ? "" : submittedUserInput.trim();
-        this.explicitNoWeb = EXPLICIT_NO_WEB.matcher(input).find();
-        String headlineInput = explicitNoWeb ? stripNoWebConstraints(input) : input;
-        // 自然语言判断只用来收紧：命中高精度的标题标记才收掉联网工具；没命中时保持完整工具集，
-        // 漏判的代价是模型多一次只读搜索，而不是正常任务因为缺工具静默失败
-        this.headlineOnly = !explicitTask && looksLikeHeadlineOnly(headlineInput);
-        this.webForbidden = explicitNoWeb || headlineOnly || looksLikeLocalTextTransform(input);
+        this.webForbidden = EXPLICIT_NO_WEB.matcher(input).find();
         this.browserIntent = detectBrowserIntent(input);
         this.browserTabManagementRequested = BROWSER_TAB_REQUEST.matcher(input).find();
         this.existingBrowserContextRequested = EXISTING_BROWSER_CONTEXT.matcher(input).find()
@@ -167,8 +152,6 @@ public final class TurnToolPolicy {
     }
 
     private TurnToolPolicy(TurnToolPolicy source) {
-        this.headlineOnly = source.headlineOnly;
-        this.explicitNoWeb = source.explicitNoWeb;
         this.webForbidden = source.webForbidden;
         this.browserIntent = source.browserIntent;
         this.existingBrowserContextRequested = source.existingBrowserContextRequested;
@@ -189,7 +172,7 @@ public final class TurnToolPolicy {
         this.allowedTools = source.allowedTools;
     }
 
-    /** Infer whether an ordinary ReAct input contains an actual task. */
+    /** 从用户亲手输入的原文算出这一轮的边界：给了哪些网址，有没有说不要联网，要不要操作浏览器。 */
     public static TurnToolPolicy fromUserInput(String submittedUserInput) {
         return fromUserInput(submittedUserInput, false, false);
     }
@@ -197,20 +180,7 @@ public final class TurnToolPolicy {
     public static TurnToolPolicy fromUserInput(String submittedUserInput,
                                                boolean sharedBrowserSession,
                                                boolean agentOwnedCurrentPage) {
-        return new TurnToolPolicy(
-                submittedUserInput, false, sharedBrowserSession, agentOwnedCurrentPage);
-    }
-
-    /** Use for an already explicit task envelope while retaining no-web and URL rules. */
-    public static TurnToolPolicy forExplicitTask(String submittedUserInput) {
-        return forExplicitTask(submittedUserInput, false, false);
-    }
-
-    public static TurnToolPolicy forExplicitTask(String submittedUserInput,
-                                                 boolean sharedBrowserSession,
-                                                 boolean agentOwnedCurrentPage) {
-        return new TurnToolPolicy(
-                submittedUserInput, true, sharedBrowserSession, agentOwnedCurrentPage);
+        return new TurnToolPolicy(submittedUserInput, sharedBrowserSession, agentOwnedCurrentPage);
     }
 
     /** Isolates URL discovery state for a parallel plan task or team worker. */
@@ -232,7 +202,6 @@ public final class TurnToolPolicy {
     /** 批次安全点只增加禁止联网限制；不解析新 URL、浏览器权限或记忆授权。 */
     public void tightenWithUserInput(String input) {
         if (input != null && EXPLICIT_NO_WEB.matcher(input).find()) {
-            explicitNoWeb = true;
             webForbidden = true;
         }
     }
@@ -336,10 +305,7 @@ public final class TurnToolPolicy {
     private boolean permitted(LlmClient.Tool definition) {
         String name = definition.name();
         boolean hasGroundedUrl = !groundedUrls.isEmpty();
-        if (explicitNoWeb && isPotentialExternalTool(definition)) {
-            return false;
-        }
-        if (webForbidden && isExternalWebTool(name)) {
+        if (webForbidden && isPotentialExternalTool(definition)) {
             return false;
         }
         if (!hasGroundedUrl && isWebFetchTool(name)) {
@@ -456,13 +422,9 @@ public final class TurnToolPolicy {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, "当前分支只能使用只读工具，不能调用 " + name + "。");
         }
         boolean networkCommand = isNetworkCommand(invocation);
-        if (headlineOnly && (isExternalWebTool(name) || networkCommand)) {
-            return Decision.deny(ReasonCode.NO_ACTION,
-                    "当前输入看起来只是一个标题或摘录，没有说明要做什么。本轮不开放联网工具；请先询问用户希望如何处理。");
-        }
         if (webForbidden && (isExternalWebTool(name) || networkCommand)) {
             return Decision.deny(ReasonCode.WEB_FORBIDDEN,
-                    "用户明确要求不要联网，或当前请求只需要处理已有文本。请仅使用本地上下文。");
+                    "用户明确要求不要联网。请仅使用本地上下文。");
         }
 
         List<String> argumentUrls = extractInvocationUrls(invocation.argumentsJson());
@@ -555,11 +517,6 @@ public final class TurnToolPolicy {
         }
     }
 
-    /** 本轮是否因为输入只是标题 / 摘录而收掉了联网工具；调用方据此提示用户补充意图。 */
-    public boolean headlineOnly() {
-        return headlineOnly;
-    }
-
     /** 当前分支是否已接触外部内容（含会话中更早的轮次）；供测试和诊断使用。 */
     public boolean hasConsumedExternalContent() {
         return externalContentConsumed.get();
@@ -648,73 +605,6 @@ public final class TurnToolPolicy {
                 0,
                 false,
                 List.of());
-    }
-
-    private static boolean looksLikeHeadlineOnly(String input) {
-        if (input == null || input.isBlank()) {
-            return false;
-        }
-        if (!extractUrls(input).isEmpty() || REQUEST_PREFIX.matcher(input).find()) {
-            return false;
-        }
-        return looksLikeHeadline(input);
-    }
-
-    private static String stripNoWebConstraints(String input) {
-        if (input == null || input.isBlank()) {
-            return "";
-        }
-        return EXPLICIT_NO_WEB.matcher(input)
-                .replaceAll(" ")
-                .replaceFirst("^[\\s，,；;。：:]+", "")
-                .trim();
-    }
-
-    private static boolean looksLikeHeadline(String input) {
-        String text = input == null ? "" : input.trim();
-        if (text.isEmpty()) {
-            return false;
-        }
-        if (HEADLINE_SUFFIX.matcher(text).find()
-                || text.matches("^[《【].+[》】]$")
-                || text.matches("^#{1,6}\\s+.+$")) {
-            return true;
-        }
-        return text.length() <= 220
-                && !text.contains("\n")
-                && text.matches("^.{2,48}[：:].{4,180}[？?]$");
-    }
-
-    private static boolean looksLikeLocalTextTransform(String input) {
-        if (input == null || input.isBlank() || hasExplicitWebRequest(input)) {
-            return false;
-        }
-        String lower = input.toLowerCase(Locale.ROOT);
-        boolean textTarget = lower.contains("标题") || lower.contains("这段") || lower.contains("文本")
-                || lower.contains("文案") || lower.contains("句子") || lower.contains("headline")
-                || lower.contains("title") || lower.contains("this text");
-        boolean transform = Pattern.compile("(?i)(polish|rewrite|edit|translate|remove|delete|rate)")
-                .matcher(lower).find();
-        transform = transform || lower.contains("润色") || lower.contains("改写") || lower.contains("翻译")
-                || lower.contains("删除") || lower.contains("去掉") || lower.contains("替换")
-                || lower.contains("打分") || lower.contains("评价") || lower.contains("点评");
-        return textTarget && transform;
-    }
-
-    private static boolean hasExplicitWebRequest(String input) {
-        if (input == null || input.isBlank()) {
-            return false;
-        }
-        for (String clause : input.split("[，,；;。\\n]+")) {
-            String body = stripCommandLead(clause);
-            if (CHINESE_WEB_ACTION.matcher(body).find()
-                    || Pattern.compile("(?i)^(?:search(?:\\s+the\\s+web)?|browse|fetch|look\\s+up|find\\s+online)\\b")
-                    .matcher(body).find()
-                    || body.matches("^(?:先|再|然后|接着)?(?:联网|上网)(?:搜索|查找|查询|查证|检索|浏览)?.*$")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String stripCommandLead(String input) {
@@ -1045,7 +935,6 @@ public final class TurnToolPolicy {
     }
 
     public enum ReasonCode {
-        NO_ACTION,
         WEB_FORBIDDEN,
         UNGROUNDED_URL,
         TOOL_NOT_ADVERTISED,

@@ -95,8 +95,8 @@ class AgentWebSearchDecisionTest {
         List<String> firstTools = toolNames(llm.toolSnapshots.get(0));
         assertTrue(firstTools.containsAll(List.of("web_fetch", "web_search", "read_file")),
                 "工具列表不随这句话变，不许用靠执行时拒绝: " + firstTools);
-        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("NO_ACTION"),
-                "被拒绝的 hallucinated tool call 应以稳定 NO_ACTION code 回灌模型");
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("UNGROUNDED_URL"),
+                "拦住它的是网址来源，不是“这句话像标题”");
     }
 
     @Test
@@ -120,7 +120,7 @@ class AgentWebSearchDecisionTest {
         agent.run(expandedInput, BARE_ARTICLE_TITLE);
 
         assertEquals(0, registry.executedInvocations.size());
-        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("NO_ACTION"));
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("UNGROUNDED_URL"));
     }
 
     @Test

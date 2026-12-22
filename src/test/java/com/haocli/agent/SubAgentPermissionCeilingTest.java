@@ -50,21 +50,21 @@ class SubAgentPermissionCeilingTest {
     void toolsTheParentTurnMayNotUseAreRefusedForTheChildToo() throws Exception {
         var llm = ScriptedLlmClient.of(
                 toolCalls(call("a1", ToolRegistry.SUB_AGENT_TOOL,
-                        "{\"description\":\"整理\",\"prompt\":\"整理这个标题相关的本地笔记\",\"type\":\"general\"}")),
+                        "{\"description\":\"整理\",\"prompt\":\"整理相关的笔记\",\"type\":\"general\"}")),
                 toolCalls(call("f1", "web_fetch", "{\"url\":\"https://example.invalid/notes\"}")),
                 answer("整理完了"),
                 answer("done"));
         var agent = new Agent(llm, registry());
 
-        // 输入像一个标题时，这一轮不许联网（AGENTS.md 的规则）；可写的 general 子 Agent 也不能多拿权限。
+        // 用户说了不要联网，任务说明里没提；可写的 general 子 Agent 也不能多拿权限。
         // 工具照样列出来（列表不随输入变），由执行时拒绝。
-        agent.run("《Agent 工程实践》");
+        agent.run("整理一下 Agent 笔记，不要联网");
 
         assertTrue(names(llm.toolRequests().get(0)).contains(ToolRegistry.SUB_AGENT_TOOL));
         assertEquals(4, llm.requests().size(), "子 Agent 确实跑了");
         assertTrue(names(llm.toolRequests().get(1)).contains("write_file"), "general 子 Agent 仍有写工具");
         assertTrue(llm.request(3).stream().anyMatch(m -> "tool".equals(m.role()) && "f1".equals(m.toolCallId())
-                && m.content().contains("NO_ACTION")), "父 Agent 这一轮不许联网，子 Agent 的调用同样被拒");
+                && m.content().contains("WEB_FORBIDDEN")), "父 Agent 这一轮不许联网，子 Agent 的调用同样被拒");
     }
 
     private ToolRegistry registry() {

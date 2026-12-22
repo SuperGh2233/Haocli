@@ -39,7 +39,7 @@ public record ToolOutput(String text,
         DENY_COMMAND,
         /** 资源上限，比如单次写入超过 5MB。 */
         DENY_LIMIT,
-        /** 本轮工具策略（TurnToolPolicy）：网址来源、标题输入、浏览器租约等。 */
+        /** 本轮工具策略（TurnToolPolicy）：网址来源、用户说了不要联网、浏览器租约等。 */
         DENY_TURN_POLICY,
         /** 无人值守通道（-p、Runtime API、SDK）的白名单。 */
         DENY_UNATTENDED,

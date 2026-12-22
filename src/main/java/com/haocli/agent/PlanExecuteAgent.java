@@ -121,7 +121,7 @@ public class PlanExecuteAgent {
     private ConversationLedger conversationLedger = ConversationLedger.disabled();
     private Supplier<String> externalContextSupplier = () -> "";
     private SkillRegistry skillRegistry;
-    private TurnToolPolicy turnToolPolicy = TurnToolPolicy.forExplicitTask("");
+    private TurnToolPolicy turnToolPolicy = TurnToolPolicy.fromUserInput("");
     private String submittedPolicyInput = "";
     private String policyRestrictions = "";
     private GraphRunStore graphStore;
@@ -284,11 +284,7 @@ public class PlanExecuteAgent {
         return runInternal(userInput, submittedUserInput, false);
     }
 
-    /**
-     * Runs an input that a trusted caller has already classified as an explicit task envelope.
-     * URL provenance and no-web rules still come from {@code submittedUserInput}; only the
-     * bare-title actionability heuristic is bypassed.
-     */
+    /** 和 {@link #run(String, String)} 执行方式相同，只在保存的执行图里记一笔：任务由可信调用方直接下达。 */
     public String runExplicitTask(String userInput, String submittedUserInput) {
         return runInternal(userInput, submittedUserInput, true);
     }
@@ -316,7 +312,7 @@ public class PlanExecuteAgent {
                                Definition restored) {
         log.info("Plan run started: inputLength={}", userInput == null ? 0 : userInput.length());
         submittedPolicyInput = submittedUserInput == null ? "" : submittedUserInput;
-        turnToolPolicy = policyFor(submittedUserInput, explicitTaskEnvelope);
+        turnToolPolicy = policyFor(submittedUserInput);
         policyRestrictions = restored == null || restored.policyRestrictions() == null ? "" : restored.policyRestrictions();
         turnToolPolicy.tightenWithUserInput(policyRestrictions);
         conversationLedger.appendMessage(
@@ -457,7 +453,7 @@ public class PlanExecuteAgent {
 
             out.println("📝 已收到补充要求，正在修改计划...\n");
             submittedPolicyInput = submittedPolicyInput + "\n补充要求：" + feedback;
-            turnToolPolicy = policyFor(submittedPolicyInput, explicitTaskEnvelope);
+            turnToolPolicy = policyFor(submittedPolicyInput);
             if (planSteeringSafePoint != null) {
                 turnToolPolicy.tightenWithUserInput(planSteeringSafePoint.includedFeedback());
             }
@@ -465,16 +461,11 @@ public class PlanExecuteAgent {
         }
     }
 
-    private TurnToolPolicy policyFor(String submittedUserInput, boolean explicitTaskEnvelope) {
-        return explicitTaskEnvelope
-                ? TurnToolPolicy.forExplicitTask(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage())
-                : TurnToolPolicy.fromUserInput(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage());
+    private TurnToolPolicy policyFor(String submittedUserInput) {
+        return TurnToolPolicy.fromUserInput(
+                submittedUserInput,
+                toolRegistry.isSharedBrowserSession(),
+                toolRegistry.hasAgentOwnedCurrentBrowserPage());
     }
 
     private String executePlan(ExecutionPlan plan,
