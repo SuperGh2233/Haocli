@@ -1,6 +1,8 @@
 # Hao CLI 收尾计划与上下文实验设计
 
-**2026-12-21 · 第 0–3 步、修复后的三组重跑和长会话超窗口实验都已完成，停在第 4 步（复核与展示）之前。** 长会话里保留历史 3/12、当前策略 11/12（[结果](../../evals/results/2026-12-21-long-session/README.md)）。 修复后 C 组通过 11/12，与简单截断持平，每成功一题点数少 32.7%（[重跑结果](../../evals/results/2026-12-21-rerun/README.md)）。分支 `closeout/context-eval`，合并上游后快速回归 2,068 项全部通过。 [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
+**2026-12-22 · 第 4 步本地复核与展示稿已完成，进入维护期。** [验收、复现命令和范围](../../evals/2026-12-22-closeout.md)。补充组按同价估算接近五层策略，实际扣费另列。[长会话计费更正](../../evals/results/2026-12-21-long-session/README.md)。已合入主线，未发布。
+
+**2026-12-21 阶段记录。** 长会话里保留历史 3/12、当前策略 11/12（[结果](../../evals/results/2026-12-21-long-session/README.md)）。 修复后 C 组通过 11/12，与简单截断持平，每成功一题点数少 32.7%（[重跑结果](../../evals/results/2026-12-21-rerun/README.md)）。分支 `closeout/context-eval`，合并上游后快速回归 2,068 项全部通过。 [运行时主线](PLAN-20261126-runtime-roadmap.md#上下文) · [离线验证](../../evals/results/2026-12-20-closeout/README.md) · [真实模型预实验](../../evals/results/2026-12-20-pilot/README.md) · [正式对照](../../evals/results/2026-12-20-formal/README.md) · [复核入口](../../../benchmarks/closeout/README.md)。小试获准 200 万 Token，正式对照获准每组每题一次、1,500 万 Token，均走 magpie。Native AgentBench 继续暂停。
 
 ## 1. 收尾要回答什么
 
