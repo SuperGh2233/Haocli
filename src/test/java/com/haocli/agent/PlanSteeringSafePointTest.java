@@ -260,13 +260,22 @@ class PlanSteeringSafePointTest {
     void noWebSteeringReachesLaterTaskPolicy() throws Exception {
         Harness h = new Harness();
         h.accept("one", "不要联网，只用本地资料 https://new.example/", DeliveryMode.STEER);
+        List<String> denials = new ArrayList<>();
         h.client.taskReply = (messages, tools) -> {
-            if (currentTask(messages).equals("C")) {
-                assertFalse(tools.stream().anyMatch(t -> t.name().equals("web_search") || t.name().equals("web_fetch")));
+            if (!currentTask(messages).equals("C")) return reply("done");
+            var results = messages.stream().filter(m -> "tool".equals(m.role())).map(LlmClient.Message::content).toList();
+            if (results.isEmpty()) {
+                return new LlmClient.ChatResponse("assistant", "", List.of(
+                        new LlmClient.ToolCall("s", new LlmClient.ToolCall.Function("web_search", "{\"query\":\"x\"}")),
+                        new LlmClient.ToolCall("f", new LlmClient.ToolCall.Function(
+                                "web_fetch", "{\"url\":\"https://original.example/\"}"))), 10, 2);
             }
+            denials.addAll(results);
             return reply("done");
         };
         assertTrue(h.run().contains("计划执行完成"));
+        assertEquals(2, denials.size());
+        assertTrue(denials.stream().allMatch(text -> text.contains("WEB_FORBIDDEN")), denials.toString());
     }
 
     @Test

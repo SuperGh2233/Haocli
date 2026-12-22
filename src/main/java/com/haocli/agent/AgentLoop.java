@@ -258,8 +258,11 @@ final class AgentLoop {
             try {
                 boolean toolsEnabled = turn.toolsEnabled() && llm.supportsTools();
                 List<LlmClient.Tool> toolDefinitions = toolsEnabled ? toolRegistry.getToolDefinitions() : List.of();
+                // 列哪些工具在整段会话里尽量不变（变一次，后面整段对话的提示缓存就失效）；
+                // 本轮能不能用由 expose 算出的名单决定，执行时检查。
                 TurnHook.Request request = prepareRequest(hooks, hookContext,
-                        turn.toolPolicy().expose(toolDefinitions).definitions(), toolsEnabled, false);
+                        turn.toolPolicy().listTools(toolDefinitions, conversation.listedOnDemandTools()),
+                        toolsEnabled, false);
                 TurnToolPolicy.ToolExposure toolExposure = turn.toolPolicy().expose(request.tools());
                 RequestContextLogger.log(log, "react iteration=" + iteration,
                         request.messages(), toolExposure.definitions());

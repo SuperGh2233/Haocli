@@ -220,7 +220,8 @@ class PlanExecutionObservationTest {
             }
         };
         registry.setProjectPath(tempDir.toString());
-        MemoryManager memory = new MemoryManager(client, 4096, 8_000,
+        // 窗口小到第三次请求就要压缩，但摘要加附录仍放得下（目标里写了“不要联网”，联网工具照样占请求）
+        MemoryManager memory = new MemoryManager(client, 4096, 10_000,
                 new LongTermMemory(tempDir.resolve("memory").toFile()));
         PlanExecuteAgent agent = new PlanExecuteAgent(client, registry, memory,
                 (goal, plan) -> PlanExecuteAgent.PlanReviewDecision.execute(), quiet());

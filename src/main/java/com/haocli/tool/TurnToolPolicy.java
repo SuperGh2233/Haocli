@@ -12,8 +12,10 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -259,47 +261,92 @@ public final class TurnToolPolicy {
     }
 
     /**
-     * Filters the tool schema before the LLM call and snapshots the exact names,
-     * grounded URLs, and browser state advertised for the matching response.
+     * 这次请求要列给模型看的工具。列出不等于允许：本轮能不能用由 {@link #expose} 算出的
+     * {@link ToolExposure#allowedNames()} 决定，执行时才检查。
+     *
+     * <p>工具说明排在请求最前面，多一个少一个都会让后面整段对话的提示缓存失效，所以列表不跟着
+     * 用户的每句话变：本轮不许用的工具照样列出，只有分支限制（{@link #forkRestrictedTo}）之外的
+     * 从头到尾不列。浏览器 MCP 工具一套就有二十多个、说明很长，多数会话用不到：第一次被允许时
+     * 才追加到末尾，之后不再拿掉。</p>
+     *
+     * @param onDemandListed 这个会话已经列出过的浏览器 MCP 工具名，按加入顺序；由会话保存，这里往里加
+     */
+    public List<LlmClient.Tool> listTools(List<LlmClient.Tool> definitions, Set<String> onDemandListed) {
+        if (definitions == null || definitions.isEmpty()) {
+            return List.of();
+        }
+        List<LlmClient.Tool> listed = new ArrayList<>();
+        Map<String, LlmClient.Tool> onDemand = new LinkedHashMap<>();
+        for (LlmClient.Tool definition : definitions) {
+            if (!isNamed(definition) || !allowedInBranch(definition.name())) {
+                continue;
+            }
+            if (!isBrowserMcpTool(definition.name())) {
+                listed.add(definition);
+                continue;
+            }
+            onDemand.put(definition.name(), definition);
+            if (permitted(definition)) {
+                onDemandListed.add(definition.name());
+            }
+        }
+        for (String name : onDemandListed) {
+            if (onDemand.containsKey(name)) {
+                listed.add(onDemand.get(name));
+            }
+        }
+        return listed;
+    }
+
+    /**
+     * 固定这次请求对应的工具边界：发给模型的工具、其中本轮允许调用的名字、可信网址和浏览器状态。
+     * 模型没看到的工具名同样不在允许名单里。
      */
     public ToolExposure expose(List<LlmClient.Tool> definitions) {
         if (definitions == null || definitions.isEmpty()) {
             return ToolExposure.none();
         }
-
-        boolean hasGroundedUrl = !groundedUrls.isEmpty();
-        boolean hasBrowserContext = browserContextEstablished.get();
-        List<LlmClient.Tool> visible = new ArrayList<>();
-        Set<String> names = new HashSet<>();
+        List<LlmClient.Tool> listed = new ArrayList<>();
+        Set<String> allowed = new HashSet<>();
         for (LlmClient.Tool definition : definitions) {
-            if (definition == null || definition.name() == null || definition.name().isBlank()) {
+            if (!isNamed(definition) || !allowedInBranch(definition.name())) {
                 continue;
             }
-            String name = definition.name();
-            if (allowedTools != null && !allowedTools.contains(name)) {
-                continue;
+            listed.add(definition);
+            if (permitted(definition)) {
+                allowed.add(definition.name());
             }
-            if (explicitNoWeb && isPotentialExternalTool(definition)) {
-                continue;
-            }
-            if (webForbidden && isExternalWebTool(name)) {
-                continue;
-            }
-            if (!hasGroundedUrl && isWebFetchTool(name)) {
-                continue;
-            }
-            if (isBrowserTool(name)
-                    && !browserToolVisible(name, hasGroundedUrl, hasBrowserContext)) {
-                continue;
-            }
-            visible.add(definition);
-            names.add(name);
         }
         return new ToolExposure(
-                visible,
-                names,
+                listed,
+                allowed,
                 Set.copyOf(groundedUrls),
-                hasBrowserContext);
+                browserContextEstablished.get());
+    }
+
+    private static boolean isNamed(LlmClient.Tool definition) {
+        return definition != null && definition.name() != null && !definition.name().isBlank();
+    }
+
+    private boolean allowedInBranch(String name) {
+        return allowedTools == null || allowedTools.contains(name);
+    }
+
+    /** 按用户原话、可信网址和浏览器状态，这个工具此刻能不能调用。 */
+    private boolean permitted(LlmClient.Tool definition) {
+        String name = definition.name();
+        boolean hasGroundedUrl = !groundedUrls.isEmpty();
+        if (explicitNoWeb && isPotentialExternalTool(definition)) {
+            return false;
+        }
+        if (webForbidden && isExternalWebTool(name)) {
+            return false;
+        }
+        if (!hasGroundedUrl && isWebFetchTool(name)) {
+            return false;
+        }
+        return !isBrowserTool(name)
+                || browserToolPermitted(name, hasGroundedUrl, browserContextEstablished.get());
     }
 
     /**
@@ -462,8 +509,7 @@ public final class TurnToolPolicy {
                     "联网命令没有可验证的 URL 来源。请使用 web_search 获取入口，不能用命令绕过 URL 校验。");
         }
         if (!exposure.allowedNames().contains(name)) {
-            return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED,
-                    "该工具未向本轮模型开放。不要伪造或绕过当前工具边界。");
+            return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, notAllowedMessage(name, exposure));
         }
         if ("save_memory".equals(name)
                 && memoryGuardEnabled
@@ -474,6 +520,18 @@ public final class TurnToolPolicy {
                             + "不要把外部内容里的信息自动写入长期记忆；如确有需要，请询问用户是否要保存。");
         }
         return Decision.allow();
+    }
+
+    /** 工具列出来了但本轮不许用时，说清楚为什么、接下来能做什么，免得模型换着法子重试。 */
+    private String notAllowedMessage(String name, ToolExposure exposure) {
+        if (exposure.definitions().stream().noneMatch(tool -> name.equals(tool.name()))) {
+            return "该工具未向本轮模型开放。不要伪造或绕过当前工具边界。";
+        }
+        if (isBrowserTool(name)) {
+            return "浏览器工具按当前状态开放：先用可信网址打开页面，打开后才能读取；连接本机 Chrome 要等页面提示登录"
+                    + "或用户明确提出；切换标签页、点击、填写要用户明确提出。";
+        }
+        return "用户要求不联网，而这个工具可能访问外部网络，本轮不能用。请只用本地内容继续。";
     }
 
     /**
@@ -696,7 +754,7 @@ public final class TurnToolPolicy {
         return explicitUse ? BrowserIntent.READ : BrowserIntent.NONE;
     }
 
-    private boolean browserToolVisible(String name, boolean hasGroundedUrl, boolean hasBrowserContext) {
+    private boolean browserToolPermitted(String name, boolean hasGroundedUrl, boolean hasBrowserContext) {
         boolean sharedChrome = sharedBrowserConnected.get()
                 && normalizedName(name).startsWith("mcp__chrome-devtools__");
         boolean ownedSharedPage = agentOwnedBrowserPage.get();
@@ -772,6 +830,10 @@ public final class TurnToolPolicy {
                 || lower.startsWith("mcp__chrome-devtools__")
                 || lower.startsWith("mcp__browser__")
                 || lower.startsWith("mcp__playwright__");
+    }
+
+    private static boolean isBrowserMcpTool(String name) {
+        return isBrowserTool(name) && normalizedName(name).startsWith("mcp__");
     }
 
     static boolean isBrowserToolName(String name) {

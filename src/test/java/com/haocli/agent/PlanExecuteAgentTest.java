@@ -349,8 +349,8 @@ class PlanExecuteAgentTest {
         agent.run("请联网搜索资料后改写这个标题");
 
         assertTrue(registry.invocations.isEmpty());
-        assertTrue(llmClient.toolSnapshots.get(0).stream()
-                .noneMatch(tool -> "web_search".equals(tool.name())));
+        assertTrue(llmClient.messageSnapshots.get(1).stream()
+                .anyMatch(message -> "tool".equals(message.role()) && message.content().contains("WEB_FORBIDDEN")));
     }
 
     @Test
@@ -379,10 +379,8 @@ class PlanExecuteAgentTest {
 
         assertTrue(result.contains("计划执行完成"));
         assertEquals(List.of("web_search", "web_fetch"),
-                registry.invocations.stream().map(ToolInvocation::name).toList());
-        assertTrue(llmClient.toolSnapshots.get(2).stream()
-                .anyMatch(tool -> "web_fetch".equals(tool.name())),
-                "依赖任务首轮应继承前置 web_search 的类型化 URL 授权");
+                registry.invocations.stream().map(ToolInvocation::name).toList(),
+                "依赖任务应继承前置 web_search 的类型化 URL 授权");
     }
 
     private record StubResponse(LlmClient.ChatResponse response, boolean streamContent,

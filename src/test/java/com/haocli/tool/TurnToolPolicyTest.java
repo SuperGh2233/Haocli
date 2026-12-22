@@ -7,6 +7,7 @@ import com.haocli.tool.ToolRegistry.ToolInvocation;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -759,6 +760,92 @@ class TurnToolPolicyTest {
             assertFalse(exposure.allowedNames().contains("web_search"), request);
             assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__navigate_page"), request);
         }
+    }
+
+    @Test
+    void everyToolIsListedWhateverTheUserSays() {
+        List<String> expected = names(TurnToolPolicy.fromUserInput("修复登录 bug")
+                .listTools(definitions(), new LinkedHashSet<>()));
+        assertTrue(expected.containsAll(List.of("read_file", "web_search", "web_fetch", "browser_connect")),
+                expected.toString());
+        assertTrue(expected.stream().noneMatch(name -> name.startsWith("mcp__chrome-devtools__")),
+                "浏览器 MCP 工具说明很长，用到之前不列");
+
+        for (String input : List.of(INCIDENT_TITLE, "不要联网，只看本地代码", "把这段文本翻译成英文",
+                "启动报错：端口 8080 被占用，该怎么处理？", "帮我搜索这个标题的原文")) {
+            assertEquals(expected, names(TurnToolPolicy.fromUserInput(input)
+                    .listTools(definitions(), new LinkedHashSet<>())), input);
+        }
+    }
+
+    @Test
+    void listedToolThatThisTurnMayNotUseIsRefusedWithAReason() {
+        LlmClient.Tool search = new LlmClient.Tool("mcp__docs__lookup", "Search docs over HTTP",
+                JsonNodeFactory.instance.objectNode());
+        RecordingRegistry registry = new RecordingRegistry();
+
+        TurnToolPolicy noWeb = TurnToolPolicy.fromUserInput("不要联网，只看本地代码");
+        TurnToolPolicy.ToolExposure exposure = noWeb.expose(noWeb.listTools(List.of(search), new LinkedHashSet<>()));
+        assertEquals(List.of(search), exposure.definitions());
+        assertFalse(exposure.allowedNames().contains(search.name()));
+        String denied = noWeb.execute(registry, List.of(invocation("m", search.name(), "{}")), exposure).get(0).result();
+        assertTrue(denied.contains("[TOOL_NOT_ADVERTISED]") && denied.contains("用户要求不联网"), denied);
+
+        TurnToolPolicy plain = TurnToolPolicy.fromUserInput("修复登录 bug");
+        TurnToolPolicy.ToolExposure all = plain.expose(plain.listTools(definitions(), new LinkedHashSet<>()));
+        String browser = plain.execute(registry, List.of(invocation("b", "browser_connect", "{}")), all).get(0).result();
+        assertTrue(browser.contains("[TOOL_NOT_ADVERTISED]") && browser.contains("先用可信网址打开页面"), browser);
+
+        String unlisted = plain.execute(registry, List.of(invocation("u", "mcp__chrome-devtools__click", "{}")), all)
+                .get(0).result();
+        assertTrue(unlisted.contains("该工具未向本轮模型开放"), unlisted);
+        assertTrue(registry.executed.isEmpty());
+    }
+
+    @Test
+    void browserMcpToolsAreAppendedOnFirstUseAndNeverRemoved() {
+        LinkedHashSet<String> listedOnDemand = new LinkedHashSet<>();
+        List<String> before = names(TurnToolPolicy.fromUserInput("看看这个项目")
+                .listTools(definitions(), listedOnDemand));
+
+        TurnToolPolicy open = TurnToolPolicy.fromUserInput("打开 https://example.com/app");
+        List<String> opened = names(open.listTools(definitions(), listedOnDemand));
+        assertEquals(before, opened.subList(0, before.size()), "新工具只能追加在末尾");
+        assertTrue(opened.contains("mcp__chrome-devtools__navigate_page"));
+        assertFalse(opened.contains("mcp__chrome-devtools__take_snapshot"), "还没打开页面，读取页面的工具先不列");
+
+        RecordingRegistry registry = new RecordingRegistry();
+        open.execute(registry, List.of(invocation("n", "mcp__chrome-devtools__navigate_page",
+                        "{\"type\":\"url\",\"url\":\"https://example.com/app\"}")),
+                open.expose(open.listTools(definitions(), listedOnDemand)));
+        List<String> reading = names(open.listTools(definitions(), listedOnDemand));
+        assertEquals(opened, reading.subList(0, opened.size()));
+        assertTrue(reading.contains("mcp__chrome-devtools__take_snapshot"));
+
+        TurnToolPolicy next = TurnToolPolicy.fromUserInput("好，按你说的改");
+        List<LlmClient.Tool> kept = next.listTools(definitions(), listedOnDemand);
+        assertEquals(reading, names(kept), "下一句话不涉及浏览器，列表也不变");
+        TurnToolPolicy.ToolExposure exposure = next.expose(kept);
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__navigate_page"), "列着不等于能用");
+        assertTrue(next.execute(registry, List.of(invocation("again", "mcp__chrome-devtools__navigate_page",
+                        "{\"type\":\"url\",\"url\":\"https://example.com/app\"}")), exposure)
+                .get(0).result().contains("[UNGROUNDED_URL]"));
+        assertEquals(1, registry.executed.size());
+
+        assertFalse(names(next.listTools(List.of(tool("read_file")), listedOnDemand))
+                .contains("mcp__chrome-devtools__navigate_page"), "server 断开后不再列");
+    }
+
+    @Test
+    void restrictedBranchOnlyListsItsOwnTools() {
+        TurnToolPolicy readOnly = TurnToolPolicy.fromUserInput("打开 https://example.com/app")
+                .forkRestrictedTo(java.util.Set.of("read_file", "web_search"));
+        assertEquals(List.of("read_file", "web_search"),
+                names(readOnly.listTools(definitions(), new LinkedHashSet<>())));
+    }
+
+    private static List<String> names(List<LlmClient.Tool> tools) {
+        return tools.stream().map(LlmClient.Tool::name).toList();
     }
 
     private static List<LlmClient.Tool> definitions() {
