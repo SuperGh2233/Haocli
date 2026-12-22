@@ -80,12 +80,13 @@ class SessionResumeTest {
     }
 
     @Test
-    void lastQuestionIsWhatTheUserSaidNotTheAttachedMemory(@TempDir Path tempDir) throws Exception {
+    void lastQuestionIsWhatTheUserSaidNotWhatTheProgramAttached(@TempDir Path tempDir) throws Exception {
         ConversationLedger ledger = ConversationLedger.open(tempDir, "resumed");
         ledger.appendEvent(ConversationLedger.VIEW_CHECKPOINT_EVENT, "react", "agent", "resume",
                 Map.of("messages", List.of(
                         LlmClient.Message.user("第一问"),
                         LlmClient.Message.user(InternalUserMessages.MEMORY_CONTEXT_MARKER + "\n长期记忆"),
+                        LlmClient.Message.user(InternalUserMessages.LSP_DIAGNOSTICS_MARKER + "\n- [error] a.java:1:1"),
                         LlmClient.Message.assistant("第一答"))));
 
         assertEquals("第一问", SessionResume.rebuild("resumed", ledger.readAll()).lastQuestion());

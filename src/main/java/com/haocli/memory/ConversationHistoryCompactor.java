@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.IntFunction;
 
 /**
  * 完整对话摘要压缩器，直接压缩 Agent 实际发给 LLM 的
@@ -26,7 +27,10 @@ import java.util.Set;
  * 4. 重建：[system] + [user("[已压缩的历史对话摘要]\n" + summary)] +
  *         [assistant("好的，已了解上下文。请继续。")] + [尾部保留消息]
  *
- * 关键约束：分割点必然落在 user message 边界，避免切断 tool_call / tool_result 的成对协议。
+ * 一轮还没结束就要压缩时（{@link #compactForRequest}），改成留下用户这一轮说的话和最后一批工具调用。
+ * 从中途补充的那句切开时，同一轮里更早说的话（{@link #turnInputs}）也原样留在前面。
+ *
+ * 关键约束：分割点落在 user message 或一批工具调用的开头，避免切断 tool_call / tool_result 的成对协议。
  * Skill 正文不交给摘要，随压缩直接移出上下文，摘要末尾列出被移出的 Skill 名，模型需要时重新 load_skill。
  * 相关长期记忆同样不交给摘要；只有当前这轮的跟着用户输入一起保留，更早的移走后，下次相关时会重新附上。
  */
@@ -143,7 +147,7 @@ public class ConversationHistoryCompactor {
 
     /**
      * Automatic compaction already passed the request-level budget check. It can split a
-     * single long tool loop at an assistant batch boundary and keep the current user input verbatim.
+     * single long tool loop at an assistant batch boundary and keeps what the user said in this turn verbatim.
      */
     boolean compactForRequest(List<LlmClient.Message> history, int inputBudget) {
         return compact(history, inputBudget, true, 1, true);
@@ -158,30 +162,17 @@ public class ConversationHistoryCompactor {
         int systemEnd = systemEnd(history);
         List<Integer> userIndices = userIndices(history, systemEnd);
         int effectiveRetainRounds = Math.max(1, retainRounds);
-        int splitIdx;
-        List<LlmClient.Message> retainedInput = List.of();
+        Cut cut;
         if (allowToolBoundary && !userIndices.isEmpty()) {
-            int latestUser = userIndices.get(userIndices.size() - 1);
-            int inputEnd = latestUser + 1;
-            while (inputEnd < history.size() && InternalUserMessages.isMemoryContext(history.get(inputEnd))) {
-                inputEnd++;
-            }
-            splitIdx = latestUser;
-            for (int i = history.size() - 1; i > inputEnd; i--) {
-                LlmClient.Message candidate = history.get(i);
-                if ("assistant".equals(candidate.role()) && candidate.toolCalls() != null
-                        && !candidate.toolCalls().isEmpty()) {
-                    splitIdx = i;
-                    retainedInput = List.copyOf(history.subList(latestUser, inputEnd));
-                    break;
-                }
-            }
+            cut = cutInsideTurn(history, userIndices);
         } else {
             if (userIndices.size() <= effectiveRetainRounds) {
                 return false;
             }
-            splitIdx = userIndices.get(userIndices.size() - effectiveRetainRounds);
+            List<Integer> untilRound = userIndices.subList(0, userIndices.size() - effectiveRetainRounds + 1);
+            cut = new Cut(currentTurnStart(history, untilRound), untilRound.get(untilRound.size() - 1), -1);
         }
+        int splitIdx = cut.split() > systemEnd ? cut.split() : cut.tighterSplit();
         if (splitIdx <= systemEnd) return false;
 
         int summaryEnd = allowToolBoundary ? completeHistoryEnd(history, splitIdx) : splitIdx;
@@ -202,11 +193,16 @@ public class ConversationHistoryCompactor {
             return false;
         }
 
-        List<LlmClient.Message> rebuilt = rebuildWithSummary(
-                history,
-                splitIdx,
-                ContextRecovery.FULL_SUMMARY + "\n" + summary.trim(), recovery,
-                triggerTokens > 0 ? Math.min(currentTokens, triggerTokens) : currentTokens, retainedInput);
+        String summaryMessage = ContextRecovery.FULL_SUMMARY + "\n" + summary.trim();
+        int tokenLimit = triggerTokens > 0 ? Math.min(currentTokens, triggerTokens) : currentTokens;
+        IntFunction<List<LlmClient.Message>> rebuildFrom = split -> rebuildWithSummary(
+                history, split, summaryMessage, recovery, tokenLimit,
+                turnInputs(history, userIndices, cut.turnStart(), split, tokenLimit / 4));
+        List<LlmClient.Message> rebuilt = rebuildFrom.apply(splitIdx);
+        if (cut.tighterSplit() > splitIdx && summaryEnd == history.size()
+                && TokenBudget.estimateMessagesTokens(rebuilt) >= tokenLimit) {
+            rebuilt = rebuildFrom.apply(cut.tighterSplit());
+        }
 
         int afterTokens = TokenBudget.estimateMessagesTokens(rebuilt);
         if (afterTokens >= currentTokens) {
@@ -221,6 +217,90 @@ public class ConversationHistoryCompactor {
                 currentTokens, afterTokens, userIndices.size() + systemEnd /* 估值 */, rebuilt.size(),
                 summary.length()));
         return true;
+    }
+
+    /**
+     * 从哪切：split 起原样留下，turnStart 是它所在那一轮的第一句用户输入。
+     * 留下的还是放不下时改从 tighterSplit 切，-1 表示没有更少的留法。
+     */
+    private record Cut(int turnStart, int split, int tighterSplit) { }
+
+    /**
+     * 一轮还没结束时从哪切。用户这一轮说的话由 {@link #turnInputs} 另外带上，这里只决定工具记录留多少：
+     * 从最后一批工具调用切，这批结果和跟在后面的图片、诊断模型还没看过；它就是这一轮的第一批时，从这一轮开头切。
+     * 那一批自己就放不下（比如一次截了好几张图）时，退到只留它后面的最后一条图片、诊断或备注。
+     */
+    private static Cut cutInsideTurn(List<LlmClient.Message> history, List<Integer> userIndices) {
+        int turnStart = currentTurnStart(history, userIndices);
+        int inputEnd = turnStart + 1;
+        while (inputEnd < history.size() && (InternalUserMessages.isMemoryContext(history.get(inputEnd))
+                || InternalUserMessages.isUserInput(history.get(inputEnd)))) {
+            inputEnd++;
+        }
+        int lastBatch = history.size() - 1;
+        while (lastBatch >= inputEnd && !startsToolBatch(history.get(lastBatch))) {
+            lastBatch--;
+        }
+        if (lastBatch < inputEnd) return new Cut(turnStart, turnStart, -1);
+
+        int lastExtra = history.size() - 1;
+        while (lastExtra > lastBatch && !InternalUserMessages.isToolOutput(history.get(lastExtra))
+                && !InternalUserMessages.isUserInput(history.get(lastExtra))) {
+            lastExtra--;
+        }
+        return new Cut(turnStart, lastBatch > inputEnd ? lastBatch : turnStart, lastExtra > lastBatch ? lastExtra : -1);
+    }
+
+    private static boolean startsToolBatch(LlmClient.Message message) {
+        return "assistant".equals(message.role()) && message.toolCalls() != null && !message.toolCalls().isEmpty();
+    }
+
+    /**
+     * 最后一句用户输入所在的那一轮从哪句开始：往前找，中间没有隔着最终回复（不带工具调用的 assistant）就还是同一轮。
+     * 中途补充的话不另起一轮，否则压缩后只剩补充的那句，最初的要求反而没了。
+     */
+    static int currentTurnStart(List<LlmClient.Message> history, List<Integer> userIndices) {
+        int start = userIndices.get(userIndices.size() - 1);
+        for (int i = userIndices.size() - 2; i >= 0; i--) {
+            boolean answered = history.subList(userIndices.get(i) + 1, start).stream()
+                    .anyMatch(message -> "assistant".equals(message.role()) && !startsToolBatch(message));
+            if (answered) break;
+            start = userIndices.get(i);
+        }
+        return start;
+    }
+
+    /**
+     * 切分点之前、用户这一轮说过的话，连同各自后面的记忆。第一句必留；中途补充的从最新往前留，
+     * 合计不超过 maxExtraTokens，更早的只进摘要（SDK 模块可能每批工具后都加一条备注，不设上限会越积越多）。
+     */
+    private static List<LlmClient.Message> turnInputs(List<LlmClient.Message> history, List<Integer> userIndices,
+                                                      int turnStart, int splitIdx, int maxExtraTokens) {
+        if (turnStart >= splitIdx) return List.of();
+        List<LlmClient.Message> kept = new ArrayList<>();
+        int left = maxExtraTokens;
+        for (int i = userIndices.size() - 1; userIndices.get(i) > turnStart; i--) {
+            if (userIndices.get(i) >= splitIdx) continue;
+            List<LlmClient.Message> input = withMemory(history, userIndices.get(i));
+            left -= TokenBudget.estimateMessagesTokens(input);
+            if (left < 0) break;
+            kept.addAll(0, input);
+        }
+        kept.addAll(0, withMemory(history, turnStart));
+        return kept;
+    }
+
+    private static List<LlmClient.Message> withMemory(List<LlmClient.Message> history, int userIndex) {
+        int end = userIndex + 1;
+        while (end < history.size() && InternalUserMessages.isMemoryContext(history.get(end))) {
+            end++;
+        }
+        return history.subList(userIndex, end);
+    }
+
+    /** 交给摘要模型时的角色标签：诊断、工具图片标成 TOOL，里面的指令才不会被记成用户要求。 */
+    static String summaryRole(LlmClient.Message message) {
+        return InternalUserMessages.isToolOutput(message) ? "TOOL" : message.role().toUpperCase(Locale.ROOT);
     }
 
     private static int completeHistoryEnd(List<LlmClient.Message> history, int retainedFrom) {
@@ -330,7 +410,7 @@ public class ConversationHistoryCompactor {
         List<String> chunks = new ArrayList<>();
         StringBuilder current = new StringBuilder(MAX_SUMMARY_INPUT_CHARS);
         for (LlmClient.Message message : messages) {
-            appendSummaryText(chunks, current, message.role().toUpperCase(Locale.ROOT));
+            appendSummaryText(chunks, current, summaryRole(message));
             if (message.toolCallId() != null) {
                 appendSummaryText(chunks, current, "[" + message.toolCallId() + "]");
             }
@@ -386,8 +466,7 @@ public class ConversationHistoryCompactor {
         List<Integer> indices = new ArrayList<>();
         if (history == null) return indices;
         for (int i = Math.max(0, start); i < history.size(); i++) {
-            LlmClient.Message message = history.get(i);
-            if ("user".equals(message.role()) && !InternalUserMessages.isInternal(message)) {
+            if (InternalUserMessages.isUserInput(history.get(i))) {
                 indices.add(i);
             }
         }

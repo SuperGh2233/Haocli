@@ -71,6 +71,29 @@ class SessionMemoryCompactorTest {
     }
 
     @Test
+    void messagesAddedMidTurnDoNotCutOffTheOriginalRequest() {
+        StubSessionMemoryCompactor compactor = new StubSessionMemoryCompactor(true, "SESSION SUMMARY");
+        List<LlmClient.Message> history = historyWithRounds(4, 400);
+        history.add(LlmClient.Message.user("tool question"));
+        for (String added : List.of(InternalUserMessages.LSP_DIAGNOSTICS_MARKER + "\n- [error] a.java:1:1", "顺便补上测试")) {
+            history.add(LlmClient.Message.assistant(null, null, List.of(new LlmClient.ToolCall(
+                    "call-" + history.size(), new LlmClient.ToolCall.Function("read_file", "{\"path\":\"a.txt\"}")))));
+            history.add(LlmClient.Message.tool("call-" + (history.size() - 1), "file content"));
+            history.add(LlmClient.Message.user(added));
+        }
+        List<LlmClient.Message> turn = List.copyOf(history.subList(9, history.size()));
+        int trigger = TokenBudget.estimateMessagesTokens(history) + 100;
+
+        assertTrue(compactor.prepareIfNeeded(history, trigger));
+        history.add(LlmClient.Message.assistant("x".repeat(1_000)));
+        assertTrue(compactor.compactIfReady(history, trigger));
+
+        int start = indexOfContent(history, "tool question");
+        assertTrue(start > 0, "最初的要求原样还在");
+        assertEquals(turn, history.subList(start, history.size() - 1));
+    }
+
+    @Test
     void staleBoundaryMakesFastPathUnavailableWithoutMutatingHistory() {
         StubSessionMemoryCompactor compactor = new StubSessionMemoryCompactor(true, "SESSION SUMMARY");
         List<LlmClient.Message> history = historyWithRounds(6, 300);

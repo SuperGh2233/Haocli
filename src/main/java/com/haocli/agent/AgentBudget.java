@@ -1,6 +1,7 @@
 package com.haocli.agent;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -286,7 +287,7 @@ public class AgentBudget {
      * 防止模型再次进入工具循环。
      */
     public String finalizationInstruction(ExitReason reason) {
-        return "执行预算安全阀已触发：" + describeExit(reason) + "。\n"
+        return InternalUserMessages.BUDGET_FINALIZATION_PREFIX + describeExit(reason) + "。\n"
                 + "不要再调用任何工具。请只基于当前会话和已有工具结果，给出最佳努力的部分完成结果。\n"
                 + "必须明确说明：1. 已完成；2. 已验证；3. 未完成或阻塞；4. 建议下一步。\n"
                 + "不得声称任务已经全部完成。";

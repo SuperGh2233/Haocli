@@ -234,7 +234,7 @@ public final class SessionResume {
         }
         // 恢复后还没提过新问题的会话，退回到对话里最后一条用户消息
         for (int i = messages.size() - 1; i >= 0; i--) {
-            if ("user".equals(messages.get(i).role()) && !InternalUserMessages.isInternal(messages.get(i))) {
+            if (InternalUserMessages.isUserInput(messages.get(i))) {
                 return messages.get(i).content();
             }
         }

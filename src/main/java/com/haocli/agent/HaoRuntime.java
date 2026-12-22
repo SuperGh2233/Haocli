@@ -69,7 +69,7 @@ public final class HaoRuntime {
         /** 当前对话（只读）。 */
         List<LlmClient.Message> messages();
 
-        /** 追加一条 user 消息（比如提醒、外部状态），下一次模型请求会带上。 */
+        /** 追加一条 user 消息（比如提醒、外部状态），下一次模型请求会带上；压缩时按用户说的话对待，尽量原样保留。 */
         void addNote(String text);
 
         /** 发一条提示事件（{@code AgentEvent.Notice}），不进对话。 */
