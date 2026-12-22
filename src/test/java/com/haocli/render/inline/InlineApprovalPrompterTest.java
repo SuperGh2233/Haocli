@@ -39,6 +39,19 @@ class InlineApprovalPrompterTest {
     }
 
     @Test
+    void enterKeyNeverApprovesAnUnknownUrl() throws Exception {
+        for (char key : new char[]{'\n', '\r'}) {
+            var sink = new ByteArrayOutputStream();
+            var prompt = new InlineApprovalPrompter(new PrintStream(sink, true, StandardCharsets.UTF_8),
+                    mockTerminalReturning(key), new BufferedReader(new StringReader("")));
+            var result = prompt.prompt(new ApprovalRequest("execute_command", "{}", "高危", "", "", null, null, null, true,
+                    "https://unknown.example/x"));
+            assertEquals(ApprovalResult.Decision.REJECTED, result.decision());
+            assertTrue(sink.toString(StandardCharsets.UTF_8).contains("回车不算同意"));
+        }
+    }
+
+    @Test
     void modifyPromptEncodesOriginalArgumentsWithoutChangingReturnedJson() throws Exception {
         String original = "foo\\bar\u001B[2J\r\n\u202E";
         String modified = "{\"command\":\"foo\\\\bar\u202E\"}";

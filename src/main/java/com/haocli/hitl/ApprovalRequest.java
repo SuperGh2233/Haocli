@@ -12,6 +12,8 @@ import java.util.Map;
  * 审批请求 - 描述一次待确认的工具调用
  *
  * 包含工具调用的完整信息，用于向用户展示"即将执行什么操作"。
+ *
+ * @param unknownUrls 命令里的陌生网址（这一轮用户没给过、也没搜到过），一行一个；没有就是 null
  */
 public record ApprovalRequest(
         String toolName,
@@ -22,19 +24,32 @@ public record ApprovalRequest(
         String callerContext,
         String sensitiveNotice,
         PermissionRule permanentAllowProposal,
-        boolean forcePerCall
+        boolean forcePerCall,
+        String unknownUrls
 ) {
     public ApprovalRequest(String toolName, String arguments, String dangerLevel, String riskDescription,
                            String suggestion, String callerContext, String sensitiveNotice) {
-        this(toolName, arguments, dangerLevel, riskDescription, suggestion, callerContext, sensitiveNotice, null, false);
+        this(toolName, arguments, dangerLevel, riskDescription, suggestion, callerContext,
+                sensitiveNotice, null, false, null);
     }
 
     public ApprovalRequest(String toolName, String arguments, String dangerLevel, String riskDescription,
                            String suggestion, String callerContext, String sensitiveNotice,
                            PermissionRule permanentAllowProposal) {
         this(toolName, arguments, dangerLevel, riskDescription, suggestion, callerContext,
-                sensitiveNotice, permanentAllowProposal, false);
+                sensitiveNotice, permanentAllowProposal, false, null);
     }
+
+    /** 有陌生网址时全靠用户看弹框把关，误按一下回车不能算同意，必须输入 y。 */
+    public boolean enterApproves() {
+        return unknownUrls == null;
+    }
+
+    ApprovalRequest withUnknownUrls(String urls) {
+        return new ApprovalRequest(toolName, arguments, dangerLevel, riskDescription, suggestion, callerContext,
+                sensitiveNotice, permanentAllowProposal, forcePerCall, urls);
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int BOX_INNER_WIDTH = 58;
     private static final int ARG_LINE_WIDTH = BOX_INNER_WIDTH - 6;
@@ -70,7 +85,8 @@ public record ApprovalRequest(
                 callerContext,
                 sensitiveNotice,
                 permanentAllowProposal,
-                forcePerCall
+                forcePerCall,
+                null
         );
     }
 
@@ -101,6 +117,14 @@ public record ApprovalRequest(
         }
         if (sensitiveNotice != null && !sensitiveNotice.isEmpty()) {
             sb.append(formatBoxField("敏感页面", sensitiveNotice)).append("\n");
+        }
+        if (unknownUrls != null && !unknownUrls.isEmpty()) {
+            sb.append(formatBoxLine("陌生网址（这一轮你没给过，也没搜到过）:")).append("\n");
+            for (String url : unknownUrls.split("\n")) {
+                for (String line : wrapByDisplayWidth(encodeForDisplay(url), ARG_LINE_WIDTH)) {
+                    sb.append(formatBoxIndented(line)).append("\n");
+                }
+            }
         }
         if (forcePerCall) {
             appendWrappedBoxField(sb, "授权约束", "必须逐次确认；不允许会话级或永久放行");

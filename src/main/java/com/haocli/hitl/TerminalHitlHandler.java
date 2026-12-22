@@ -110,7 +110,7 @@ public class TerminalHitlHandler implements HitlHandler {
             boolean perCallOnly = request.forcePerCall()
                     || (request.sensitiveNotice() != null && !request.sensitiveNotice().isBlank());
             if (perCallOnly) {
-                out.println("请选择操作：[y/Enter] 仅批准本次  [n] 拒绝  [s] 跳过  [m] 修改参数");
+                out.println("请选择操作：" + (request.enterApproves() ? "[y/Enter]" : "[y]") + " 仅批准本次  [n] 拒绝  [s] 跳过  [m] 修改参数");
             } else {
                 out.println("请选择操作：[y/Enter] 批准  [a] 全部放行  [n] 拒绝  [s] 跳过  [m] 修改参数");
             }
@@ -131,6 +131,10 @@ public class TerminalHitlHandler implements HitlHandler {
 
             String normalized = input.trim().toLowerCase();
 
+            if (normalized.isEmpty() && !request.enterApproves()) {
+                out.println("  命令里有陌生网址，回车不算同意，请输入 y/n/s/m");
+                continue;
+            }
             // Enter 或 y 等价于批准
             if (normalized.isEmpty() || normalized.equals("y")) {
                 out.println("  已批准");
@@ -166,7 +170,7 @@ public class TerminalHitlHandler implements HitlHandler {
                     }
                     // 修改失败（JSON 非法等）时回到主菜单重新提示
                 }
-                default -> out.println("  ❓ 无法识别的选项：'" + encodeForDisplay(input) + "'，请输入 y/a/n/s/m 之一（Enter 等价于 y）");
+                default -> out.println("  ❓ 无法识别的选项：'" + encodeForDisplay(input) + "'，请输入 y/a/n/s/m 之一" + (request.enterApproves() ? "（Enter 等价于 y）" : ""));
             }
         }
         out.println("  [HITL] 连续多次无效输入，保守处理为拒绝");
@@ -220,6 +224,7 @@ public class TerminalHitlHandler implements HitlHandler {
             return null;
         }
         if (modified == null || modified.isBlank()) {
+            if (!request.enterApproves()) return null;  // 回到主菜单，仍要输入 y
             out.println("  输入为空，改为批准原始参数");
             return ApprovalResult.approve();
         }

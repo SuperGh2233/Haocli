@@ -21,6 +21,21 @@ class ApprovalRequestDisplayTest {
     }
 
     @Test
+    void everyUnknownUrlIsShownInFullOnItsOwnLine() {
+        String longUrl = "https://unknown.example/" + "path/".repeat(40) + "end?token=abc";
+        String display = ApprovalRequest.of("execute_command", "{}", null)
+                .withUnknownUrls(longUrl + "\nhttps://second.example/\u202Egpj.sh").toDisplayText();
+
+        assertTrue(display.contains("陌生网址"));
+        assertTrue(display.lines().filter(line -> line.startsWith("│    "))
+                .map(line -> line.substring(5, line.length() - 1).stripTrailing())
+                .collect(java.util.stream.Collectors.joining()).contains(longUrl), "长网址换行显示，不能截断");
+        assertTrue(display.lines().anyMatch(line -> line.startsWith("│    https://second.example/<U+202E>gpj.sh")), display);
+        assertNoDynamicControls(display);
+        assertFalse(ApprovalRequest.of("execute_command", "{}", null).toDisplayText().contains("陌生网址"));
+    }
+
+    @Test
     void commandControlsAreVisibleAndNeverExecute() {
         String command = "echo\u001B[2J\r\n\tend\u009B31m";
         String display = ApprovalRequest.of("execute_command",

@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class InlineApprovalGatewayTest {
     private static final ApprovalRequest BUILTIN = ApprovalRequest.of("write_file", "{}", "test");
     private static final ApprovalRequest MCP = ApprovalRequest.of("mcp__example__tool", "{}", "test");
+    private static final ApprovalRequest UNKNOWN_URL = new ApprovalRequest("execute_command", "{}", "高危", "", "", null, null, null, true,
+            "https://unknown.example/x");
     private final TurnInputManager manager = new TurnInputManager("session", true, TurnInputManager.Limits.defaults());
     private final InputCoordinator coordinator = new InputCoordinator("session", manager, true);
     private final List<TerminalInputGateway.Kind> kinds = new ArrayList<>();
@@ -63,6 +65,14 @@ class InlineApprovalGatewayTest {
         assertEquals(APPROVED, run(BUILTIN, "").decision());
         assertEquals(APPROVED, run(BUILTIN, "m", "").decision());
         assertEquals(APPROVED_ALL, run(MCP, "a", "").decision());
+    }
+
+    @Test
+    void emptyEnterNeverApprovesAnUnknownUrl() throws Exception {
+        assertEquals(APPROVED, run(UNKNOWN_URL, "", "y").decision());
+        assertEquals(List.of(APPROVAL_CHOICE, APPROVAL_CHOICE), kinds, "空回车之后要重新问");
+        assertEquals(REJECTED, run(UNKNOWN_URL, "m", "", "n", "不认识").decision(), "没改参数就回到菜单");
+        assertEquals(REJECTED, run(UNKNOWN_URL, "", "", "", "", "").decision());
     }
 
     @Test

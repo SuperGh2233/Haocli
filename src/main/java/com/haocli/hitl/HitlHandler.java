@@ -77,7 +77,7 @@ public interface HitlHandler extends com.haocli.mcp.elicitation.McpElicitationHa
             return "审批（写文件、编辑文件、执行命令、创建项目、回滚快照、MCP 工具都要确认）";
         }
         return isHighRiskConfirmationEnabled()
-                ? "auto（Shell 命令由模型审查，低风险直接执行；有风险的操作交回模型处理，同一轮连续被拦 3 次才请求确认）"
+                ? "auto（Shell 命令由模型审查，低风险直接执行；有风险的操作交回模型处理，同一轮连续被拦 3 次才请求确认；命令里有陌生网址时直接请求确认）"
                 : "关闭（仅非交互通道使用）";
     }
 

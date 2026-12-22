@@ -135,6 +135,12 @@ public class HitlToolRegistry extends ToolRegistry {
         return super.doExecuteMcpToolBound(name, argumentsJson, mcpToolSnapshot, beforeInvoke);
     }
 
+    /** 有人工确认在生效时，陌生网址弹框问用户；没有就没人能点头。 */
+    @Override
+    protected UrlApprover unknownUrlApprover() {
+        return hitlHandler.isConfirmationActive() ? UrlApprover.USER : UrlApprover.NOBODY;
+    }
+
     /** 每条顶层用户输入开始时调用，连续被拦的计数只在同一轮内累计。 */
     public void startAutoReviewTurn() {
         consecutiveAutoDenials.set(0);
@@ -142,7 +148,8 @@ public class HitlToolRegistry extends ToolRegistry {
 
     /**
      * 审批阶段（由 {@link ToolRegistry} 的执行管道在检查链之后调用，不再重写公开入口）：
-     * 参数预检 → MCP 信任 / 配置变化使会话授权失效 → 权限规则（DENY / ASK / ALLOW）→ HITL 或 auto 审查 → 执行。
+     * 参数预检 → MCP 信任 / 配置变化使会话授权失效 → 权限规则（DENY / ASK / ALLOW）→ 命令里有陌生网址就弹框
+     * → HITL 或 auto 审查 → 执行。
      * 批准后用带 MCP 注册快照的执行方法执行，审批和执行看到的是同一个工具注册。
      */
     private ToolOutput approveAndExecute(String name, String argumentsJson) {
@@ -157,6 +164,7 @@ public class HitlToolRegistry extends ToolRegistry {
             // External config changes or trust loss invalidate even broad session grants.
             hitlHandler.clearApprovedAllForServer(ApprovalPolicy.mcpServerName(name));
         }
+        String unknownUrls = unknownUrls();
         PermissionRuleStore store = permissionRuleStore;
         if (store != null && ApprovalPolicy.requiresApproval(name)) {
             long start = System.nanoTime();
@@ -191,13 +199,25 @@ public class HitlToolRegistry extends ToolRegistry {
                         "权限规则 " + decision.matchedRule().id() + " 要求逐次确认",
                         null, mcpToolSnapshot, mcpBinding, true);
             }
-            if (PermissionRuleRuntime.maySkipApproval(decision, name)) {
+            // 前缀规则（如 curl）没说过可以访问哪个网址；只有逐字允许过这条命令，才算用户看过这个网址
+            if (PermissionRuleRuntime.maySkipApproval(decision, name) && (unknownUrls == null
+                    || decision.matchedRule().scope() == PermissionRule.Scope.COMMAND_EXACT)) {
                 BrowserCheckResult browser = checkBrowserTool(name, argumentsJson, true);
                 if (!browser.requiresPerCallApproval()) {
                     // Parent ToolRegistry still enforces all hard guards and sandbox policy.
                     return executeParentTool(name, argumentsJson, mcpToolSnapshot, mcpBinding);
                 }
             }
+        }
+        if (unknownUrls != null) {
+            if (!hitlHandler.isConfirmationActive()) {
+                String reason = "命令里有陌生网址，要用户当场确认，但当前没有可用的审批通道";
+                getAuditLog().record(AuditLog.AuditEntry.denyByPolicy(name, argumentsJson, reason, 0));
+                return ToolOutput.denied(ToolOutput.FailureCode.DENY_PERMISSION, "[PERMISSION] " + reason);
+            }
+            // auto 审查和“全部放行”都不能替用户同意，每次都问
+            return executeAfterExplicitApproval(name, argumentsJson, null, null,
+                    null, mcpToolSnapshot, mcpBinding, true);
         }
         // 完整 HITL 确认全部危险工具；未开启时，默认只确认高危工具
         boolean needsApproval = hitlHandler.isEnabled()
@@ -321,7 +341,7 @@ public class HitlToolRegistry extends ToolRegistry {
             return ToolOutput.denied(ToolOutput.FailureCode.DENY_PERMISSION, "[PERMISSION] " + reason + "；请重新审批");
         }
         ApprovalRequest request = ApprovalRequest.of(name, argumentsJson, reviewNote, null, sensitiveNotice,
-                permanentAllowProposal, forcePerCall);
+                permanentAllowProposal, forcePerCall).withUnknownUrls(unknownUrls());
         ApprovalResult result = hitlHandler.requestApproval(request);
 
         boolean perCallOnly = forcePerCall || (sensitiveNotice != null && !sensitiveNotice.isBlank());

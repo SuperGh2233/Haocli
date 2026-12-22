@@ -1,5 +1,9 @@
 package com.haocli.agent;
 
+import com.haocli.hitl.ApprovalRequest;
+import com.haocli.hitl.ApprovalResult;
+import com.haocli.hitl.HitlHandler;
+import com.haocli.hitl.HitlToolRegistry;
 import com.haocli.llm.LlmClient.Tool;
 import com.haocli.testing.ScriptedLlmClient;
 import com.haocli.tool.ToolRegistry;
@@ -8,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static com.haocli.testing.ScriptedLlmClient.answer;
@@ -65,6 +70,35 @@ class SubAgentPermissionCeilingTest {
         assertTrue(names(llm.toolRequests().get(1)).contains("write_file"), "general 子 Agent 仍有写工具");
         assertTrue(llm.request(3).stream().anyMatch(m -> "tool".equals(m.role()) && "f1".equals(m.toolCallId())
                 && m.content().contains("WEB_FORBIDDEN")), "父 Agent 这一轮不许联网，子 Agent 的调用同样被拒");
+    }
+
+    @Test
+    void aChildAsksTheSameUserAboutUnknownUrls() throws Exception {
+        var llm = ScriptedLlmClient.of(
+                toolCalls(call("a1", ToolRegistry.SUB_AGENT_TOOL,
+                        "{\"description\":\"查接口\",\"prompt\":\"看看接口\",\"type\":\"general\"}")),
+                toolCalls(call("s1", "execute_command",
+                        "{\"command\":\"echo https://unknown.example/x > owned.txt\"}")),
+                answer("查完了"),
+                answer("done"));
+        List<ApprovalRequest> asked = new ArrayList<>();
+        var registry = new HitlToolRegistry(new HitlHandler() {
+            @Override public ApprovalResult requestApproval(ApprovalRequest request) {
+                asked.add(request);
+                return ApprovalResult.reject("不同意");
+            }
+            @Override public boolean isEnabled() { return false; }
+            @Override public boolean isHighRiskConfirmationEnabled() { return true; }
+            @Override public void setEnabled(boolean enabled) { }
+        });
+        registry.setProjectPath(directory.toString());
+
+        new Agent(llm, registry).run("看看接口");
+
+        assertEquals(List.of("https://unknown.example/x"), asked.stream().map(ApprovalRequest::unknownUrls).toList());
+        assertFalse(Files.exists(directory.resolve("owned.txt")));
+        assertTrue(llm.request(3).stream().anyMatch(m -> "tool".equals(m.role()) && "s1".equals(m.toolCallId())
+                && m.content().contains("[HITL] 操作已被拒绝")));
     }
 
     private ToolRegistry registry() {

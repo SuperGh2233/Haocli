@@ -48,6 +48,12 @@ final class HeadlessToolRegistry extends ToolRegistry {
         });
     }
 
+    /** 能执行的命令都是用户启动时逐字列出的，或者整个程序跑在容器里；没列出的命令由上面的白名单拒绝。 */
+    @Override
+    protected UrlApprover unknownUrlApprover() {
+        return UrlApprover.LAUNCH_OPTIONS;
+    }
+
     /**
      * 嵌入方自己写的工具：只读的始终可用；有副作用的只在 edit 模式可用（和内置写文件工具同一条规则）。
      * PathGuard、审计、参数校验照常在调度层执行。

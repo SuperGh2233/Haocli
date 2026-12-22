@@ -89,7 +89,7 @@ public final class InlineApprovalPrompter {
                     ? "[y] approve  [p] permanent allow (confirm again)  [a] session allow  [n] reject  [s] skip  [m] modify"
                     : "[y] approve  [a] all  [n] reject  [s] skip  [m] modify";
             if (session != null) {
-                options += "（输入选项后按 Enter；空 Enter 也会批准）";
+                options += "（输入选项后按 Enter；空 Enter " + (request.enterApproves() ? "也会批准）" : "不算同意）");
             }
             String optionsLine = AnsiStyle.subtle(options);
             if (session == null) {
@@ -113,6 +113,10 @@ public final class InlineApprovalPrompter {
 
             switch (ch) {
                 case 'y', '\n', '\r' -> {
+                    if (ch != 'y' && !request.enterApproves()) {
+                        out.println(AnsiStyle.subtle("  命令里有陌生网址，回车不算同意，请选 y/n/s/m"));
+                        continue;
+                    }
                     return ApprovalResult.approve();
                 }
                 case 'a' -> {
@@ -251,7 +255,7 @@ public final class InlineApprovalPrompter {
         }
         if (modified == null || modified.isBlank()) {
             out.println(AnsiStyle.subtle("  保留原参数"));
-            return ApprovalResult.approve();
+            return request.enterApproves() ? ApprovalResult.approve() : null;
         }
         String trimmed = modified.trim();
         try {

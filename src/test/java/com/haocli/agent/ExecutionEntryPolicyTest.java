@@ -173,6 +173,83 @@ class ExecutionEntryPolicyTest {
         assertHumanRejectedAndFailureIsNotDenial(team, askedTeam, "Team 子 Agent");
     }
 
+    // ---- 命令里的陌生网址：交互入口都弹框问用户，无人值守入口只跑启动时逐字列出的命令 ----
+
+    private static final String URL_COMMAND = "echo https://unknown.example/x > owned.txt";
+
+    private static ScriptedLlmClient urlCommandModel() {
+        return ScriptedLlmClient.of(
+                toolCalls(call("u1", "execute_command", "{\"command\":\"" + URL_COMMAND + "\"}")),
+                answer("完成"));
+    }
+
+    private void assertAskedAboutTheUrl(ScriptedLlmClient model, List<String> asked, String entry) {
+        assertEquals(List.of("https://unknown.example/x"), asked, entry + "：弹一次框，列出这个网址");
+        assertTrue(resultOf(model, "u1").contains("[HITL] 操作已被拒绝"), entry + "：" + resultOf(model, "u1"));
+        assertFalse(Files.exists(project.resolve("owned.txt")), entry + "：没同意就不能执行");
+    }
+
+    private com.haocli.hitl.HitlToolRegistry urlRecordingHitl(List<String> asked) {
+        com.haocli.hitl.HitlToolRegistry registry = new com.haocli.hitl.HitlToolRegistry(new com.haocli.hitl.HitlHandler() {
+            @Override public com.haocli.hitl.ApprovalResult requestApproval(com.haocli.hitl.ApprovalRequest request) {
+                asked.add(request.unknownUrls());
+                return com.haocli.hitl.ApprovalResult.reject("用户不同意");
+            }
+            @Override public boolean isEnabled() { return false; }
+            @Override public boolean isHighRiskConfirmationEnabled() { return true; }
+            @Override public void setEnabled(boolean enabled) { }
+        });
+        registry.setAutoApprovalReviewer((tool, args) -> com.haocli.hitl.AutoApprovalReviewer.Review.allow("看着没问题"));
+        registry.setProjectPath(project.toString());
+        return registry;
+    }
+
+    @Test
+    void everyInteractiveEntryAsksAboutUnknownUrlsInCommands() {
+        ScriptedLlmClient react = urlCommandModel();
+        List<String> askedReact = new ArrayList<>();
+        new Agent(react, urlRecordingHitl(askedReact)).run("看看接口");
+        assertAskedAboutTheUrl(react, askedReact, "ReAct");
+
+        ScriptedLlmClient plan = urlCommandModel();
+        List<String> askedPlan = new ArrayList<>();
+        Planner planner = new Planner(plan) {
+            @Override
+            public ExecutionPlan createPlan(String goal) {
+                ExecutionPlan p = new ExecutionPlan("plan-url", goal);
+                p.addTask(new Task("task_1", "看看接口", Task.TaskType.COMMAND));
+                p.computeExecutionOrder();
+                return p;
+            }
+        };
+        new PlanExecuteAgent(plan, urlRecordingHitl(askedPlan), planner, null,
+                (goal, p) -> PlanExecuteAgent.PlanReviewDecision.execute(), quiet()).run("看看接口");
+        assertAskedAboutTheUrl(plan, askedPlan, "Plan 任务节点");
+
+        ScriptedLlmClient team = urlCommandModel();
+        List<String> askedTeam = new ArrayList<>();
+        new SubAgent("worker-1", AgentRole.WORKER, team, urlRecordingHitl(askedTeam))
+                .execute(AgentMessage.task("orchestrator", "看看接口"), quiet());
+        assertAskedAboutTheUrl(team, askedTeam, "Team 子 Agent");
+    }
+
+    @Test
+    void unattendedEntriesRunUrlCommandsOnlyWhenListedAtLaunch() throws Exception {
+        ScriptedLlmClient unlisted = urlCommandModel();
+        HaoRuntime.builder().model(unlisted).projectRoot(project)
+                .permissions(new com.haocli.headless.UnattendedPermissions(
+                        HeadlessOptions.PermissionMode.EDIT, List.of("git status")))
+                .build().run("看看接口");
+        assertTrue(resultOf(unlisted, "u1").contains("无界面模式策略拒绝"), resultOf(unlisted, "u1"));
+        assertFalse(Files.exists(project.resolve("owned.txt")));
+
+        ScriptedLlmClient listed = urlCommandModel();
+        HeadlessRunner.run(HeadlessOptions.parse(new String[]{"-p", "看看接口", "--permission-mode", "edit",
+                "--allow-command", URL_COMMAND}), listed, project, ConversationLedger.disabled(), quiet(), quiet());
+        assertEquals("https://unknown.example/x", Files.readString(project.resolve("owned.txt")).strip(),
+                "用户逐字列出的命令照跑");
+    }
+
     @Test
     void unattendedEntriesDenyWritesAndToolsOutsideTheAllowlist() {
         ScriptedLlmClient sdk = writerModel();
