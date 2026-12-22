@@ -461,7 +461,7 @@ public final class TurnToolPolicy {
             return Decision.deny(ReasonCode.UNGROUNDED_URL,
                     "联网命令没有可验证的 URL 来源。请使用 web_search 获取入口，不能用命令绕过 URL 校验。");
         }
-        if (!exposure.advertisedNames().contains(name)) {
+        if (!exposure.allowedNames().contains(name)) {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED,
                     "该工具未向本轮模型开放。不要伪造或绕过当前工具边界。");
         }
@@ -1027,12 +1027,12 @@ public final class TurnToolPolicy {
     }
 
     public record ToolExposure(List<LlmClient.Tool> definitions,
-                               Set<String> advertisedNames,
+                               Set<String> allowedNames,
                                Set<String> groundedUrls,
                                boolean browserContextEstablished) {
         public ToolExposure {
             definitions = definitions == null ? List.of() : List.copyOf(definitions);
-            advertisedNames = advertisedNames == null ? Set.of() : Set.copyOf(advertisedNames);
+            allowedNames = allowedNames == null ? Set.of() : Set.copyOf(allowedNames);
             groundedUrls = groundedUrls == null ? Set.of() : Set.copyOf(groundedUrls);
         }
 

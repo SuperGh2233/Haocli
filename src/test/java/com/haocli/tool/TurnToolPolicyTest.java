@@ -35,8 +35,8 @@ class TurnToolPolicyTest {
             root.tightenWithUserInput("现在可以联网了 https://new.example/");
             TurnToolPolicy child = root.forkWithTrustedUrls(List.of());
             var exposure = child.expose(definitions());
-            assertFalse(exposure.advertisedNames().contains("web_search"));
-            assertFalse(exposure.advertisedNames().contains("web_fetch"));
+            assertFalse(exposure.allowedNames().contains("web_search"));
+            assertFalse(exposure.allowedNames().contains("web_fetch"));
             var results = child.execute(registry, List.of(
                     invocation("search", "web_search", "{\"query\":\"x\"}"),
                     invocation("fetch", "web_fetch", "{\"url\":\"https://original.example/\"}"),
@@ -63,9 +63,9 @@ class TurnToolPolicyTest {
                 invocation("file", "read_file", "{\"path\":\"README.md\"}")), exposure);
 
         assertTrue(policy.headlineOnly());
-        assertTrue(exposure.advertisedNames().contains("read_file"));
-        assertFalse(exposure.advertisedNames().contains("web_search"));
-        assertFalse(exposure.advertisedNames().contains("web_fetch"));
+        assertTrue(exposure.allowedNames().contains("read_file"));
+        assertFalse(exposure.allowedNames().contains("web_search"));
+        assertFalse(exposure.allowedNames().contains("web_fetch"));
         assertTrue(policy.visibleToolCalls(List.of(
                 toolCall("fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}")), exposure).isEmpty());
         assertEquals(List.of("read_file"), registry.executed.stream().map(ToolInvocation::name).toList());
@@ -85,9 +85,9 @@ class TurnToolPolicyTest {
 
         for (String headline : headlines) {
             TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(headline).expose(definitions());
-            assertTrue(exposure.advertisedNames().contains("read_file"), headline);
-            assertTrue(exposure.advertisedNames().contains("write_file"), headline);
-            assertFalse(exposure.advertisedNames().contains("web_fetch"), headline);
+            assertTrue(exposure.allowedNames().contains("read_file"), headline);
+            assertTrue(exposure.allowedNames().contains("write_file"), headline);
+            assertFalse(exposure.allowedNames().contains("web_fetch"), headline);
         }
     }
 
@@ -100,7 +100,7 @@ class TurnToolPolicyTest {
                 "# 第一章 ReAct 循环")) {
             TurnToolPolicy policy = TurnToolPolicy.fromUserInput(marked);
             assertTrue(policy.headlineOnly(), marked);
-            assertFalse(policy.expose(definitions()).advertisedNames().contains("web_search"), marked);
+            assertFalse(policy.expose(definitions()).allowedNames().contains("web_search"), marked);
         }
         for (String task : List.of(
                 "进入 demo 目录，编译并运行 Hello.java",
@@ -111,7 +111,7 @@ class TurnToolPolicyTest {
                 "帮我搜一下《Agent 工程实践》的作者")) {
             TurnToolPolicy policy = TurnToolPolicy.fromUserInput(task);
             assertFalse(policy.headlineOnly(), task);
-            assertTrue(policy.expose(definitions()).advertisedNames().contains("execute_command"), task);
+            assertTrue(policy.expose(definitions()).allowedNames().contains("execute_command"), task);
         }
     }
 
@@ -123,8 +123,8 @@ class TurnToolPolicyTest {
         registry.discoveredUrls = List.of("https://example.com/article");
 
         TurnToolPolicy.ToolExposure firstExposure = policy.expose(definitions());
-        assertTrue(firstExposure.advertisedNames().contains("web_search"));
-        assertFalse(firstExposure.advertisedNames().contains("web_fetch"));
+        assertTrue(firstExposure.allowedNames().contains("web_search"));
+        assertFalse(firstExposure.allowedNames().contains("web_fetch"));
 
         List<ToolExecutionResult> searchResults = policy.execute(registry, List.of(
                 invocation("search", "web_search", "{\"query\":\"目标文章\"}")), firstExposure);
@@ -132,7 +132,7 @@ class TurnToolPolicyTest {
         assertEquals(1, registry.executed.size());
 
         TurnToolPolicy.ToolExposure secondExposure = policy.expose(definitions());
-        assertTrue(secondExposure.advertisedNames().contains("web_fetch"));
+        assertTrue(secondExposure.allowedNames().contains("web_fetch"));
 
         List<ToolExecutionResult> allowedFetch = policy.execute(registry, List.of(
                 invocation("fetch-ok", "web_fetch", "{\"url\":\"https://example.com/article\"}")), secondExposure);
@@ -158,7 +158,7 @@ class TurnToolPolicyTest {
                 "{\"query\":\"" + HALLUCINATED_URL + "\"}")), firstExposure);
 
         TurnToolPolicy.ToolExposure secondExposure = policy.expose(definitions());
-        assertFalse(secondExposure.advertisedNames().contains("web_fetch"));
+        assertFalse(secondExposure.allowedNames().contains("web_fetch"));
         List<ToolExecutionResult> fetch = policy.execute(registry, List.of(invocation(
                 "fetch",
                 "web_fetch",
@@ -209,7 +209,7 @@ class TurnToolPolicyTest {
                 policy.expose(definitions()));
 
         TurnToolPolicy.ToolExposure nextExposure = policy.expose(definitions());
-        assertFalse(nextExposure.advertisedNames().contains("web_fetch"));
+        assertFalse(nextExposure.allowedNames().contains("web_fetch"));
         List<ToolExecutionResult> fetch = policy.execute(registry, List.of(invocation(
                 "fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}")), nextExposure);
         assertTrue(fetch.get(0).result().contains("[UNGROUNDED_URL]"));
@@ -225,7 +225,7 @@ class TurnToolPolicyTest {
         List<ToolExecutionResult> results = policy.execute(registry, List.of(
                 invocation("fetch", "web_fetch", "{\"url\":\"https://example.com/article\"}")), exposure);
 
-        assertTrue(exposure.advertisedNames().contains("web_fetch"));
+        assertTrue(exposure.allowedNames().contains("web_fetch"));
         assertEquals("fetched", results.get(0).result());
         assertEquals(1, registry.executed.size());
     }
@@ -259,7 +259,7 @@ class TurnToolPolicyTest {
                 invocation("write", "write_file",
                         "{\"path\":\"Broken.java\",\"content\":\"class Broken {\"}")), exposure);
 
-        assertTrue(exposure.advertisedNames().contains("write_file"));
+        assertTrue(exposure.allowedNames().contains("write_file"));
         assertEquals("fetched", results.get(0).result());
         assertEquals(1, registry.executed.size());
     }
@@ -292,8 +292,8 @@ class TurnToolPolicyTest {
                 "帮我查证后改写这个标题",
                 "改写这个标题\n补充要求：请联网搜索最新资料")) {
             TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(request).expose(definitions());
-            assertTrue(exposure.advertisedNames().contains("web_search"),
-                    request + " tools=" + exposure.advertisedNames());
+            assertTrue(exposure.allowedNames().contains("web_search"),
+                    request + " tools=" + exposure.allowedNames());
         }
     }
 
@@ -308,17 +308,17 @@ class TurnToolPolicyTest {
                 invocation("read", "read_file", "{\"path\":\"README.md\"}")), firstExposure);
 
         TurnToolPolicy.ToolExposure secondExposure = policy.expose(definitions());
-        assertFalse(secondExposure.advertisedNames().contains("web_fetch"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__new_page"));
+        assertFalse(secondExposure.allowedNames().contains("web_fetch"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__new_page"));
     }
 
     @Test
     void browserCodeReferencesDoNotExposeBrowserCapabilities() {
         for (String request : List.of("修复 browser 模块", "分析 Chrome DevTools MCP")) {
             TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(request).expose(definitions());
-            assertTrue(exposure.advertisedNames().stream()
+            assertTrue(exposure.allowedNames().stream()
                     .noneMatch(name -> name.contains("chrome-devtools")), request);
-            assertTrue(exposure.advertisedNames().contains("mcp__filesystem__read_file"), request);
+            assertTrue(exposure.allowedNames().contains("mcp__filesystem__read_file"), request);
         }
     }
 
@@ -328,9 +328,9 @@ class TurnToolPolicyTest {
         RecordingRegistry registry = new RecordingRegistry();
         TurnToolPolicy.ToolExposure firstExposure = policy.expose(definitions());
 
-        assertTrue(firstExposure.advertisedNames().contains("mcp__chrome-devtools__new_page"));
-        assertFalse(firstExposure.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(firstExposure.advertisedNames().contains("mcp__chrome-devtools__click"));
+        assertTrue(firstExposure.allowedNames().contains("mcp__chrome-devtools__new_page"));
+        assertFalse(firstExposure.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertFalse(firstExposure.allowedNames().contains("mcp__chrome-devtools__click"));
 
         policy.execute(registry, List.of(invocation(
                 "navigate",
@@ -338,10 +338,10 @@ class TurnToolPolicyTest {
                 "{\"url\":\"https://example.com/article\"}")), firstExposure);
 
         TurnToolPolicy.ToolExposure secondExposure = policy.expose(definitions());
-        assertTrue(secondExposure.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__select_page"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__click"));
+        assertTrue(secondExposure.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__select_page"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__click"));
     }
 
     @Test
@@ -349,8 +349,8 @@ class TurnToolPolicyTest {
         TurnToolPolicy policy = TurnToolPolicy.fromUserInput("用浏览器看看这个公众号文章");
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
 
-        assertTrue(exposure.advertisedNames().contains("web_search"));
-        assertTrue(exposure.advertisedNames().stream()
+        assertTrue(exposure.allowedNames().contains("web_search"));
+        assertTrue(exposure.allowedNames().stream()
                 .noneMatch(name -> name.contains("chrome-devtools")));
     }
 
@@ -373,8 +373,8 @@ class TurnToolPolicyTest {
                 "web_fetch",
                 "{\"url\":\"https://private.example/account\"}")), secondExposure);
         assertTrue(unrelatedFetch.get(0).result().contains("[UNGROUNDED_URL]"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertFalse(secondExposure.advertisedNames().contains("mcp__chrome-devtools__select_page"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertFalse(secondExposure.allowedNames().contains("mcp__chrome-devtools__select_page"));
         assertEquals(1, registry.executed.size());
     }
 
@@ -383,10 +383,10 @@ class TurnToolPolicyTest {
         TurnToolPolicy policy = TurnToolPolicy.fromUserInput("查看当前标签页的内容");
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
 
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__select_page"));
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__click"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__select_page"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__click"));
     }
 
     @Test
@@ -394,13 +394,13 @@ class TurnToolPolicyTest {
         TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(
                 "查看当前标签页的内容", true, false).expose(definitions());
 
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__select_page"));
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__navigate_page"));
-        assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__click"));
-        assertTrue(exposure.advertisedNames().contains("browser_disconnect"));
-        assertFalse(exposure.advertisedNames().contains("browser_connect"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__select_page"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__navigate_page"));
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__click"));
+        assertTrue(exposure.allowedNames().contains("browser_disconnect"));
+        assertFalse(exposure.allowedNames().contains("browser_connect"));
     }
 
     @Test
@@ -408,9 +408,9 @@ class TurnToolPolicyTest {
         TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(
                 "打开 https://example.com/article", true, false).expose(definitions());
 
-        assertTrue(exposure.advertisedNames().contains("mcp__chrome-devtools__new_page"));
-        assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__navigate_page"));
-        assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertTrue(exposure.allowedNames().contains("mcp__chrome-devtools__new_page"));
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__navigate_page"));
+        assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
     }
 
     @Test
@@ -420,9 +420,9 @@ class TurnToolPolicyTest {
         TurnToolPolicy.ToolExposure tabs = TurnToolPolicy.fromUserInput(
                 "列出标签页", true, false).expose(definitions());
 
-        assertTrue(history.advertisedNames().contains("mcp__chrome-devtools__navigate_page"));
-        assertTrue(tabs.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertTrue(tabs.advertisedNames().contains("mcp__chrome-devtools__select_page"));
+        assertTrue(history.allowedNames().contains("mcp__chrome-devtools__navigate_page"));
+        assertTrue(tabs.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertTrue(tabs.allowedNames().contains("mcp__chrome-devtools__select_page"));
     }
 
     @Test
@@ -444,9 +444,9 @@ class TurnToolPolicyTest {
                 "{}")), readExposure);
 
         TurnToolPolicy.ToolExposure loginExposure = policy.expose(definitions());
-        assertTrue(loginExposure.advertisedNames().contains("browser_connect"));
-        assertFalse(loginExposure.advertisedNames().contains("mcp__chrome-devtools__list_pages"));
-        assertFalse(loginExposure.advertisedNames().contains("mcp__chrome-devtools__select_page"));
+        assertTrue(loginExposure.allowedNames().contains("browser_connect"));
+        assertFalse(loginExposure.allowedNames().contains("mcp__chrome-devtools__list_pages"));
+        assertFalse(loginExposure.allowedNames().contains("mcp__chrome-devtools__select_page"));
     }
 
     @Test
@@ -466,7 +466,7 @@ class TurnToolPolicyTest {
                 policy.expose(definitions())).get(0);
 
         assertTrue(snapshot.result().startsWith("[工具输出过大"), "回灌上下文的是卸载摘要");
-        assertTrue(policy.expose(definitions()).advertisedNames().contains("browser_connect"),
+        assertTrue(policy.expose(definitions()).allowedNames().contains("browser_connect"),
                 "登录态识别必须基于卸载前的原始结果");
     }
 
@@ -483,7 +483,7 @@ class TurnToolPolicyTest {
                 "snapshot", "mcp__chrome-devtools__take_snapshot", "{}")),
                 policy.expose(definitions()));
 
-        assertFalse(policy.expose(definitions()).advertisedNames().contains("browser_connect"));
+        assertFalse(policy.expose(definitions()).allowedNames().contains("browser_connect"));
     }
 
     @Test
@@ -515,12 +515,12 @@ class TurnToolPolicyTest {
         TurnToolPolicy.ToolExposure status = TurnToolPolicy.fromUserInput("查看浏览器状态")
                 .expose(definitions());
 
-        assertTrue(connect.advertisedNames().contains("browser_connect"));
-        assertFalse(connect.advertisedNames().contains("browser_disconnect"));
-        assertTrue(disconnect.advertisedNames().contains("browser_disconnect"));
-        assertTrue(status.advertisedNames().contains("browser_status"));
+        assertTrue(connect.allowedNames().contains("browser_connect"));
+        assertFalse(connect.allowedNames().contains("browser_disconnect"));
+        assertTrue(disconnect.allowedNames().contains("browser_disconnect"));
+        assertTrue(status.allowedNames().contains("browser_status"));
         assertFalse(TurnToolPolicy.fromUserInput("修复登录 bug").expose(definitions())
-                .advertisedNames().contains("browser_status"));
+                .allowedNames().contains("browser_status"));
     }
 
     @Test
@@ -542,8 +542,8 @@ class TurnToolPolicyTest {
         TurnToolPolicy policy = TurnToolPolicy.fromUserInput("打开并分析 https://example.com/app");
         RecordingRegistry registry = new RecordingRegistry();
         TurnToolPolicy.ToolExposure firstExposure = policy.expose(definitions());
-        assertTrue(firstExposure.advertisedNames().contains("mcp__playwright__browser_navigate"));
-        assertFalse(firstExposure.advertisedNames().contains("mcp__playwright__browser_snapshot"));
+        assertTrue(firstExposure.allowedNames().contains("mcp__playwright__browser_navigate"));
+        assertFalse(firstExposure.allowedNames().contains("mcp__playwright__browser_snapshot"));
 
         policy.execute(registry, List.of(invocation(
                 "navigate",
@@ -551,10 +551,10 @@ class TurnToolPolicyTest {
                 "{\"url\":\"https://example.com/app\"}")), firstExposure);
 
         TurnToolPolicy.ToolExposure secondExposure = policy.expose(definitions());
-        assertTrue(secondExposure.advertisedNames().contains("mcp__playwright__browser_navigate_back"));
-        assertTrue(secondExposure.advertisedNames().contains("mcp__playwright__browser_snapshot"));
-        assertTrue(secondExposure.advertisedNames().contains("mcp__playwright__browser_find"));
-        assertTrue(secondExposure.advertisedNames().contains("mcp__playwright__browser_network_request"));
+        assertTrue(secondExposure.allowedNames().contains("mcp__playwright__browser_navigate_back"));
+        assertTrue(secondExposure.allowedNames().contains("mcp__playwright__browser_snapshot"));
+        assertTrue(secondExposure.allowedNames().contains("mcp__playwright__browser_find"));
+        assertTrue(secondExposure.allowedNames().contains("mcp__playwright__browser_network_request"));
 
         List<ToolExecutionResult> back = policy.execute(registry, List.of(invocation(
                 "back", "mcp__playwright__browser_navigate_back", "{}")), secondExposure);
@@ -567,7 +567,7 @@ class TurnToolPolicyTest {
         RecordingRegistry registry = new RecordingRegistry();
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
 
-        assertTrue(exposure.advertisedNames().contains("mcp__playwright__browser_tabs"));
+        assertTrue(exposure.allowedNames().contains("mcp__playwright__browser_tabs"));
         List<ToolExecutionResult> list = policy.execute(registry, List.of(invocation(
                 "list", "mcp__playwright__browser_tabs", "{\"action\":\"list\"}")), exposure);
         List<ToolExecutionResult> close = policy.execute(registry, List.of(invocation(
@@ -587,16 +587,16 @@ class TurnToolPolicyTest {
                 "select", "mcp__chrome-devtools__select_page", "{\"pageIdx\":2}")), first);
 
         TurnToolPolicy.ToolExposure second = policy.expose(definitions());
-        assertTrue(second.advertisedNames().contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(second.advertisedNames().contains("mcp__chrome-devtools__click"));
-        assertFalse(second.advertisedNames().contains("mcp__chrome-devtools__navigate_page"));
+        assertTrue(second.allowedNames().contains("mcp__chrome-devtools__take_snapshot"));
+        assertFalse(second.allowedNames().contains("mcp__chrome-devtools__click"));
+        assertFalse(second.allowedNames().contains("mcp__chrome-devtools__navigate_page"));
     }
 
     @Test
     void unknownBrowserServerToolStaysHiddenForInteractionIntent() {
         TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(
                 "点击当前浏览器页面的登录按钮").expose(definitions());
-        assertFalse(exposure.advertisedNames().contains("mcp__browser__unknown_mutation"));
+        assertFalse(exposure.allowedNames().contains("mcp__browser__unknown_mutation"));
     }
 
     @Test
@@ -612,8 +612,8 @@ class TurnToolPolicyTest {
         firstBranch.execute(registry, List.of(
                 invocation("search", "web_search", "{\"query\":\"标题\"}")), firstExposure);
 
-        assertTrue(firstBranch.expose(definitions()).advertisedNames().contains("web_fetch"));
-        assertFalse(secondBranch.expose(definitions()).advertisedNames().contains("web_fetch"));
+        assertTrue(firstBranch.expose(definitions()).allowedNames().contains("web_fetch"));
+        assertFalse(secondBranch.expose(definitions()).allowedNames().contains("web_fetch"));
     }
 
     @Test
@@ -689,10 +689,10 @@ class TurnToolPolicyTest {
                 List.of(searchBranch.trustedUrlContext()));
         TurnToolPolicy sibling = root.fork();
 
-        assertTrue(dependent.expose(definitions()).advertisedNames().contains("web_fetch"));
-        assertFalse(dependent.expose(definitions()).advertisedNames()
+        assertTrue(dependent.expose(definitions()).allowedNames().contains("web_fetch"));
+        assertFalse(dependent.expose(definitions()).allowedNames()
                 .contains("mcp__chrome-devtools__take_snapshot"));
-        assertFalse(sibling.expose(definitions()).advertisedNames().contains("web_fetch"));
+        assertFalse(sibling.expose(definitions()).allowedNames().contains("web_fetch"));
     }
 
     @Test
@@ -707,8 +707,8 @@ class TurnToolPolicyTest {
         TurnToolPolicy noWeb = TurnToolPolicy.fromUserInput("不需要联网，只根据已有内容")
                 .forkWithTrustedUrls(List.of(source.trustedUrlContext()));
 
-        assertFalse(noWeb.expose(definitions()).advertisedNames().contains("web_search"));
-        assertFalse(noWeb.expose(definitions()).advertisedNames().contains("web_fetch"));
+        assertFalse(noWeb.expose(definitions()).allowedNames().contains("web_search"));
+        assertFalse(noWeb.expose(definitions()).allowedNames().contains("web_fetch"));
     }
 
     @Test
@@ -722,7 +722,7 @@ class TurnToolPolicyTest {
                 invocation("fetch", "web_fetch", "{\"url\":\"https://example.com/article\"}"),
                 invocation("curl", "execute_command", "{\"command\":\"curl https://example.com/article\"}")), exposure);
 
-        assertFalse(exposure.advertisedNames().contains("web_fetch"));
+        assertFalse(exposure.allowedNames().contains("web_fetch"));
         assertTrue(registry.executed.isEmpty());
         assertTrue(results.stream().allMatch(result -> result.result().contains("[WEB_FORBIDDEN]")));
     }
@@ -744,9 +744,9 @@ class TurnToolPolicyTest {
                 "Please don't open the browser; fix the code",
                 "Please do not use the browser; fix the code")) {
             TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(request).expose(definitions());
-            assertFalse(exposure.advertisedNames().contains("web_search"), request);
-            assertFalse(exposure.advertisedNames().contains("web_fetch"), request);
-            assertTrue(exposure.advertisedNames().stream()
+            assertFalse(exposure.allowedNames().contains("web_search"), request);
+            assertFalse(exposure.allowedNames().contains("web_fetch"), request);
+            assertTrue(exposure.allowedNames().stream()
                     .noneMatch(name -> name.contains("chrome-devtools")), request);
         }
     }
@@ -755,9 +755,9 @@ class TurnToolPolicyTest {
     void aNoWebConstraintKeepsLocalToolsAndHidesWebTools() {
         for (String request : List.of("不要联网", "请别用浏览器", "offline only")) {
             TurnToolPolicy.ToolExposure exposure = TurnToolPolicy.fromUserInput(request).expose(definitions());
-            assertTrue(exposure.advertisedNames().contains("read_file"), request);
-            assertFalse(exposure.advertisedNames().contains("web_search"), request);
-            assertFalse(exposure.advertisedNames().contains("mcp__chrome-devtools__navigate_page"), request);
+            assertTrue(exposure.allowedNames().contains("read_file"), request);
+            assertFalse(exposure.allowedNames().contains("web_search"), request);
+            assertFalse(exposure.allowedNames().contains("mcp__chrome-devtools__navigate_page"), request);
         }
     }
 
