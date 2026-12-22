@@ -1,12 +1,12 @@
 package com.haocli.agent;
 
 import com.haocli.llm.LlmClient;
-import com.haocli.context.ContextProfile;
 import com.haocli.context.TokenUsageFormatter;
 import com.haocli.history.ConversationLedger;
 import com.haocli.memory.AutoCompactionManager;
 import com.haocli.memory.ContextRecovery;
 import com.haocli.memory.ExplicitMemoryHints;
+import com.haocli.memory.InternalUserMessages;
 import com.haocli.memory.MemoryManager;
 import com.haocli.prompt.PromptAssembler;
 import com.haocli.prompt.PromptContext;
@@ -37,7 +37,7 @@ import java.util.function.Supplier;
  * ReAct 执行方式（默认）的对外入口。
  *
  * <p>循环本身在 {@link AgentLoop}，对话和会话记录在 {@link ConversationContext}。这个类负责组装依赖、
- * 每轮开始前的准备（本轮工具策略、长期记忆放进 system prompt、写入用户输入）和对外方法
+ * 每轮开始前的准备（本轮工具策略、写入用户输入、把相关长期记忆附在它后面）和对外方法
  * （清空、恢复、手动压缩、状态显示）。
  */
 public class Agent {
@@ -87,7 +87,7 @@ public class Agent {
         this.memoryManager.setExternalContextTracker(this.toolRegistry.getExternalContextTracker());
         this.toolRegistry.setMemoryWriter((fact, scope, replaceId, keepBoth) ->
                 memoryManager.storeFact(fact, scope, replaceId, keepBoth).describe());
-        conversation.append(LlmClient.Message.system(buildSystemPrompt("")), "system_prompt");
+        conversation.append(LlmClient.Message.system(buildSystemPrompt()), "system_prompt");
     }
 
     /**
@@ -250,16 +250,15 @@ public class Agent {
             storeExplicitBrowserMemoryHint(userInput);
         }
 
-        // 检索相关长期记忆，注入到 system prompt
-        ContextProfile contextProfile = memoryManager.getContextProfile();
-        String memoryContext = memoryManager.buildContextForQuery(userInput, contextProfile.memoryContextTokens());
-        // 当前任务的文字：Skill 索引和 HAO.md 目录按它排序（渐进加载，相关的先给）
-        taskHint = userInput == null ? "" : userInput;
-        updateSystemPromptWithMemory(memoryContext);
+        refreshSystemPrompt(userInput);
 
         if (!continuing) {
             conversation.append(ImageReferenceParser.userMessage(
                     userInput, Path.of(toolRegistry.getProjectPath())), "user_input");
+            String memory = memoryManager.buildTurnMemoryMessage(userInput, conversation.messages());
+            if (!memory.isEmpty()) {
+                conversation.append(LlmClient.Message.user(memory), "memory_context");
+            }
         }
 
         // 终端和外部订阅者（无界面模式、Runtime API）看的是同一串事件；终端先画，订阅者后收。
@@ -308,7 +307,8 @@ public class Agent {
     public void clearHistory() {
         memoryManager.getExternalContextTracker().reset();
         conversation.clearHistory("slash_clear");
-        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt("")), "history_reset");
+        taskHint = "";
+        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt()), "history_reset");
     }
 
     /**
@@ -321,7 +321,8 @@ public class Agent {
 
     public void resumeConversation(String fromSessionId, List<LlmClient.Message> messages, long lastModelRequestMillis) {
         memoryManager.getExternalContextTracker().reset();
-        conversation.restoreHistory(LlmClient.Message.system(buildSystemPrompt("")), messages, fromSessionId,
+        taskHint = "";
+        conversation.restoreHistory(LlmClient.Message.system(buildSystemPrompt()), messages, fromSessionId,
                 lastModelRequestMillis);
         recordRestoredExternalContext(conversation.messages());
     }
@@ -385,18 +386,24 @@ public class Agent {
     }
 
     /**
-     * 将记忆上下文注入到 system prompt 中。
+     * 每轮开始时重新组装 system prompt，内容真的变了（改了 HAO.md、启停了 Skill、跨天）才替换。
+     * 它排在请求最前面，改一次后面整段对话的提示缓存就失效，所以随用户每句话变化的内容不放进来。
      */
-    private void updateSystemPromptWithMemory(String memoryContext) {
-        LlmClient.Message systemMessage = LlmClient.Message.system(buildSystemPrompt(memoryContext));
-        conversation.replaceSystemPrompt(systemMessage, "memory_context_refresh");
+    private void refreshSystemPrompt(String userInput) {
+        if (taskHint.isEmpty() && userInput != null) {
+            taskHint = userInput;
+        }
+        String prompt = buildSystemPrompt();
+        if (!prompt.equals(conversation.messages().get(0).content())) {
+            conversation.replaceSystemPrompt(LlmClient.Message.system(prompt), "system_prompt_refresh");
+        }
     }
 
     /** 子 Agent 的系统提示词：同样的项目规则和 Skill 索引，不带主对话的长期记忆；不改 /context 显示的组成。 */
     private String subAgentSystemPrompt() {
         List<com.haocli.prompt.ContextBlock> shown = lastPromptBlocks;
         try {
-            return buildBaseSystemPrompt("");
+            return buildBaseSystemPrompt();
         } finally {
             lastPromptBlocks = shown;
         }
@@ -414,22 +421,21 @@ public class Agent {
         return toolRegistry.coordinatorMode();
     }
 
-    /** 切换协调者模式并重建系统提示词（会让提示缓存前缀失效一次；记忆上下文在下一轮开始时补回）。 */
+    /** 切换协调者模式并重建系统提示词（会让提示缓存前缀失效一次）。 */
     public void setCoordinatorMode(boolean on) {
         if (toolRegistry.coordinatorMode() == on) return;
         toolRegistry.setCoordinatorMode(on);
-        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt("")), "coordinator_mode");
+        conversation.replaceSystemPrompt(LlmClient.Message.system(buildSystemPrompt()), "coordinator_mode");
     }
 
-    private String buildSystemPrompt(String memoryContext) {
-        return buildBaseSystemPrompt(memoryContext) + (toolRegistry.coordinatorMode() ? CoordinatorPrompt.TEXT : "");
+    private String buildSystemPrompt() {
+        return buildBaseSystemPrompt() + (toolRegistry.coordinatorMode() ? CoordinatorPrompt.TEXT : "");
     }
 
-    private String buildBaseSystemPrompt(String memoryContext) {
+    private String buildBaseSystemPrompt() {
         List<com.haocli.prompt.ContextBlock> blocks = promptAssembler.assembleBlocks(PromptMode.AGENT,
                 PromptContext.builder()
                         .projectMemoryContext(buildProjectMemoryContext())
-                        .memoryContext(memoryContext)
                         .externalContext(buildExternalContext())
                         .skillIndex(buildSkillIndex())
                         .toolsEnabled(llmClient == null || llmClient.supportsTools())
@@ -454,7 +460,10 @@ public class Agent {
         }
     }
 
-    /** 当前这轮用户输入（渐进加载排序用）；还没输入时为空。 */
+    /**
+     * 会话的第一句输入：Skill 索引和 HAO.md 目录放不下时，按它把相关的排在前面；还没输入时为空。
+     * 整段会话不再换，换了 system prompt 就会跟着变；/clear 和 /resume 之后重新取。
+     */
     private String taskHint = "";
 
     private boolean skillExposureRecorded;
@@ -562,10 +571,11 @@ public class Agent {
         int triggerTokens = profile.compressionTriggerTokens();
 
         // 分类估算 token 占用
-        int systemTokens = 0, userTokens = 0, assistantTokens = 0, toolTokens = 0;
+        int systemTokens = 0, userTokens = 0, assistantTokens = 0, toolTokens = 0, memoryTokens = 0;
         int systemCount = 0, userCount = 0, assistantCount = 0, toolCount = 0;
         for (LlmClient.Message msg : conversation.messages()) {
             int t = com.haocli.memory.TokenBudget.estimateMessagesTokens(java.util.List.of(msg));
+            if (InternalUserMessages.isMemoryContext(msg)) memoryTokens += t;
             switch (msg.role()) {
                 case "system" -> { systemTokens += t; systemCount++; }
                 case "user" -> { userTokens += t; userCount++; }
@@ -594,6 +604,9 @@ public class Agent {
         sb.append(formatLine("Tools schema",       toolsSchemaTokens, window, -1));
         sb.append(formatLine("Conversation",       messagesTokens, window,
                 userCount + assistantCount + toolCount));
+        if (memoryTokens > 0) {
+            sb.append(String.format("      · %-20s %8s%n", "长期记忆", formatTokens(memoryTokens)));
+        }
         sb.append("    ─────────────────────────────────\n");
         sb.append(String.format("    合计:              %8s  (%4.1f%%)%n",
                 formatTokens(total), ratio * 100));

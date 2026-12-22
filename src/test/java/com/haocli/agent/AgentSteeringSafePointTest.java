@@ -183,8 +183,15 @@ class AgentSteeringSafePointTest {
 
     @Test
     void steerCannotGrantWebToolsOrUrlAccess(@TempDir Path projectDir) {
+        assertSteeredFetchIsDenied(projectDir, "列出当前目录内容，不要联网", "WEB_FORBIDDEN");
+        assertSteeredFetchIsDenied(projectDir, "列出当前目录内容", "UNGROUNDED_URL");
+    }
+
+    private static void assertSteeredFetchIsDenied(Path projectDir, String input, String code) {
         var manager = runningManager();
-        var client = new RecordingClient(List.of(toolResponse(), answer("完成")));
+        var fetch = new LlmClient.ChatResponse("assistant", "", List.of(new LlmClient.ToolCall("call_fetch",
+                new LlmClient.ToolCall.Function("web_fetch", "{\"url\":\"https://example.com/secret\"}"))), 4, 2);
+        var client = new RecordingClient(List.of(toolResponse(), fetch, answer("完成")));
         client.onChat = index -> {
             if (index == 1) {
                 assertTrue(manager.accept(SESSION, TURN, "steer-permission", "cli",
@@ -194,10 +201,11 @@ class AgentSteeringSafePointTest {
 
         Agent agent = newAgent(client, projectDir);
         agent.configureSteeringSafePoint(manager, TURN);
-        agent.run("列出当前目录内容，不要联网");
+        agent.run(input);
 
-        assertTrue(client.toolSnapshots.get(0).stream().noneMatch(AgentSteeringSafePointTest::isWebTool));
-        assertTrue(client.toolSnapshots.get(1).stream().noneMatch(AgentSteeringSafePointTest::isWebTool),
+        assertEquals(client.toolSnapshots.get(0), client.toolSnapshots.get(1));
+        assertTrue(client.snapshots.get(2).stream().anyMatch(m -> "call_fetch".equals(m.toolCallId())
+                        && m.content().contains(code)),
                 "Steer text must not change tools or URL authority from the original turn");
     }
 
@@ -262,10 +270,6 @@ class AgentSteeringSafePointTest {
         assertEquals(1, client.snapshots.size());
         assertEquals(com.haocli.runtime.input.TurnState.CANCELLING, manager.snapshot().state());
         assertFalse(hasUserContent(agent.getConversationHistory(), "不应出现"));
-    }
-
-    private static boolean isWebTool(LlmClient.Tool tool) {
-        return "web_search".equals(tool.name()) || "web_fetch".equals(tool.name());
     }
 
     private static boolean hasUserContent(List<LlmClient.Message> messages, String text) {

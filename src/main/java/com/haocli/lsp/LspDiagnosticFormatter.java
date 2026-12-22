@@ -1,5 +1,6 @@
 package com.haocli.lsp;
 
+import com.haocli.memory.InternalUserMessages;
 import com.haocli.util.AnsiStyle;
 
 import java.util.List;
@@ -19,7 +20,7 @@ public final class LspDiagnosticFormatter {
         int omitted = diagnostics.size() - count;
 
         StringBuilder prompt = new StringBuilder();
-        prompt.append("[LSP 诊断注入]\n");
+        prompt.append(InternalUserMessages.LSP_DIAGNOSTICS_MARKER).append("\n");
         prompt.append("Agent 刚修改代码后，系统收集到以下诊断。请优先修复 error，再处理 warning；不要原样重复同一处错误写法。\n\n");
 
         StringBuilder display = new StringBuilder();

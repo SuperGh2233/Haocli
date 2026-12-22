@@ -473,7 +473,7 @@ public abstract class AbstractOpenAiCompatibleClient implements LlmClient {
         requestBody.put("stream", true);
 
         ArrayNode messagesArray = requestBody.putArray("messages");
-        for (Message msg : messages) {
+        for (Message msg : mergeAdjacentUserMessages(messages)) {
             ObjectNode msgNode = messagesArray.addObject();
             msgNode.put("role", msg.role());
             appendMessageContent(msgNode, msg);
@@ -515,6 +515,32 @@ public abstract class AbstractOpenAiCompatibleClient implements LlmClient {
         customizeRequestBody(requestBody);
         applyModelProfile(requestBody);
         return requestBody;
+    }
+
+    /**
+     * 相邻的 user 消息发送时合成一条。会话里它们分开存（用户输入、附上的长期记忆、Skill 正文、提醒……），
+     * 压缩、恢复和提炼记忆时才分得清哪些是用户说的；但有的接口要求 user 和 assistant 交替出现，
+     * 连着两条 user 会直接报错。
+     */
+    private static List<Message> mergeAdjacentUserMessages(List<Message> messages) {
+        List<Message> merged = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            Message previous = merged.isEmpty() ? null : merged.get(merged.size() - 1);
+            if (previous == null || !"user".equals(previous.role()) || !"user".equals(message.role())) {
+                merged.add(message);
+            } else if (!previous.hasContentParts() && !message.hasContentParts()) {
+                merged.set(merged.size() - 1, Message.user(previous.content() + "\n\n" + message.content()));
+            } else {
+                List<ContentPart> parts = new ArrayList<>(contentPartsOf(previous));
+                parts.addAll(contentPartsOf(message));
+                merged.set(merged.size() - 1, Message.user(parts));
+            }
+        }
+        return merged;
+    }
+
+    private static List<ContentPart> contentPartsOf(Message message) {
+        return message.hasContentParts() ? message.contentParts() : List.of(ContentPart.text(message.content()));
     }
 
     protected void customizeRequestBody(ObjectNode requestBody) {

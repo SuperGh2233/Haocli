@@ -165,7 +165,7 @@ mvn test -DskipTests=false
 - 每个 Agent 实例用自己的 `conversationHistory` 管理当前对话与工具结果，不另外保存一份短期记忆副本
 - 交互式 CLI 默认在任务完成后，从用户原文自动提取稳定事实并存为项目级长期记忆（标为待核实）；也可通过 `/save <事实>` 或明确说“记一下 / 记住”时的 `save_memory` 显式保存
 - 项目级记忆写在 `HAO.md` / `.haocli/HAO.md` 里，启动时自动注入，适合提交到仓库的团队共享规则；`HAO.local.md` / `.haocli/HAO.local.md` 只做本地覆盖
-- 注入给模型的相关记忆只使用长期稳定事实，不把当前轮短期对话误当成“历史记忆”
+- 注入给模型的相关记忆只使用长期稳定事实，不把当前轮短期对话误当成“历史记忆”；记忆跟在你的输入后面一起发给模型，同一段对话里给过的不重复给
 - 上下文增长到清理阈值（默认 min(100k, 摘要阈值 × 60%)）时，先把最近 3 条之外的旧工具结果换成一行占位说明（做法参考 Anthropic 的 context editing），需要时可以重新调用工具，或读回已写入磁盘的结果文件；仍接近预算才做摘要
 - 会话读过网页、浏览器或 MCP 返回的外部内容后，自动事实提取和其他自动写入都会停止；`save_memory` 需要用户当轮明确说“记住”，显式保存的条目标注 `external_context`（`HAOCLI_MEMORY_DISABLE_ON_EXTERNAL_CONTEXT=false` 可关闭这项保护）
 - 对话接近预算时自动做四栏目摘要压缩；过长的旧历史先分段摘要再合并，每一段都会覆盖到；格式不合格或 Token 没减少时保留原对话。也可以开启 Session Memory 增量摘要这条快速压缩方式，用不了时改用完整对话摘要。摘要会丢细节；超大工具结果另有“写入磁盘、需要时读回”的机制
@@ -211,7 +211,7 @@ mvn test -DskipTests=false
 - DeepSeek V4.1 Flash / V4 Pro 使用 `thinking.type=enabled`、`reasoning_effort=max`、`temperature=1`、`top_p=0.95`（DeepSeek 思考模式会忽略 temperature，传它只是为了兼容）；GLM-5.3 还启用持续思考、流式工具与 usage；混元 Hy4 使用 `reasoning_effort=high` 并请求流式 usage。三者在 thinking tool-call 续轮都会带回 assistant `reasoning_content`
 - DeepSeek 是默认 provider：未保存默认 provider 时优先使用，找不到 Key 时按 deepseek → glm → hunyuan → step → kimi → freellmapi → xfyun → agnes 顺序回退。默认模型 DeepSeek V4.1 Flash（模型 ID `deepseek-flash`），支持图片输入；旧名 `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp` 的请求由官方转给新版，同样启用图片能力。`deepseek-v4-pro` 仍按文本模型处理。想把已有配置升级到新名字，可执行 `/model deepseek-flash`。启动时选模型的顺序是：环境变量 → 项目 `.env` → 用户 `.env` → 已保存模型 → 客户端默认值。会话内显式执行 `/model <模型ID>` 立即生效并保存；下次启动时如果环境里仍有配置，以环境配置为准。启动页与底部状态栏把 `deepseek-flash` 显示为 `DeepSeek V4.1 Flash`，请求仍使用原始模型 ID。
 - DeepSeek V4.1 Flash / V4 Pro 会兼容处理写在正文里的 DSML 工具调用，拿不准就不转换：支持 `tool_calls` / `calls` 容器及标记后的空白，只转换当前请求已提供给模型的工具，未知或格式不对的块保持原文；普通正文与 reasoning 仍保持流式输出
-- 工具默认开放给模型，不看用户措辞里有没有动作词；只有明确的标题标记会收掉联网工具并在终端提示。模型在正文里写了工具调用却没被执行时，终端会提示“工具调用未执行”
+- 工具默认开放给模型，不看用户措辞里有没有动作词；只有明确的标题标记会在本轮禁用联网工具并在终端提示（工具仍列给模型，调用时拒绝）。模型在正文里写了工具调用却没被执行时，终端会提示“工具调用未执行”
 - 多步骤任务会检查逗号、分号和换行后的动作，支持“进入 demo 目录，编译并运行 Hello.java”和“在 demo 目录下运行 Hello.java”等表达；引用文字、代码块与明确标注的摘录不会因此触发工具
 - OpenAI-compatible provider 共用有次数上限的重试：`408` / `429` / 可恢复的 `5xx` 和瞬时连接故障，默认总共尝试 3 次，用指数退避加随机抖动，并读取 `Retry-After`；重试也没用的 `4xx` 直接失败。SSE 还没输出内容时可以安全重发；已经流式输出到终端的半截内容不会自动重放
 
@@ -421,8 +421,8 @@ v16.1 抽出 `Renderer` 接口 + 三个实现：
 ### 第十九期：Prompt 分层架构（MVP）
 
 - ReAct、Plan task executor、Multi-Agent 三角色、Planner 的 system prompt 已从 Java 硬编码抽离到 `src/main/resources/prompts/`
-- `PromptAssembler` 按 `base -> personality -> mode -> approval -> context_mgmt -> handoff -> skills -> runtime_context -> project_context` 组装，按稳定度从高到低排列：Skill 索引只在 `/skill` 启停或重载时变，`runtime_context`（当前日期/时区）按天变，`project_context` 里的相关记忆随每条输入变化，放最后以保住前缀缓存
-- `project_context` 会先注入 `HAO.md` 项目记忆，再注入检索到的相关长期记忆（含自动提取后待核实的条目）和 MCP resource 索引
+- `PromptAssembler` 按 `base -> personality -> mode -> approval -> context_mgmt -> handoff -> skills -> runtime_context -> project_context` 组装，按稳定度从高到低排列：Skill 索引只在 `/skill` 启停或重载时变，`runtime_context`（当前日期/时区）按天变，最后是 MCP resource 索引和 `project_context`
+- `project_context` 只放 `HAO.md` 项目记忆。检索到的相关长期记忆（含自动提取后待核实的条目）随每句输入变化，不进 system prompt，跟在用户输入后面，这样前面的内容不变，提示缓存才能命中
 - 支持用户级覆盖 `~/.haocli/prompts/...`，支持项目级覆盖 `.haocli/prompts/...`，项目级优先级最高
 - 覆盖是整文件替换；`base.md` 和最终 prompt 必须包含 `## Language`
 - Prompt 改动审计模板见 `docs/prompt-analysis-template.md`
@@ -1022,7 +1022,7 @@ I
 - `/resume graph` - 在默认 CLI 或 TUI 中列出当前项目尚未结束的 Plan 和 Team 执行图。运行时会显示对应 ID。
 - `/resume graph <ID>` - 使用原有依赖关系继续。已完成的节点提供之前保存的结果。中断时结果待核实的节点及其下游会被跳过，独立分支仍可继续。恢复时沿用当前的工具审批，原会话发现的链接如需继续使用，应重新取得来源。输入已结束的执行图 ID 可以查看已保存的汇总。
 - `/better-harness [quick|normal] [--inline]` - 审查当前项目的 AI 编码工作流；默认在 `.haocli/better-harness/` 生成 Markdown、HTML 和 findings JSON
-- `/clear` - 清空当前 ReAct 对话历史（含已注入的 Skill 正文）、Session Memory 预计算状态和上一轮检索记忆注入；长期记忆保留
+- `/clear` - 清空当前 ReAct 对话历史（含已注入的 Skill 正文和附上的相关记忆）和 Session Memory 预计算状态；长期记忆保留
 - `/exit` / `/quit` - 退出程序
 
 ## 运行效果

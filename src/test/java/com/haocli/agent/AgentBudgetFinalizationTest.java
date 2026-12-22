@@ -1,6 +1,7 @@
 package com.haocli.agent;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import com.haocli.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +50,8 @@ class AgentBudgetFinalizationTest {
                     .filter(message -> "user".equals(message.role()))
                     .map(LlmClient.Message::content)
                     .anyMatch(content -> content != null && content.contains("不要再调用任何工具")));
+            assertEquals(1, llm.messageSnapshots.get(1).stream().filter(InternalUserMessages::isToolOutput).count(),
+                    "收尾指令不是用户说的，压缩时要能认出来");
             assertTrue(result.contains("部分完成"));
             assertTrue(result.contains("尚未继续分析文件内容"));
         } finally {

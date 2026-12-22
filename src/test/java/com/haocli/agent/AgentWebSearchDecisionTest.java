@@ -42,6 +42,8 @@ class AgentWebSearchDecisionTest {
     @Test
     void explicitTaskEnvelopeExposesLocalToolsWithoutChangingUrlAuthority(@TempDir Path tempDir) {
         RecordingClient llm = new RecordingClient(List.of(
+                new LlmClient.ChatResponse("assistant", "", List.of(toolCall(
+                        "call_fetch", "web_fetch", "{\"url\":\"https://example.com/guessed\"}")), 20, 5),
                 new LlmClient.ChatResponse("assistant", "已完成。", null, 20, 5)
         ));
         RecordingToolRegistry registry = new RecordingToolRegistry();
@@ -54,9 +56,9 @@ class AgentWebSearchDecisionTest {
         assertTrue(llm.toolSnapshots.get(0).stream()
                         .anyMatch(tool -> "read_file".equals(tool.name())),
                 "trusted task envelopes must expose local tools even when prose does not start with an action verb");
-        assertTrue(llm.toolSnapshots.get(0).stream()
-                        .noneMatch(tool -> "web_fetch".equals(tool.name())),
+        assertEquals(0, registry.executedInvocations.size(),
                 "forcing actionability must not grant ungrounded URL access");
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("UNGROUNDED_URL"));
     }
 
     @Test
@@ -91,13 +93,9 @@ class AgentWebSearchDecisionTest {
         assertEquals(2, llm.messageSnapshots.size());
         assertNotNull(llm.toolSnapshots.get(0));
         List<String> firstTools = toolNames(llm.toolSnapshots.get(0));
-        assertFalse(firstTools.contains("web_fetch"), "裸标题首轮不应暴露联网工具");
-        assertFalse(firstTools.contains("web_search"), "裸标题首轮不应暴露联网工具");
-        assertTrue(firstTools.contains("read_file"), "收紧只针对联网工具，本地工具照常开放");
-        assertTrue(llm.messageSnapshots.get(1).stream()
-                        .filter(message -> "tool".equals(message.role()))
-                        .map(LlmClient.Message::content)
-                        .anyMatch(content -> content != null && content.contains("NO_ACTION")),
+        assertTrue(firstTools.containsAll(List.of("web_fetch", "web_search", "read_file")),
+                "工具列表不随这句话变，不许用靠执行时拒绝: " + firstTools);
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("NO_ACTION"),
                 "被拒绝的 hallucinated tool call 应以稳定 NO_ACTION code 回灌模型");
     }
 
@@ -122,12 +120,25 @@ class AgentWebSearchDecisionTest {
         agent.run(expandedInput, BARE_ARTICLE_TITLE);
 
         assertEquals(0, registry.executedInvocations.size());
-        assertFalse(toolNames(llm.toolSnapshots.get(0)).contains("web_fetch"),
-                "展开的文件内容不能授予 URL，web_fetch 不应出现在工具清单里");
-        assertTrue(llm.messageSnapshots.get(1).stream()
-                .filter(message -> "tool".equals(message.role()))
-                .map(LlmClient.Message::content)
-                .anyMatch(content -> content != null && content.contains("NO_ACTION")));
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("NO_ACTION"));
+    }
+
+    @Test
+    void urlInsideAnExpandedFileIsNotGroundedEvenForAnOrdinaryRequest(@TempDir Path tempDir) {
+        RecordingClient llm = new RecordingClient(List.of(
+                new LlmClient.ChatResponse("assistant", "", List.of(toolCall(
+                        "call_fetch", "web_fetch", "{\"url\":\"https://example.com/from-expanded-file\"}")), 20, 5),
+                new LlmClient.ChatResponse("assistant", "已总结。", null, 20, 5)
+        ));
+        RecordingToolRegistry registry = new RecordingToolRegistry();
+        registry.setProjectPath(tempDir.toString());
+        Agent agent = new Agent(llm, registry);
+
+        agent.run("总结 @README.md\n<file path=\"README.md\">https://example.com/from-expanded-file</file>",
+                "总结 @README.md");
+
+        assertEquals(0, registry.executedInvocations.size(), "展开的文件内容不能授予 URL");
+        assertTrue(toolResults(llm.messageSnapshots.get(1)).contains("UNGROUNDED_URL"));
     }
 
     @Test
@@ -240,6 +251,13 @@ class AgentWebSearchDecisionTest {
         public String getProviderName() {
             return "test";
         }
+    }
+
+    private static String toolResults(List<LlmClient.Message> messages) {
+        return messages.stream()
+                .filter(message -> "tool".equals(message.role()))
+                .map(LlmClient.Message::content)
+                .collect(java.util.stream.Collectors.joining("\n"));
     }
 
     private static List<String> toolNames(List<LlmClient.Tool> tools) {

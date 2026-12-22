@@ -493,10 +493,8 @@ class AgentOrchestratorTest {
 
         assertTrue(finalResult.contains("已抓取正文"));
         assertEquals(List.of("web_search", "web_fetch"),
-                registry.invocations.stream().map(ToolInvocation::name).toList());
-        assertTrue(llmClient.toolSnapshots.get(4).stream()
-                .anyMatch(tool -> "web_fetch".equals(tool.name())),
-                "依赖 worker 的首轮 schema 应继承前置 search provenance");
+                registry.invocations.stream().map(ToolInvocation::name).toList(),
+                "依赖 worker 应继承前置 search provenance");
     }
 
     private static LlmClient.ChatResponse response(String content) {

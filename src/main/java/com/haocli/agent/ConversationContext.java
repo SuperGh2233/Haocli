@@ -34,6 +34,8 @@ final class ConversationContext {
      * 两次扩大之间请求只在末尾追加，前缀不变，提示缓存才能命中；每轮重新挑选会让前缀反复变化。
      */
     private final Set<String> collapsedToolResults = new LinkedHashSet<>();
+    /** 已经列给模型的浏览器 MCP 工具名，按加入顺序。同样只增不减，工具列表才只在末尾增加。 */
+    private final Set<String> listedOnDemandTools = new LinkedHashSet<>();
     private ConversationLedger ledger = ConversationLedger.disabled();
 
     /**
@@ -99,6 +101,7 @@ final class ConversationContext {
     void clearHistory(String source) {
         lastModelRequestMillis = 0L;
         collapsedToolResults.clear();
+        listedOnDemandTools.clear();
         compaction.clear(messages);
         int retained = Math.min(1, messages.size());
         ledger.appendEvent(ConversationLedger.HISTORY_CLEAR_EVENT, mode, actor, source,
@@ -110,6 +113,7 @@ final class ConversationContext {
                         String fromSessionId, long lastRequestMillis) {
         lastModelRequestMillis = lastRequestMillis;
         collapsedToolResults.clear();
+        listedOnDemandTools.clear();
         List<LlmClient.Message> restored = history == null ? List.of() : history.stream()
                 .filter(message -> message != null && !"system".equals(message.role()))
                 .toList();
@@ -124,6 +128,11 @@ final class ConversationContext {
     /** 可修改的集合，只由 {@link ContextCompactionHook} 使用。 */
     Set<String> collapsedToolResults() {
         return collapsedToolResults;
+    }
+
+    /** 可修改的集合，由 {@code TurnToolPolicy.listTools} 往里加。 */
+    Set<String> listedOnDemandTools() {
+        return listedOnDemandTools;
     }
 
     long lastModelRequestMillis() {

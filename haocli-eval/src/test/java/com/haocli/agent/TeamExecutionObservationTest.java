@@ -359,7 +359,7 @@ class TeamExecutionObservationTest {
             }
         };
         var orchestrator = observed(client, registry, events::add);
-        registry.setContextProfile(ContextProfile.custom(8_000));
+        registry.setContextProfile(ContextProfile.custom(10_000));
         assertTrue(orchestrator.runExplicitTask(GOAL, GOAL).contains("compacted-worker-result"));
         assertEquals(7, script.requests.size()); assertEquals(1, summaryEventCursors.size());
         var compacted = only(events, HistoryCompacted.class);

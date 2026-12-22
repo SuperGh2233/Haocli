@@ -87,6 +87,39 @@ class AbstractOpenAiCompatibleClientImageInputTest {
     }
 
     @Test
+    void adjacentUserMessagesAreSentAsOneBecauseSomeProvidersRequireAlternatingRoles() throws Exception {
+        try (MockWebServer server = new MockWebServer()) {
+            server.enqueue(new MockResponse()
+                    .setHeader("Content-Type", "text/event-stream")
+                    .setBody("""
+                            data: {"choices":[{"delta":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":12,"completion_tokens":1}}
+
+                            data: [DONE]
+
+                            """));
+            TestClient client = new TestClient(server.url("/chat/completions").toString());
+
+            client.chat(List.of(
+                    LlmClient.Message.system("system"),
+                    LlmClient.Message.user("第一句"),
+                    LlmClient.Message.user("附上的记忆"),
+                    LlmClient.Message.assistant("回答"),
+                    LlmClient.Message.user(List.of(
+                            LlmClient.ContentPart.text("看图"),
+                            LlmClient.ContentPart.imageBase64("aGVsbG8=", "image/png"))),
+                    LlmClient.Message.user("又一段记忆")), null);
+
+            JsonNode messages = MAPPER.readTree(server.takeRequest().getBody().readUtf8()).path("messages");
+
+            assertEquals(List.of("system", "user", "assistant", "user"), messages.findValuesAsText("role"));
+            assertEquals("第一句\n\n附上的记忆", messages.get(1).path("content").asText());
+            JsonNode withImage = messages.get(3).path("content");
+            assertEquals(List.of("text", "image_url", "text"), withImage.findValuesAsText("type"));
+            assertEquals("又一段记忆", withImage.get(2).path("text").asText());
+        }
+    }
+
+    @Test
     void doesNotSendReasoningContentBackInRequestHistory() throws Exception {
         try (MockWebServer server = new MockWebServer()) {
             server.enqueue(new MockResponse()

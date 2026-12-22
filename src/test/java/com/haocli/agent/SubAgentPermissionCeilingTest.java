@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 父 Agent 的权限是子 Agent 的上限：只读子 Agent 不能借 Shell 或 MCP 间接写入，
- * 父 Agent 这一轮被收掉的工具，子 Agent 也拿不到。
+ * 父 Agent 这一轮不许用的工具，子 Agent 也不能用。
  */
 class SubAgentPermissionCeilingTest {
     @TempDir Path directory;
@@ -47,7 +47,7 @@ class SubAgentPermissionCeilingTest {
     }
 
     @Test
-    void toolsTheParentTurnDoesNotHaveAreNotHandedToTheChild() throws Exception {
+    void toolsTheParentTurnMayNotUseAreRefusedForTheChildToo() throws Exception {
         var llm = ScriptedLlmClient.of(
                 toolCalls(call("a1", ToolRegistry.SUB_AGENT_TOOL,
                         "{\"description\":\"整理\",\"prompt\":\"整理这个标题相关的本地笔记\",\"type\":\"general\"}")),
@@ -56,19 +56,15 @@ class SubAgentPermissionCeilingTest {
                 answer("done"));
         var agent = new Agent(llm, registry());
 
-        // 输入像一个标题时，这一轮关掉联网工具（AGENTS.md 的规则）；可写的 general 子 Agent 也不能多拿。
+        // 输入像一个标题时，这一轮不许联网（AGENTS.md 的规则）；可写的 general 子 Agent 也不能多拿权限。
+        // 工具照样列出来（列表不随输入变），由执行时拒绝。
         agent.run("《Agent 工程实践》");
 
-        List<String> parentTools = names(llm.toolRequests().get(0));
-        assertTrue(parentTools.contains(ToolRegistry.SUB_AGENT_TOOL), parentTools.toString());
-        assertFalse(parentTools.contains("web_fetch"));
+        assertTrue(names(llm.toolRequests().get(0)).contains(ToolRegistry.SUB_AGENT_TOOL));
         assertEquals(4, llm.requests().size(), "子 Agent 确实跑了");
-        List<String> childTools = names(llm.toolRequests().get(1));
-        assertTrue(childTools.contains("write_file"), "general 子 Agent 仍有写工具");
-        assertFalse(childTools.contains("web_fetch"), "父 Agent 这一轮没有的联网工具，子 Agent 也没有: " + childTools);
-        assertFalse(childTools.contains("web_search"), childTools.toString());
-        assertTrue(llm.request(3).stream().anyMatch(m -> "tool".equals(m.role()) && "f1".equals(m.toolCallId())),
-                "硬调被拒，结果仍和调用配对");
+        assertTrue(names(llm.toolRequests().get(1)).contains("write_file"), "general 子 Agent 仍有写工具");
+        assertTrue(llm.request(3).stream().anyMatch(m -> "tool".equals(m.role()) && "f1".equals(m.toolCallId())
+                && m.content().contains("NO_ACTION")), "父 Agent 这一轮不许联网，子 Agent 的调用同样被拒");
     }
 
     private ToolRegistry registry() {

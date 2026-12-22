@@ -33,7 +33,10 @@ public class PromptAssembler {
     /**
      * 按块装配系统提示词。顺序按稳定度从高到低，保证前缀缓存覆盖到尽量靠后：内置规则固定不变；
      * Skill 索引只在 /skill 启停或重载时变；运行时日期按天变；外部数据（MCP 资源索引）较少变化，
-     * 单独成块并标明不可信；Project Context 里的相关记忆随每条用户输入变化，必须放最后。
+     * 单独成块并标明不可信；最后是项目规则。
+     *
+     * <p>随每条用户输入变化的内容不放进来：系统提示词改一个字，后面整段对话的提示缓存就失效。
+     * 相关长期记忆因此跟在用户输入后面，见 {@code MemoryRetriever.buildTurnMessage}。</p>
      */
     public List<ContextBlock> assembleBlocks(PromptMode mode, PromptContext context) {
         Objects.requireNonNull(mode, "mode");
@@ -62,15 +65,9 @@ public class PromptAssembler {
             blocks.add(new ContextBlock("external", ContextBlock.Source.EXTERNAL, false, false,
                     "## External Context\n\n" + EXTERNAL_NOTICE + "\n\n" + ctx.externalContext().trim()));
         }
-        // 项目规则和记忆共用一个 Project Context 标题，标题跟着第一块非空的走。
-        boolean rules = !isBlank(ctx.projectMemoryContext());
-        if (rules) {
+        if (!isBlank(ctx.projectMemoryContext())) {
             blocks.add(new ContextBlock("project-rules", ContextBlock.Source.PROJECT_RULES, true, false,
                     "## Project Context\n\n" + ctx.projectMemoryContext().trim()));
-        }
-        if (!isBlank(ctx.memoryContext())) {
-            blocks.add(new ContextBlock("memory", ContextBlock.Source.MEMORY, true, false,
-                    (rules ? "" : "## Project Context\n\n") + ctx.memoryContext().trim()));
         }
         blocks.removeIf(ContextBlock::isEmpty);
         return List.copyOf(blocks);
@@ -78,7 +75,7 @@ public class PromptAssembler {
 
     /** 超出预算时先丢的块（越靠前越先丢）；固定块（pinned）从不丢。 */
     private static final List<ContextBlock.Source> DROP_ORDER = List.of(
-            ContextBlock.Source.MEMORY, ContextBlock.Source.EXTERNAL, ContextBlock.Source.PROJECT_RULES,
+            ContextBlock.Source.EXTERNAL, ContextBlock.Source.PROJECT_RULES,
             ContextBlock.Source.SKILL_INDEX, ContextBlock.Source.RUNTIME);
 
     /**
@@ -113,7 +110,6 @@ public class PromptAssembler {
 
     private static String omittedNotice(ContextBlock.Source source) {
         return switch (source) {
-            case MEMORY -> "（相关长期记忆超出提示词预算，本轮省略；需要时用户可用 /memory search 查看）";
             case EXTERNAL -> "（外部资源索引超出提示词预算，本轮省略；需要时直接用对应工具读取）";
             case PROJECT_RULES -> "（项目规则 HAO.md 超出提示词预算，本轮省略；需要时用 read_file 读取项目根目录的 HAO.md）";
             case SKILL_INDEX -> "（Skill 索引超出提示词预算，本轮省略；知道名字时仍可调用 load_skill）";

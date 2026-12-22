@@ -1,6 +1,7 @@
 package com.haocli.agent;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import com.haocli.tool.ToolRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,7 +41,9 @@ class AgentAutoFactExtractionTest {
 
             agent.run("请按中文回答下一题。");
             assertEquals(3, client.requests.size());
-            assertTrue(client.requests.get(2).get(0).content().contains("我偏好中文回答"));
+            LlmClient.Message last = client.requests.get(2).get(client.requests.get(2).size() - 1);
+            assertTrue(InternalUserMessages.isMemoryContext(last), "提炼出的记忆跟在用户输入后面");
+            assertTrue(last.content().contains("我偏好中文回答"));
         } finally {
             if (prior == null) System.clearProperty("haocli.memory.dir");
             else System.setProperty("haocli.memory.dir", prior);

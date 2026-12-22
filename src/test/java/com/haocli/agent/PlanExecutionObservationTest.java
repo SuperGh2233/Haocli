@@ -2,6 +2,7 @@ package com.haocli.agent;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import com.haocli.memory.LongTermMemory;
 import com.haocli.memory.MemoryManager;
 import com.haocli.plan.ExecutionPlan;
@@ -182,6 +183,8 @@ class PlanExecutionObservationTest {
                 """;
         AtomicInteger calls = new AtomicInteger();
         BaseClient client = new BaseClient() {
+            private Message taskInput;
+
             @Override public ChatResponse chat(List<Message> messages, List<Tool> tools, StreamListener listener) {
                 return switch (calls.incrementAndGet()) {
                     case 1 -> text("""
@@ -190,8 +193,11 @@ class PlanExecutionObservationTest {
                               {"id":"report","description":"Review the finished report","type":"VERIFICATION","dependencies":["review"]}
                             ]}
                             """);
-                    case 2 -> new ChatResponse("assistant", "", List.of(
-                            read("a", 1), read("b", 2), read("c", 3)), 1, 1);
+                    case 2 -> {
+                        taskInput = messages.get(1);
+                        yield new ChatResponse("assistant", "", List.of(
+                                read("a", 1), read("b", 2), read("c", 3)), 1, 1);
+                    }
                     case 3 -> {
                         assertTrue(tools == null || tools.isEmpty());
                         yield text(summary);
@@ -200,6 +206,10 @@ class PlanExecutionObservationTest {
                         String recovery = input(messages);
                         assertTrue(recovery.contains("\"currentTask\":\"task_1 Inspect local evidence\""), recovery);
                         assertTrue(recovery.contains("\"queuedPlanSteps\":[\"task_2 Review the finished report\"]"), recovery);
+                        // 这一批三张大图放不下，只留最后一张；任务说明原样还在
+                        assertEquals(5, messages.size());
+                        assertEquals(taskInput, messages.get(3));
+                        assertTrue(messages.get(4).hasImageContent() && InternalUserMessages.isToolOutput(messages.get(4)));
                         yield text("Inspected");
                     }
                     case 5 -> text("Verified");
@@ -220,7 +230,8 @@ class PlanExecutionObservationTest {
             }
         };
         registry.setProjectPath(tempDir.toString());
-        MemoryManager memory = new MemoryManager(client, 4096, 8_000,
+        // 窗口小到第三次请求就要压缩，但摘要加附录仍放得下（目标里写了“不要联网”，联网工具照样占请求）
+        MemoryManager memory = new MemoryManager(client, 4096, 10_000,
                 new LongTermMemory(tempDir.resolve("memory").toFile()));
         PlanExecuteAgent agent = new PlanExecuteAgent(client, registry, memory,
                 (goal, plan) -> PlanExecuteAgent.PlanReviewDecision.execute(), quiet());

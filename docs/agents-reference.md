@@ -140,8 +140,8 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - 运行时按落盘、Snip、空闲清理、请求投影和摘要五层处理。Snip 的 ID 只在当次模型请求有效。空闲清理保留最近 5 个合格结果。请求投影按有效输入预算的 90% / 95% 两档缩减可恢复结果，不写入视图检查点。完整的阈值、保护范围和开关见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
 - 摘要阶段有两条路径：
   1. `HAOCLI_SESSION_MEMORY_COMPACTION_ENABLED=true` 时，`SessionMemoryCompactor` 在到达阈值前就在后台为每份 history 单独维护一份增量会话摘要，到阈值后优先用这份摘要，并保留最近的原始消息。
-  2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。原始消息仍从 user 消息处切开，最近几轮原样保留。
-- 两条路径都在 user 消息处切开，直接原地重建真实的 conversationHistory；Plan 并行任务和 Team worker 各自的预计算状态互不影响。
+  2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。任务进行中自动摘要时，原样留下用户这一轮说的话（含中途补充）和最后一批工具调用。
+- 切分点只落在用户输入或一批工具调用的开头，两条路径都直接原地重建真实的 conversationHistory；Plan 并行任务和 Team worker 各自的预计算状态互不影响。
 - ReAct、Plan、SubAgent 都接入同一个协调器；`/compact` 总是走稳定的完整摘要路径，并保留最近 1 个 user 轮次。
 - `ConversationLedger` 和可变的 conversationHistory 是分开的：默认 CLI 的 ReAct、Plan、Team（含 planner / worker / reviewer）共用一个只追加的 JSONL 文件。每行带 schemaVersion、sessionId、sequence、timestamp、event、mode、actor、source，并保存完整的 `LlmClient.Message`；最终回复的 reasoning 也只在会话记录里完整保存，不影响发给 provider 的对话内容
 - `/clear`、裁剪历史图片数据、压缩 conversationHistory 时，只能往会话记录里追加一条说明记录，不能覆盖或删除里面的旧行。原始工具参数、工具结果和图片数据可能含敏感信息；POSIX 下 `history/raw` 目录权限为 0700，记录文件为 0600
@@ -151,7 +151,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - 长期记忆只保存跨会话稳定的事实，不保存临时指令；默认是项目级作用域，跨项目通用的偏好才用 global
 - 长期记忆去重只比较 `type + scope + project` 都相同的条目；内容比较前做确定性的 Unicode 和格式规范化，再对语法助词做保守的近似匹配；数字、代码符号或实质内容不同的，不会被当成重复合并；显式重复保存等价内容会刷新核实时间，自动提取遇到重复内容直接跳过
 - 冲突检测（`MemoryConflictDetector`）同时作用于显式写入 `LongTermMemory.write()` 和自动提取 `writeAutomatic()`：在同一范围内，只有数字或版本号不同，或者字符二元组 Dice 系数 ≥ `haocli.memory.conflict.threshold` / `HAOCLI_MEMORY_CONFLICT_THRESHOLD`（默认 0.8）且不算重复时，不写入。显式写入返回 `MemoryWriteResult.Status.CONFLICT`，列出新旧两条让用户选；自动提取直接静默跳过，不替换也不核实旧条目。`replace_id` 只能指向当前项目能看到的条目。底层 `store()` 仍然只做去重，不做冲突检测
-- 记忆新鲜度：`MemoryEntry.lastVerifiedAt` 和写入时间分开保存；`MemoryRetriever` 注入时的格式是 `- [FACT][可能已过时] 内容（写入 yyyy-MM-dd，最后核实 yyyy-MM-dd，…）`，阈值是 `haocli.memory.stale.days` / `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）。核实时间只在写入、重复保存同样内容和 `/memory verify <id>` 时更新
+- 记忆新鲜度：`MemoryEntry.lastVerifiedAt` 和写入时间分开保存；`MemoryRetriever` 注入时的格式是 `- [FACT][可能已过时] 内容（id fact-xxxxxxxx，写入 yyyy-MM-dd，最后核实 yyyy-MM-dd，…）`，阈值是 `haocli.memory.stale.days` / `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）。核实时间只在写入、重复保存同样内容和 `/memory verify <id>` 时更新
 - 长期记忆管理命令：`/memory list`、`/memory search <关键词>`、`/memory delete <id>`、`/memory verify <id>`、`/memory replace <id> <事实>`、`/memory clear`；`/save [--global|--project] [--force] <事实>`
 - `HAO.md` 不是 `/save` 写的长期记忆：它是启动时注入 system prompt 的项目指令文件，适合放团队共享、长期稳定、可以进 git 的规则
 - 加载顺序：`~/.haocli/HAO.md` → `HAO.md` → `.haocli/HAO.md` → `HAO.local.md` → `.haocli/HAO.local.md`
@@ -221,7 +221,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - `web_search`：SearchProvider 接口，返回 SearchResult 列表
 - `web_fetch`：NetworkPolicy → WebFetcher → HtmlExtractor；遇到 SPA 或防爬页面时返回空正文，并附上取不到内容的说明
 - Prompt 里没有 Freshness Policy，也不会因为“最新/当前/今天”这类关键词就自动先跑一次 `web_search`。只有顶层用户目标明确时，模型才能主动选联网工具；用户明确说“不要联网”时，始终以此为准。
-- 工具默认开放；对自然语言的判断只能收紧、不能放开能力。顶层输入命中高精度的标题标记（`《…》`、`# `、“（附…面试题）”后缀、“X：Y？”），并且没有请求前缀和 URL 时，本轮收掉联网工具（和禁网走同一套 `webForbidden` 逻辑），拒绝原因为 `NO_ACTION`，Agent 在终端提示用户补充意图；本地工具照常开放。没有标记的裸标题，由提示词要求模型先澄清。模型不能根据标题、记忆或自己的 reasoning 去猜 URL。
+- 工具默认开放；对自然语言的判断只能收紧、不能放开能力。顶层输入命中高精度的标题标记（`《…》`、`# `、“（附…面试题）”后缀、“X：Y？”），并且没有请求前缀和 URL 时，本轮禁用联网工具（和禁网走同一套 `webForbidden` 逻辑）：工具照样列在请求里，调用时以 `NO_ACTION` 拒绝，Agent 在终端提示用户补充意图；本地工具照常开放。没有标记的裸标题，由提示词要求模型先澄清。模型不能根据标题、记忆或自己的 reasoning 去猜 URL。
 - 用户明确要求查找但没给 URL 时，先 `web_search`。`web_fetch` 或 Chrome / MCP 导航用的 URL 只能来自两处：用户实际提交的顶层原话（不包括 `@path` 或 MCP resource 展开出来的正文），或同一执行分支里搜索 provider 返回的结构化 `discoveredUrls`。搜索正文、snippet、query 回显、错误提示、`web_fetch` 正文、浏览器导航/快照/网络请求列表、普通本地工具结果、assistant reasoning、回复文本和 tool arguments，都不能作为 URL 的合法来源；当前 StepSearch MCP 返回的非结构化文本也不会被当成可信来源。
 - `TurnToolPolicy` 是运行时按固定规则执行的检查：
   - ReAct、Plan、Team 都必须分别传入用户提交的原话和展开后的执行内容，不能让 planner / worker 拆出来的“搜索”子任务自己拿到联网权限。
@@ -302,7 +302,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - 当前开屏 Banner 是不带右侧边框的简洁布局，免得 ANSI/CJK 字宽导致竖线对不齐
 - InlineRenderer 用的是 JLine 4 的编辑能力，默认提示符是 `* `，右侧提示显示 `message / @path / @image`
 - BottomStatusBar 是由 JLine `Status` 管理的底部状态区：滚动区域和状态行位置由 JLine 负责，不再手写 `\n`、`moveUp`、`CLEAR_TO_EOS` 或绝对光标行号。状态区上层显示会话模式（`AUTO/PLAN/YOLO/ASK shift+tab to cycle`，没有模式时退回 HITL/YOLO）和 MCP/Skill 摘要，下层显示 model、phase、ctx、token、cost、elapsed 和 cwd。关键字段可以用 JLine `AttributedString` 做适度的彩色高亮，但纯文本格式和按列宽裁剪的逻辑要保持稳定。`ctx` 只表示当前仍会带进下一轮请求的上下文估算，`in/out/cache` 表示最近一次任务的调用统计。
-- `/clear` 清空当前 ReAct conversationHistory（含已注入的 Skill 正文）和对应的 Session Memory 预计算状态，并重建不含上一轮检索记忆的 system prompt；长期记忆条目保留，之后只按新的查询重新检索注入。
+- `/clear` 清空当前 ReAct conversationHistory（含已注入的 Skill 正文和附上的相关记忆）和对应的 Session Memory 预计算状态，并重建 system prompt；长期记忆条目保留，之后按新的提问重新检索附上。
 - `/compact` 手动用完整摘要压缩当前 ReAct conversationHistory，压缩期间显示动态的 activity 面板，成功后刷新底部 ctx；不会清空长期记忆。
 - `/export` 把当前 ReAct conversationHistory 导出成 Markdown，写到 `~/.haocli/exports/session-*.md`；包含完整的 system prompt，方便检查 LLM 实际收到的指令，命令不接受路径参数。
 - `/resume` 列出当前项目最近 10 个可恢复的会话，`/resume <序号|会话ID>` 用那次的 ReAct 对话替换当前对话，并清空本会话的 HITL 全部放行记录；恢复前的对话仍在本次会话记录里，可以再用 `/resume` 找回来。
@@ -314,7 +314,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 ### LSP 诊断（第 17 期）
 
 - write_file 成功后，对 Java 文件做 JavaParser 语法诊断
-- 诊断结果作为一条程序生成的 user 消息，注入下一轮 LLM 请求
+- 诊断结果作为一条程序生成的 user 消息，注入下一轮 LLM 请求；压缩时不算用户说的话，交给摘要时标成 TOOL
 - `HAOCLI_LSP_ENABLED=false` 关闭
 
 ### Side-Git 快照（第 18 期）
@@ -609,8 +609,9 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 - 长期记忆文件可能被多个实例（ReAct / Plan / Team 各持一个）和多个进程同时读写：`LongTermMemoryFile` 负责进程内的路径锁加 `.lock` 文件锁、写临时文件后原子改名，以及坏文件备份；`LongTermMemory` 每次修改前在锁内重新读磁盘，读取前检查文件有没有变化并刷新。不要绕开 `withStorageLock` 直接写盘
 - 长期记忆去重只比较 `type + scope + project` 都相同的条目，只做确定性的 Unicode 和格式规范化，加上对语法助词的保守近似匹配；数字或版本不同的条目去重时都保留。显式重复保存等价内容会刷新核实时间；自动提取遇到重复或冲突时不写，也不刷新旧条目的核实时间
 - 显式写入（`/save`、`save_memory`）还要过 `MemoryConflictDetector`：在同一范围内只有数字或版本不同，或者字符二元组 Dice ≥ `HAOCLI_MEMORY_CONFLICT_THRESHOLD`（默认 0.8）且不算重复，就视为冲突：不写入、不覆盖，结果里同时列出新旧两条，由用户选择 `/memory replace <id> <事实>`（或 `save_memory replace_id`）、`/save --force`（或 `keep_both=true`），或者保持不变。模型不能替用户做选择。检测只看字面相似度，不做语义上的冲突判断
-- `MemoryEntry` 同时记录写入时间 `timestamp` 和最后核实时间 `lastVerifiedAt`（旧数据没有这个字段时按写入时间算）；`MemoryRetriever` 注入时带上两个日期，超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）没核实的标注“可能已过时”。`/memory verify <id>` 刷新核实时间。没有给模型开放“核实记忆”的工具，核实状态只由用户操作更新。检索分数相同时较新的条目排在前面（时间加权 12 小时后固定为 0.5，新旧冲突的两条常常同分）；注入的记忆块开头说明记忆不能放宽确认、权限或安全规则，同一件事以较新的为准（`MemoryRetrievalOrderTest`）
+- `MemoryEntry` 同时记录写入时间 `timestamp` 和最后核实时间 `lastVerifiedAt`（旧数据没有这个字段时按写入时间算）；`MemoryRetriever` 注入时带上 ID 和两个日期，超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）没核实的标注“可能已过时”。`/memory verify <id>` 刷新核实时间。没有给模型开放“核实记忆”的工具，核实状态只由用户操作更新。检索分数相同时较新的条目排在前面（时间加权 12 小时后固定为 0.5，新旧冲突的两条常常同分）；注入的记忆块开头说明记忆不能放宽确认、权限或安全规则，同一件事以较新的为准（`MemoryRetrievalOrderTest`）
 - system prompt 的 Memory Policy：记忆是线索不是事实，动手前先对照当前文件核实；不一致时以文件为准，并提示用户更新记忆
+- 相关长期记忆每轮检索一次，跟在用户输入后面作为内部 user 消息（`[HAOCLI_MEMORY_CONTEXT]`），只写这段对话里还没给过的；核实状态变了会重给，删掉或替换的 ID 会说明一次。摘要时旧轮的记忆直接移走，不交给摘要模型，当前这轮的和用户输入一起保留；`/resume` 恢复的对话里已有的不再重复，后台任务从检查点续跑时不追加。`/context` 的 Conversation 下面单独列出它占多少（`MemoryTurnMessageTest`、`StableRequestPrefixTest`）
 - 长期记忆必须能查、能删：`/memory list` / `/memory search <关键词>` / `/memory delete <id>` / `/memory verify <id>` / `/memory replace <id> <事实>` / `/memory clear`
 - 当前短期上下文只有各 Agent 实际发给 LLM 的 `conversationHistory`，不要再维护 `MemoryManager.shortTermMemory` 这种额外的消息副本。
 - 自动压缩有两条路径：`HAOCLI_SESSION_MEMORY_COMPACTION_ENABLED=true` 时，优先用到达阈值前在后台生成的增量 Session Memory 摘要；摘要没准备好、已失效或压缩效果不够时，退回 `ConversationHistoryCompactor` 做完整摘要。完整摘要按目标、用户要求、已完成证据、待办四个栏目整理；超出单次摘要输入的旧历史按顺序分段摘要，再逐层合并，中间部分不会被悄悄丢掉；最终栏目不全时尝试重新整理一次，仍不合格就保持原 history 不动。如果重建后的 Token 数没有下降，也保持原 history。两条路径最终都原地重建同一份 conversationHistory。摘要仍然是有损的。
@@ -641,7 +642,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 ### Web + 浏览器细节
 
 - 每轮 system prompt 会注入当前日期和时区，用来理解相对日期；不会根据“最新/当前/今天”这类关键词自动预先联网检索。只有顶层用户目标明确时，模型才能选联网工具；用户明确要求不要联网时，以用户为准。
-- 当前顶层输入只是一个裸标题、主题或摘录，没有动作、问题或目标时，由提示词要求模型先澄清；带明确标题标记时，代码层直接收掉联网工具。不能自己猜 URL。
+- 当前顶层输入只是一个裸标题、主题或摘录，没有动作、问题或目标时，由提示词要求模型先澄清；带明确标题标记时，代码层在本轮禁用联网工具（照样列出，调用时拒绝）。不能自己猜 URL。
 - 用户明确要求查找但没给 URL 时，先 `web_search`，再根据结果继续。`web_fetch` 和浏览器导航的 URL 只能来自两处：用户实际提交的顶层原话（不含 `@path` 或 MCP resource 展开出来的正文），或本执行分支里成功完成的 `web_search` 返回的结构化 `discoveredUrls`。搜索正文、snippet、query 回显、错误提示、`web_fetch` 正文、浏览器导航/快照/网络请求列表、普通本地工具输出、模型的 reasoning / 回复 / tool arguments，都不能扩充 URL 授权；当前 StepSearch MCP 返回的非结构化文本也不会被当成可信的 URL 来源。
 - 运行时的 `TurnToolPolicy` 覆盖 ReAct / Plan / Team，在 StepSearch、内置 Web provider 或 MCP / Chrome 路由之前执行；Plan 审阅时的补充要求会重建策略。Plan 并行任务和 Team worker 各用一份独立的策略副本，新发现的 URL 不能跨分支共享；只有 DAG 里声明了依赖的后续任务，才会继承前置分支按类型记录的 `web_search` URL 凭据，不会从任务回复文本里重新提取。有合法来源的 URL 只开放导航，导航成功后只获得读取当前页的权限；读取到的内容不会带来新的 URL 授权，点击、填写等交互仍需要用户顶层原话明确授权。shared Chrome 的状态必须每轮从真实的 `BrowserSession` 读取；不是 Hao CLI 创建的标签页，只有用户明确要求时才能只读，Agent 不能导航、改写或关闭它们；导航结果不能把完整的标签页列表放回对话。被策略拒绝后，不能换工具或换 provider 绕过。
 - “当前项目/当前 README/当前文件/当前代码”这类说法属于本地上下文任务，通常应由模型选择 `glob_files` / `grep_code` / `read_file`，而不是联网工具。

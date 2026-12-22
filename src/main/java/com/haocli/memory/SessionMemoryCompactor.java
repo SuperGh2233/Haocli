@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -250,8 +249,9 @@ public class SessionMemoryCompactor {
         List<Integer> users = ConversationHistoryCompactor.userIndices(history, systemEnd);
         if (users.size() <= 1) return systemEnd;
 
-        int chosen = users.get(users.size() - 1);
-        for (int i = users.size() - 1; i >= 0; i--) {
+        // 当前这一轮不从中间切：中途补充的那句之前，还有用户最初的要求
+        int chosen = ConversationHistoryCompactor.currentTurnStart(history, users);
+        for (int i = users.indexOf(chosen); i >= 0; i--) {
             int candidate = users.get(i);
             List<LlmClient.Message> tail = history.subList(candidate, history.size());
             int tailTokens = TokenBudget.estimateMessagesTokens(tail);
@@ -270,8 +270,7 @@ public class SessionMemoryCompactor {
     private static int countTextMessages(List<LlmClient.Message> messages) {
         int count = 0;
         for (LlmClient.Message message : messages) {
-            if (("user".equals(message.role()) || "assistant".equals(message.role()))
-                    && !InternalUserMessages.isInternal(message)
+            if ((InternalUserMessages.isUserInput(message) || "assistant".equals(message.role()))
                     && message.content() != null && !message.content().isBlank()) {
                 count++;
             }
@@ -289,7 +288,7 @@ public class SessionMemoryCompactor {
     private static String serialize(List<LlmClient.Message> messages) {
         StringBuilder sb = new StringBuilder();
         for (LlmClient.Message message : messages) {
-            sb.append(message.role().toUpperCase(Locale.ROOT)).append(": ");
+            sb.append(ConversationHistoryCompactor.summaryRole(message)).append(": ");
             if (message.content() != null) sb.append(message.content());
             if (message.toolCalls() != null) {
                 for (LlmClient.ToolCall call : message.toolCalls()) {

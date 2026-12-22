@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,7 +22,6 @@ class PromptAssemblerTest {
 
         String prompt = assembler.assemble(PromptMode.AGENT, PromptContext.builder()
                 .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
-                .memoryContext("## 相关记忆\n用户偏好中文。")
                 .externalContext("## MCP Resources\n- demo://resource")
                 .skillIndex("## 可用 Skills\n- web-access")
                 .build());
@@ -33,34 +33,25 @@ class PromptAssemblerTest {
         assertFalse(prompt.contains("禁止**直接基于训练知识回答"));
         assertTrue(prompt.contains("## Mode: ReAct Agent"));
         assertTrue(prompt.contains("项目规则"));
-        assertTrue(prompt.contains("用户偏好中文"));
         assertTrue(prompt.contains("demo://resource"));
         assertTrue(prompt.contains("web-access"));
-        assertTrue(prompt.indexOf("项目规则") < prompt.indexOf("用户偏好中文"));
     }
 
     @Test
-    void ordersSectionsFromMostToLeastStableSoPrefixCacheSurvivesQueryChanges() {
+    void ordersSectionsFromMostToLeastStable() {
         PromptAssembler assembler = PromptAssembler.createDefault();
-        PromptContext.Builder shared = PromptContext.builder()
+        PromptContext context = PromptContext.builder()
                 .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
-                .skillIndex("## 可用 Skills\n- web-access");
+                .skillIndex("## 可用 Skills\n- web-access")
+                .build();
 
-        String first = assembler.assemble(PromptMode.AGENT, shared.memoryContext("## 相关记忆\n第一条输入的记忆").build());
-        String second = assembler.assemble(PromptMode.AGENT, shared.memoryContext("## 相关记忆\n第二条输入的记忆").build());
+        String prompt = assembler.assemble(PromptMode.AGENT, context);
 
-        assertTrue(first.indexOf("## Context Management") < first.indexOf("## Handoff"));
-        assertTrue(first.indexOf("## Handoff") < first.indexOf("## Skills"));
-        assertTrue(first.indexOf("## Skills") < first.indexOf("## Runtime Context"));
-        assertTrue(first.indexOf("## Runtime Context") < first.indexOf("## Project Context"));
-
-        int commonPrefix = 0;
-        while (commonPrefix < Math.min(first.length(), second.length())
-                && first.charAt(commonPrefix) == second.charAt(commonPrefix)) {
-            commonPrefix++;
-        }
-        assertTrue(commonPrefix > first.indexOf("## Project Context"),
-                "随查询变化的记忆之前的内容都应保持一致，前缀缓存才能命中");
+        assertTrue(prompt.indexOf("## Context Management") < prompt.indexOf("## Handoff"));
+        assertTrue(prompt.indexOf("## Handoff") < prompt.indexOf("## Skills"));
+        assertTrue(prompt.indexOf("## Skills") < prompt.indexOf("## Runtime Context"));
+        assertTrue(prompt.indexOf("## Runtime Context") < prompt.indexOf("## Project Context"));
+        assertEquals(prompt, assembler.assemble(PromptMode.AGENT, context), "同样的内容每次组装出来一字不差");
     }
 
     @Test
@@ -222,7 +213,6 @@ class PromptAssemblerTest {
         PromptAssembler assembler = PromptAssembler.createDefault();
         PromptContext context = PromptContext.builder()
                 .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
-                .memoryContext("## 相关记忆\n用户偏好中文。")
                 .externalContext("## MCP Resources\n- demo://resource")
                 .build();
 
@@ -245,7 +235,7 @@ class PromptAssemblerTest {
         PromptAssembler assembler = PromptAssembler.createDefault();
 
         java.util.List<ContextBlock> blocks = assembler.assembleBlocks(PromptMode.AGENT, PromptContext.builder()
-                .memoryContext("## 相关记忆\n只有记忆")
+                .projectMemoryContext("## HAO.md 项目记忆\n- 项目规则")
                 .skillIndex("## 可用 Skills\n- web-access")
                 .build());
 
@@ -254,9 +244,9 @@ class PromptAssemblerTest {
         java.util.List<ContextBlock.Source> dynamic = blocks.stream().filter(b -> !b.pinned())
                 .map(ContextBlock::source).toList();
         assertTrue(dynamic.equals(java.util.List.of(ContextBlock.Source.SKILL_INDEX, ContextBlock.Source.RUNTIME,
-                ContextBlock.Source.MEMORY)), dynamic.toString());
-        ContextBlock memory = blocks.get(blocks.size() - 1);
-        assertTrue(memory.content().startsWith("## Project Context"), "没有项目规则时标题跟着记忆走");
-        assertTrue(memory.estimatedTokens() > 0);
+                ContextBlock.Source.PROJECT_RULES)), dynamic.toString());
+        ContextBlock rules = blocks.get(blocks.size() - 1);
+        assertTrue(rules.content().startsWith("## Project Context"));
+        assertTrue(rules.estimatedTokens() > 0);
     }
 }
