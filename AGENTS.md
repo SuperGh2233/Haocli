@@ -102,6 +102,8 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - 子目录 `HAO.md` 和 `.haocli/rules/*.md`（可选 frontmatter `paths: [glob]` 限定适用文件，没写就对任何文件适用）都不进系统提示词：模型读写匹配的文件后由 `NestedMemoryHook` 注入一次（内部 user 消息），已注入的从历史推出，压缩移走后会重新注入；和根 `HAO.md` 同等信任，由 `haocli.memory.nested` 一起开关（`ProjectRules`、`NestedProjectMemory`）
 - 替换冲突记忆时 `replace_id` 可以写成 `id@版本号`（版本号是该记忆当前内容的哈希前 8 位，冲突提示里会给出）：读到之后被别的会话改过就拒绝覆盖（`REPLACE_TARGET_CHANGED`）；只写 id 的旧写法行为不变（`LongTermMemory.revisionOf`）
 - system prompt 里的记忆规则：记忆只是线索，不一定还对，行动前要对照当前文件核实
+- 相关长期记忆跟在用户输入后面，是一条内部 user 消息（首行 `[HAOCLI_MEMORY_CONTEXT]`，由 `MemoryRetriever.buildTurnMessage` 生成），不要放回 system prompt：它排在请求最前面，改一个字，后面整段对话的提示缓存就失效。同一段对话里给过的不重复给，删掉或替换的补一句别再用；给过哪些从历史推出，不另存状态。Plan 每个任务各有自己的对话，记忆直接接在任务输入末尾
+- 会话里 user 消息分开存，`InternalUserMessages` 靠首行标记认出哪些不是用户说的（不算用户轮次、不进摘要）；发送时相邻的才合成一条，因为有的接口不接受连着两条 user
 - Agent 循环不设固定轮数上限。同一个动作或同一类错误连续出现 3 步时，`RunawayGuard` 往对话里加一次 `[runaway guard]` 提醒（只提醒，不拦工具）；停滞检测默认看最近 5 步，这个数必须大于 3。超出预算或判定停滞后，关掉工具，让模型把已完成的部分整理成结果，不丢弃已有工作
 
 ### 工具执行
@@ -128,7 +130,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - DeepSeek 搜索的链接只从返回的结构化搜索结果里取，缺结果或报错就直接失败，不从模型正文里找链接（选搜索服务的顺序见 `docs/agents-reference.md`）
 - `web_fetch` 和浏览器能打开的网址，只能来自用户本轮亲手输入的原文，或者本次执行分支里 `web_search` 返回的结构化结果 `discoveredUrls`。工具返回的正文、模型的输出都不能让新网址变成可访问；被拒绝的调用不能换个工具绕过去
 - Plan 的并行任务和 Team 的每个 worker 各用一份独立的策略副本；只有在 DAG 里声明了依赖，才能用上游任务 `web_search` 找到的网址
-- 根据用户说的话做判断，只能用来少给工具，不能用来多给工具。工具默认全部开放，不要用“动作词表”决定给不给工具。只有输入明显像一个标题（`《…》`、`# `、“（附…面试题）”结尾、“X：Y？”），并且前面没有“帮我…”这类请求、也没有网址时，才关掉联网工具并提示用户。问“当前项目/文件”的问题优先用本地工具
+- 根据用户说的话做判断，只能用来少给工具，不能用来多给工具。工具默认全部开放，不要用“动作词表”决定给不给工具。只有输入明显像一个标题（`《…》`、`# `、“（附…面试题）”结尾、“X：Y？”），并且前面没有“帮我…”这类请求、也没有网址时，才在本轮禁用联网工具并提示用户。“少给”只在调用时拒绝，工具照样列在请求里（`TurnToolPolicy.listTools` 决定列哪些，`expose` 算出本轮允许哪些）：不要按用户的话增删请求里的工具，列表变一次，后面整段对话的提示缓存就失效。浏览器 MCP 工具第一次用得上时才加到列表末尾，之后不拿掉。问“当前项目/文件”的问题优先用本地工具
 - 最终回复里残留没执行的工具调用文本（比如 DeepSeek 的 DSML 格式）时，由 `LlmClient.looksLikeUnexecutedToolCall` 识别并提示“工具调用未执行”；三种执行方式都要提示
 - 已知网址先用 `web_fetch`；单页应用或有反爬时再用 Chrome DevTools MCP，读取页面优先 `take_snapshot`；公开页面不要提前切到 shared 模式（复用用户自己的浏览器）
 
@@ -147,7 +149,7 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 - Skill：索引（frontmatter 的 name、description）一直在 system prompt 里；`load_skill(name)` 成功后，SKILL.md 正文在同一轮紧跟工具结果作为一条单独的 user 消息加进对话（`LoadedSkillMessages`），不要改回等下一条用户消息。这条消息第一行带 `[HAOCLI_SKILL_INJECTION]`，压缩时被摘要掉就删除并在摘要末尾列出 Skill 名（不要改回“原样放回去”）；去重和 16KB 上限都从对话历史计算，不另存状态
 - Skill 的本机状态都在 `~/.haocli/skills.json`（`SkillStateStore`）：禁用列表、项目级信任、加载次数和出现在索引里的会话数、用户用 `/skill config <name> key=value` 保存的配置（`load_skill` 返回里作为数据带上）；不上传。新增内置工具要在 `ToolMetadata` 登记性质，`ToolMetadataTest` 会检查它和并行只读名单、协调者名单、压缩可清理名单一致
 - 经验写回只能用 `save_skill_reference`（只写 `~/.haocli/skills/<name>/references/**.md`）；不放宽 PathGuard，不让 SKILL.md 指示模型用 `read_file` 或 `execute_command` 读 `~/.haocli/`；项目自带的 Skill 没 `/skill trust` 之前，SKILL.md 只作为不可信的工具结果返回。细节见 `docs/agents-reference.md` 的 Skill 系统
-- system prompt 由 `PromptAssembler` 组装（内置提示词在 `src/main/resources/prompts/`，可被 `~/.haocli/prompts/`、`.haocli/prompts/` 覆盖），按变化频率从低到高排列：固定内容 → Skills → 运行时信息 → 项目上下文。新增段落按它的变化频率插到对应位置，不要放到随每次提问变化的记忆前面
+- system prompt 由 `PromptAssembler` 组装（内置提示词在 `src/main/resources/prompts/`，可被 `~/.haocli/prompts/`、`.haocli/prompts/` 覆盖），按变化频率从低到高排列：固定内容 → Skills → 运行时信息 → 外部数据 → 项目规则。新增段落按它的变化频率插到对应位置；随用户每句话变化的内容不要放进来，跟在用户输入后面（见“Memory 与上下文”里的长期记忆）
 
 ## 修改时要一起改的地方
 

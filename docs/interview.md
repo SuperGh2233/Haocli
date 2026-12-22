@@ -596,25 +596,32 @@ history.addAll(rebuilt);
 
 (5) 分割点只落在真实的用户轮次边界上，Skill 正文这类内部注入的消息不算轮次、不交给摘要。
 
-#### Q5: system prompt 的顺序有什么讲究？
+#### Q5: system prompt 的顺序有什么讲究？哪些内容不该放进去？
 
 考察点：前缀缓存。
 
-源码位置：`src/main/java/com/haocli/prompt/PromptAssembler.java:23-53`
+源码位置：`PromptAssembler.assembleBlocks`、`Agent.runInternal` 和 `Agent.refreshSystemPrompt`、`TurnToolPolicy.listTools`
 
 关键代码：
 ```java
-// 以下按稳定度从高到低排列，保证前缀缓存覆盖到尽量靠后：Skill 索引只在 /skill 启停或重载时变，
-// 运行时日期按天变，Project Context 里的相关记忆随每条用户输入变化，必须放最后
-append(prompt, dynamicSection("Skills", ctx.skillIndex()));
-append(prompt, runtimeContext());
-append(prompt, dynamicSection("Project Context", ctx.projectMemoryContext(), ctx.memoryContext(),
-        ctx.externalContext()));
+// 内容真的变了（改了 HAO.md、启停了 Skill、跨天）才替换 system prompt
+String prompt = buildSystemPrompt();
+if (!prompt.equals(conversation.messages().get(0).content())) {
+    conversation.replaceSystemPrompt(LlmClient.Message.system(prompt), "system_prompt_refresh");
+}
+...
+// 相关记忆跟在用户输入后面，只写这段对话里还没给过的
+String memory = memoryManager.buildTurnMemoryMessage(userInput, conversation.messages());
+if (!memory.isEmpty()) {
+    conversation.append(LlmClient.Message.user(memory), "memory_context");
+}
 ```
 
-参考答案：模型服务端的前缀缓存是按“从开头起完全相同的部分”命中的，中间任何一个字变了，后面全部失效。所以按变化频率从低到高排：固定的规则、人格、模式说明放最前面；Skill 索引只在启停 Skill 时变；运行时信息（日期）按天变；项目上下文里的相关记忆随每次提问变化，放最后。命中缓存的输入按很低的价格计费，DeepSeek 缓存命中价格约为未命中的 2%。
+参考答案：模型服务端的前缀缓存是按“从开头起完全相同的部分”命中的，中间任何一个字变了，后面全部失效。所以 system prompt 里按变化频率从低到高排：固定的规则、人格、模式说明放最前面；Skill 索引只在启停 Skill 时变；运行时信息（日期）按天变；最后是外部资源索引和 HAO.md。随每次提问变化的内容不放进去：相关记忆单独作为一条消息跟在用户输入后面。工具说明也排在对话前面，同样不能随用户的话增删，不让用的工具照样列出，调用时再拒绝。命中缓存的输入按很低的价格计费，DeepSeek 缓存命中价格约为未命中的 2%。
 
-这个设计也有局限，要能主动说出来：ReAct 每轮都按用户输入重新检索记忆、重建 system prompt，记忆段一变，后面的缓存就失效；清理和摘要改写中间的消息，缓存也会失效一次。改进方向是把本轮检索到的记忆附在 user 消息后面，让 system prompt 完全不变。
+这里踩过坑，可以主动讲：最早把相关记忆放在 system prompt 最末尾，以为这样前面的缓存就保住了。但 system prompt 后面还有整段对话，它一变，对话全部按原价重算；联网工具当时也按用户的话增删，损失更大。用假模型重放五句日常输入，后一轮请求只有前 22%–50% 和上一轮相同，改完都是 100%（请求内容的对比，不是真实账单）。
+
+剩下的局限：清理和摘要会改写中间的消息，缓存仍会失效一次；用不上的工具一直列着，每次多占一点 Token，模型偶尔会先试一次再被拒绝。
 
 ### 延伸问题
 - 会话记录只追加不改写，那压缩、清理之后 `/resume` 怎么还原出模型当时真正看到的对话？（答：每次改写对话后写一条 `view_checkpoint` 快照，恢复时遇到它就整体替换）
@@ -730,12 +737,15 @@ facts.add(quote);
 
 考察点：记忆时效性。
 
-源码位置：`src/main/java/com/haocli/memory/MemoryRetriever.java:83-131`
+源码位置：`src/main/java/com/haocli/memory/MemoryRetriever.java` 的 `buildTurnMessage` 和 `formatEntry`
 
 关键代码：
 ```java
-context.append("## 相关长期记忆\n\n");
-context.append("以下记忆是线索而不是事实；涉及版本、配置、路径等可能变化的信息，行动前先对照当前文件核实。\n\n");
+private static final String CONTEXT_HEADER = """
+        ## 相关长期记忆
+
+        以下记忆是线索而不是事实；涉及版本、配置、路径等可能变化的信息，行动前先对照当前文件核实。
+        ...""";
 ...
 if (stale) {
     line.append("，已超过 ").append(staleAfter.toDays()).append(" 天未核实，使用前必须先核实");
@@ -747,7 +757,7 @@ if (stale) {
 ### 延伸问题
 - 记忆检索为什么用关键词，不用向量？（记忆通常只有几十条，关键词零依赖也够用）
 - 自动提取每轮同步调一次模型，用户要等它结束才能继续输入，怎么改成异步？
-- Plan 模式把记忆追加在任务输入末尾，和 ReAct 放在 system prompt 里不一致，会有什么问题？
+- 记忆跟在用户输入后面，同一段对话里怎么避免重复给？给过之后用户又删掉了怎么办？（答：每条记忆带 ID，从历史里的记忆消息认出给过哪些；已经不在库里的补一句“不要再使用”；被压缩移走的，下次相关时重新给）
 - 文件锁在 NFS 这类网络文件系统上不可靠，怎么办？
 
 ## 7. 代码定位与按需读取

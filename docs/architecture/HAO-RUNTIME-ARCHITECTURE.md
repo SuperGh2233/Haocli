@@ -101,7 +101,7 @@ Plan 和 Team 的评测审计依赖执行过程中的观察事件。迁移到内
 
 ```mermaid
 flowchart TB
-  CALL[模型的工具调用] --> TP[TurnToolPolicy 本轮工具策略<br/>只暴露本轮提供的工具 · 网址来源 · 浏览器租约<br/>拒绝：DENY_TURN_POLICY]
+  CALL[模型的工具调用] --> TP[TurnToolPolicy 本轮工具策略<br/>只执行本轮允许的工具 · 网址来源 · 浏览器租约<br/>拒绝：DENY_TURN_POLICY]
   TP --> GATE[ToolGate 检查链（非交互）<br/>无人值守白名单 等<br/>拒绝：DENY_UNATTENDED …，统一审计一次]
   GATE --> APPROVAL[ApprovalStage 审批阶段（只在交互入口装配）<br/>参数预检 → MCP 信任/配置变化使会话授权失效 → 权限规则 DENY/ASK/ALLOW<br/>→ auto 审查 / 人工确认<br/>结果：执行 · DENY_PERMISSION / DENY_AUTO_REVIEW / DENY_HUMAN · SKIPPED]
   APPROVAL -->|批准：带 MCP 注册快照执行| DISPATCH[调度层（不可绕过）<br/>参数校验 → 浏览器检查 → 启动闸门<br/>→ PathGuard / CommandGuard / 资源上限 / 沙箱<br/>拒绝：DENY_PATH / DENY_COMMAND / DENY_LIMIT / DENY_POLICY]
