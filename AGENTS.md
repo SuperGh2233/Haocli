@@ -116,21 +116,21 @@ tools/test-failures.sh > /tmp/before.txt    # 列出上次测试的失败名单�
 
 ### HITL（人工确认）与安全策略
 
-- 检查顺序：TurnToolPolicy（网址来源等本轮工具策略）→ HitlToolRegistry（先校验参数，不合格直接返回错误，不弹框也不交给审查模型；再看项目权限规则；规则没结论时按会话模式决定要不要确认）→ ToolRegistry → PathGuard / CommandGuard / 命令沙箱
+- 检查顺序：TurnToolPolicy（网址来源等本轮工具策略）→ HitlToolRegistry（先校验参数，不合格直接返回错误，不弹框也不交给审查模型；再看项目权限规则；然后，命令里有陌生网址的直接弹框，其他的按会话模式决定要不要确认）→ ToolRegistry → PathGuard / CommandGuard / 命令沙箱
 - 项目权限规则（`hitl/PermissionRule*`，每条绑定项目真实根路径）：DENY > ASK > ALLOW，都在会话模式之前生效。ALLOW 只省掉确认，PathGuard、CommandGuard、沙箱照常检查，敏感页面仍逐次确认；读规则失败就拒绝执行。永久允许只能在确认框里选 `p` 并二次确认，只存精确命令、单个项目内文件或精确 MCP 工具，不存整个工具的放行（细节见 `docs/agents-reference.md`）
 - 会话模式：Shift+Tab 按 auto → plan → ask 轮流切换（`/mode` 同效），启动默认 auto。交互式命令行没有“全部放行”。模式只是“确认严格程度 + 是否走 plan”的组合，不另存权限状态；目前只在 inline 界面生效
-- auto 模式（`/hitl default`）：读写文件直接执行；`execute_command` 先交给 `LlmApprovalClassifier` 审查，只看用户本轮原话、工具名和参数，审查出错时绝不放行。没通过的、`revert_turn`、所有 `mcp__*`、改动敏感页面，都以 `[AUTO]` 开头的失败结果还给模型、不弹框；同一轮连续被拦 3 次才转人工确认（细节见 `docs/agents-reference.md`）
+- auto 模式（`/hitl default`）：读写文件直接执行；`execute_command` 先交给 `LlmApprovalClassifier` 审查，只看用户本轮原话、工具名和参数，审查出错时绝不放行；命令里有陌生网址时不交给它，直接弹框问用户。没通过的、`revert_turn`、所有 `mcp__*`、改动敏感页面，都以 `[AUTO]` 开头的失败结果还给模型、不弹框；同一轮连续被拦 3 次才转人工确认（细节见 `docs/agents-reference.md`）
 - ask 模式（`/hitl on`）：额外要求确认 `write_file`、`edit_file`、`create_project`，不经过审查模型
 - 默认的人工确认只由 `SwitchableHitlHandler` 打开；评测这类无人值守的处理器保持关闭，不能让没人看着的流程卡在等待确认上
 - PathGuard 强制所有路径都在项目根目录内；CommandGuard 只是辅助的命令黑名单，不是主要的安全措施。命令沙箱由 `HAOCLI_COMMAND_SANDBOX=off|auto|required` 控制，默认 off
-- 无界面模式（`-p`）、Runtime API、后台任务都没人确认，统一用 `headless/` 的白名单：默认只读，edit 才能写文件，命令只放行逐字列出的（后台任务不执行命令）；不要再给无人值守入口用裸 `ToolRegistry`。`-p` 的标准输出只放 Agent 事件和结果
+- 无界面模式（`-p`）、Runtime API、后台任务都没人确认，统一用 `headless/` 的白名单：默认只读，edit 才能写文件，命令只放行逐字列出的，列出了就不再另查里面的网址（后台任务不执行命令）；不要再给无人值守入口用裸 `ToolRegistry`。`-p` 的标准输出只放 Agent 事件和结果
 
 ### Web 与浏览器
 
 - DeepSeek 搜索的链接只从返回的结构化搜索结果里取，缺结果或报错就直接失败，不从模型正文里找链接（选搜索服务的顺序见 `docs/agents-reference.md`）
-- `web_fetch` 和浏览器能打开的网址，只能来自用户本轮亲手输入的原文，或者本次执行分支里 `web_search` 返回的结构化结果 `discoveredUrls`。工具返回的正文、模型的输出都不能让新网址变成可访问；被拒绝的调用不能换个工具绕过去
+- `web_fetch` 和浏览器能打开的网址，只能来自用户本轮亲手输入的原文，或者本次执行分支里 `web_search` 返回的结构化结果 `discoveredUrls`。工具返回的正文、模型的输出都不能让新网址变成可访问；被拒绝的调用不能换个工具绕过去。命令里的陌生网址（用户这一轮没给过，也没搜到过）要用户逐次同意：审查模型、“全部放行”和前缀规则都不能代替，只有用户永久允许过一模一样的命令才不再问；谁来点头由 `ToolRegistry.unknownUrlApprover()` 说明，没说明的入口一律拒绝
 - Plan 的并行任务和 Team 的每个 worker 各用一份独立的策略副本；只有在 DAG 里声明了依赖，才能用上游任务 `web_search` 找到的网址
-- 根据用户说的话做判断，只能用来少给工具，不能用来多给工具。工具默认全部开放，不要用“动作词表”决定给不给工具。只有输入明显像一个标题（`《…》`、`# `、“（附…面试题）”结尾、“X：Y？”），并且前面没有“帮我…”这类请求、也没有网址时，才在本轮禁用联网工具并提示用户。“少给”只在调用时拒绝，工具照样列在请求里（`TurnToolPolicy.listTools` 决定列哪些，`expose` 算出本轮允许哪些）：不要按用户的话增删请求里的工具，列表变一次，后面整段对话的提示缓存就失效。浏览器 MCP 工具第一次用得上时才加到列表末尾，之后不拿掉。问“当前项目/文件”的问题优先用本地工具
+- 根据用户说的话做判断，只能用来少给工具，不能用来多给工具。工具默认全部开放，不要用“动作词表”决定给不给工具，也不要猜一句话像标题还是像改文本；禁用联网只认用户明说的“不要联网”。“少给”只在调用时拒绝，工具照样列在请求里（`TurnToolPolicy.listTools` 决定列哪些，`expose` 算出本轮允许哪些）：不要按用户的话增删请求里的工具，列表变一次，后面整段对话的提示缓存就失效。浏览器 MCP 工具第一次用得上时才加到列表末尾，之后不拿掉。问“当前项目/文件”的问题优先用本地工具
 - 最终回复里残留没执行的工具调用文本（比如 DeepSeek 的 DSML 格式）时，由 `LlmClient.looksLikeUnexecutedToolCall` 识别并提示“工具调用未执行”；三种执行方式都要提示
 - 已知网址先用 `web_fetch`；单页应用或有反爬时再用 Chrome DevTools MCP，读取页面优先 `take_snapshot`；公开页面不要提前切到 shared 模式（复用用户自己的浏览器）
 

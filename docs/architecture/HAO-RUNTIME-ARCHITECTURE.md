@@ -103,13 +103,14 @@ Plan 和 Team 的评测审计依赖执行过程中的观察事件。迁移到内
 flowchart TB
   CALL[模型的工具调用] --> TP[TurnToolPolicy 本轮工具策略<br/>只执行本轮允许的工具 · 网址来源 · 浏览器租约<br/>拒绝：DENY_TURN_POLICY]
   TP --> GATE[ToolGate 检查链（非交互）<br/>无人值守白名单 等<br/>拒绝：DENY_UNATTENDED …，统一审计一次]
-  GATE --> APPROVAL[ApprovalStage 审批阶段（只在交互入口装配）<br/>参数预检 → MCP 信任/配置变化使会话授权失效 → 权限规则 DENY/ASK/ALLOW<br/>→ auto 审查 / 人工确认<br/>结果：执行 · DENY_PERMISSION / DENY_AUTO_REVIEW / DENY_HUMAN · SKIPPED]
+  GATE --> APPROVAL[ApprovalStage 审批阶段（只在交互入口装配）<br/>参数预检 → MCP 信任/配置变化使会话授权失效 → 权限规则 DENY/ASK/ALLOW<br/>→ 命令里有陌生网址就弹框 → auto 审查 / 人工确认<br/>结果：执行 · DENY_PERMISSION / DENY_AUTO_REVIEW / DENY_HUMAN · SKIPPED]
   APPROVAL -->|批准：带 MCP 注册快照执行| DISPATCH[调度层（不可绕过）<br/>参数校验 → 浏览器检查 → 启动闸门<br/>→ PathGuard / CommandGuard / 资源上限 / 沙箱<br/>拒绝：DENY_PATH / DENY_COMMAND / DENY_LIMIT / DENY_POLICY]
   DISPATCH --> EXEC[登记有副作用的操作 · 执行 · 报告状态]
   EXEC --> WRAP[审计 · 大结果落盘 · 不可信包装 · 调用和结果配对]
 ```
 
 - **ALLOW / DENY / REQUIRE_APPROVAL**：检查链只有放行和拒绝；“需要审批”在审批阶段内解决（弹确认框或 auto 审查），结果是执行、拒绝（`DENY_HUMAN` / `DENY_AUTO_REVIEW` / `DENY_PERMISSION`）或跳过（`SKIPPED`），不会被当成普通拒绝。无人值守入口没有审批阶段，需要审批的工具由白名单直接拒绝（ADR-0003：无人值守永不升级）
+- **命令里的陌生网址**（2026-12-22）：`TurnToolPolicy` 认出来以后不自己拍板，看这个入口谁能点头（`ToolRegistry.unknownUrlApprover()`）。交互入口交给审批阶段弹框，逐次确认；无人值守入口由启动时逐字列出的命令或容器模式决定；没有说明的入口直接拒绝
 - **审批后硬检查照样生效**：人批准了也越不过 PathGuard（`ToolPipelineTest.approvalNeverOverridesTheHardGuards`）
 - **防止“批准”和“执行”之间换工具**：HITL 批准后用 `doExecuteMcpToolBound(…, 审批时的注册快照, …)` 执行；MCP 配置、信任或运行状态变化时拒绝并清掉会话授权（`HitlPermissionRuleIntegrationTest` 的 5 个 MCP 用例）
 - **审计**：检查链拒绝由 `ToolRegistry` 统一记一次；审批阶段的决定由 HITL 记（带审批人：policy / user / auto）；执行和调度层拒绝由调度层记
