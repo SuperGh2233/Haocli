@@ -239,6 +239,11 @@ public class MemoryManager {
         return retriever.buildContextForQuery(query, maxTokens, currentProject);
     }
 
+    /** 本轮跟在用户输入后面的记忆消息，只含 history 里还没给过的；没有返回空串。 */
+    public String buildTurnMemoryMessage(String query, List<LlmClient.Message> history) {
+        return retriever.buildTurnMessage(query, contextProfile.memoryContextTokens(), currentProject, history);
+    }
+
     /**
      * 记录 token 使用
      */

@@ -29,15 +29,19 @@ class ContextAssemblyBudgetTest {
         List<ContextBlock> blocks = List.of(
                 block("base", ContextBlock.Source.BUILTIN, true, true, 4_000),
                 block("skills", ContextBlock.Source.SKILL_INDEX, true, false, 2_000),
-                block("rules", ContextBlock.Source.PROJECT_RULES, true, false, 4_000),
-                block("memory", ContextBlock.Source.MEMORY, true, false, 4_000));
+                block("external", ContextBlock.Source.EXTERNAL, false, false, 4_000),
+                block("rules", ContextBlock.Source.PROJECT_RULES, true, false, 4_000));
         int pinnedAndSkills = blocks.get(0).estimatedTokens() + blocks.get(1).estimatedTokens();
+
+        assertEquals(List.of("base", "skills", "external-omitted", "rules"),
+                PromptAssembler.fitToBudget(blocks, pinnedAndSkills + blocks.get(3).estimatedTokens() + 200)
+                        .stream().map(ContextBlock::id).toList(), "先省略外部数据，项目规则放得下就留着");
 
         List<ContextBlock> fitted = PromptAssembler.fitToBudget(blocks, pinnedAndSkills + 200);
 
-        assertEquals(List.of("base", "skills", "rules-omitted", "memory-omitted"),
-                fitted.stream().map(ContextBlock::id).toList(), "顺序不变；先省略记忆，再省略项目规则");
-        assertTrue(fitted.get(2).content().contains("read_file"), "省略的项目规则告诉模型怎么按需取回");
+        assertEquals(List.of("base", "skills", "external-omitted", "rules-omitted"),
+                fitted.stream().map(ContextBlock::id).toList(), "顺序不变；还放不下再省略项目规则");
+        assertTrue(fitted.get(3).content().contains("read_file"), "省略的项目规则告诉模型怎么按需取回");
 
         List<ContextBlock> tiny = PromptAssembler.fitToBudget(blocks, 10);
         assertEquals("base", tiny.get(0).id());
@@ -94,7 +98,7 @@ class ContextAssemblyBudgetTest {
         int outline = relevant.indexOf("### 未展开的部分");
         int hit = relevant.indexOf("数据库迁移规范");
         assertTrue(outline >= 0 && hit > outline, "相关标题出现在未展开目录里: " + relevant.substring(Math.max(0, outline)));
-        assertTrue(relevant.contains("数据库迁移规范（和当前任务相关）"));
+        assertTrue(relevant.contains("数据库迁移规范（和会话开头的任务相关）"));
         assertTrue(hit < relevant.indexOf("通用约定", outline), "相关的排在目录最前面");
     }
 

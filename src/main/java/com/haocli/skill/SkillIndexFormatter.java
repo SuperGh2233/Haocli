@@ -7,7 +7,7 @@ import java.util.List;
  *
  * 预算约束（命中即截断 + stderr 警告）：
  * - 单条 description ≤ 500 codepoint
- * - 启用 skill 数 ≤ 20（超出时按和当前任务的相关性保留，相关性相同再按 name 字典序）
+ * - 启用 skill 数 ≤ 20（超出时按和会话开头任务的相关性保留，相关性相同再按 name 字典序）
  * - 总段大小 ≤ 4096 字符
  *
  * 注入位置：每个 Agent / SubAgent 的 system prompt 中静态段之后、运行时日期和 Project Context 之前，
@@ -27,8 +27,8 @@ public final class SkillIndexFormatter {
     }
 
     /**
-     * taskHint 是当前任务的文字：skill 超过上限时，名字和描述里命中任务关键词多的优先进索引，
-     * 其余仍可通过 /skill 列表发现、用 load_skill 按名字加载。
+     * taskHint 是任务的文字（主 Agent 用会话第一句输入，整段会话不换）：skill 超过上限时，
+     * 名字和描述里命中任务关键词多的优先进索引，其余仍可通过 /skill 列表发现、用 load_skill 按名字加载。
      */
     public static String format(List<Skill> enabled, String taskHint) {
         if (enabled == null || enabled.isEmpty()) {
@@ -51,7 +51,7 @@ public final class SkillIndexFormatter {
                     .limit(MAX_ENABLED_SKILLS)
                     .toList();
             System.err.println("⚠️ 已检测到 " + enabled.size()
-                    + " 个 skill，按和当前任务的相关性保留 " + MAX_ENABLED_SKILLS + " 个进入 system prompt 索引");
+                    + " 个 skill，按和会话开头任务的相关性保留 " + MAX_ENABLED_SKILLS + " 个进入 system prompt 索引");
         }
 
         StringBuilder sb = new StringBuilder();

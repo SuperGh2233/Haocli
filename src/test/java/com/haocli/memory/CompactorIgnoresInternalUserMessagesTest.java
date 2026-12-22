@@ -1,6 +1,7 @@
 package com.haocli.memory;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.testing.ScriptedLlmClient;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -9,7 +10,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Skill 注入和 runaway 提醒以 user 角色进入历史，但压缩时既不算轮次，也不交给摘要模型。 */
+/** Skill 正文、长期记忆和 runaway 提醒以 user 角色进入历史，但压缩时既不算轮次，也不交给摘要模型。 */
 class CompactorIgnoresInternalUserMessagesTest {
 
     private static final String SKILL_BODY = "SKILL_BODY_MARKER 先 web_fetch 再切浏览器";
@@ -60,6 +61,43 @@ class CompactorIgnoresInternalUserMessagesTest {
     }
 
     @Test
+    void splittingALongToolLoopKeepsThisTurnsMemoryAndDropsOlderOnes() {
+        List<LlmClient.Message> history = new ArrayList<>();
+        history.add(LlmClient.Message.system("system"));
+        history.add(LlmClient.Message.user("Q1"));
+        history.add(memoryContext("旧记忆"));
+        history.add(LlmClient.Message.assistant("answer to Q1"));
+        LlmClient.Message input = LlmClient.Message.user("Q2");
+        LlmClient.Message memory = memoryContext("当轮记忆");
+        history.add(input);
+        history.add(memory);
+        for (int i = 0; i < 4; i++) {
+            history.add(LlmClient.Message.assistant("", List.of(new LlmClient.ToolCall("c" + i,
+                    new LlmClient.ToolCall.Function("read_file", "{\"path\":\"a\"}")))));
+            history.add(LlmClient.Message.tool("c" + i, "r".repeat(4_000)));
+        }
+        List<LlmClient.Message> lastBatch = List.copyOf(history.subList(history.size() - 2, history.size()));
+
+        ScriptedLlmClient llm = ScriptedLlmClient.of(ScriptedLlmClient.answer("""
+                ## 当前目标与成功条件
+                继续
+                ## 用户要求与已确认决定
+                无
+                ## 已完成工作及证据
+                读过文件
+                ## 未解决问题与下一步
+                无"""));
+        assertTrue(new ConversationHistoryCompactor(llm).compactForRequest(history, 2_000));
+
+        String summaryPrompt = llm.request(1).get(1).content();
+        assertTrue(summaryPrompt.contains("Q1"));
+        assertFalse(summaryPrompt.contains("旧记忆") || summaryPrompt.contains("当轮记忆"), "记忆不交给摘要模型");
+        assertTrue(history.stream().noneMatch(m -> m.content() != null && m.content().contains("旧记忆")));
+        assertEquals(List.of(input, memory), history.subList(3, 5), "当轮输入和它后面的记忆一起保留");
+        assertEquals(lastBatch, history.subList(5, history.size()));
+    }
+
+    @Test
     void sessionMemoryRebuildAlsoDropsSkillBody() {
         StubSessionMemoryCompactor compactor = new StubSessionMemoryCompactor();
         List<LlmClient.Message> history = new ArrayList<>();
@@ -91,6 +129,10 @@ class CompactorIgnoresInternalUserMessagesTest {
     private static LlmClient.Message skillInjection(String name) {
         return LlmClient.Message.user(InternalUserMessages.SKILL_INJECTION_MARKER + "\n"
                 + "## 已加载 Skill：" + name + "（来源：user）\n" + SKILL_BODY + "\n---");
+    }
+
+    private static LlmClient.Message memoryContext(String text) {
+        return LlmClient.Message.user(InternalUserMessages.MEMORY_CONTEXT_MARKER + "\n" + text);
     }
 
     private static final class RecordingCompactor extends ConversationHistoryCompactor {

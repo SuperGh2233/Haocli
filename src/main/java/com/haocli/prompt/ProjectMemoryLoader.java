@@ -48,8 +48,8 @@ public class ProjectMemoryLoader {
     }
 
     /**
-     * taskHint 是当前任务的文字：放不下时列出的目录里，标题命中任务关键词的排在前面并标出来，
-     * 模型先读相关的部分。预算内的内容和排序前一样，不受影响。
+     * taskHint 是任务的文字（主 Agent 用会话第一句输入，整段会话不换）：放不下时列出的目录里，
+     * 标题命中任务关键词的排在前面并标出来，模型先读相关的部分。预算内的内容和排序前一样，不受影响。
      */
     public String loadForPrompt(String taskHint) {
         List<MemorySource> sources = sources();
@@ -95,7 +95,7 @@ public class ProjectMemoryLoader {
                 List<String> relevant = new ArrayList<>();
                 List<String> others = new ArrayList<>();
                 for (String entry : outline) {
-                    if (TaskRelevance.score(entry, keywords) > 0) relevant.add(entry + "（和当前任务相关）");
+                    if (TaskRelevance.score(entry, keywords) > 0) relevant.add(entry + "（和会话开头的任务相关）");
                     else others.add(entry);
                 }
                 outline = new ArrayList<>(relevant);

@@ -21,13 +21,14 @@ import java.util.Set;
  *
  * 算法：
  * 1. 估算 conversationHistory 当前 token，未达 trigger 直接返回 false
- * 2. 找出所有真实用户输入的索引（Skill 注入、runaway 提醒不算轮次）；保留最近 retainRecentRounds 个起算的尾部
- * 3. 把 system 之后、splitIdx 之前除 Skill 注入和 runaway 提醒外的消息喂给 LLM 摘要
+ * 2. 找出所有真实用户输入的索引（{@link InternalUserMessages} 不算轮次）；保留最近 retainRecentRounds 个起算的尾部
+ * 3. 把 system 之后、splitIdx 之前除内部消息外的内容喂给 LLM 摘要
  * 4. 重建：[system] + [user("[已压缩的历史对话摘要]\n" + summary)] +
  *         [assistant("好的，已了解上下文。请继续。")] + [尾部保留消息]
  *
  * 关键约束：分割点必然落在 user message 边界，避免切断 tool_call / tool_result 的成对协议。
  * Skill 正文不交给摘要，随压缩直接移出上下文，摘要末尾列出被移出的 Skill 名，模型需要时重新 load_skill。
+ * 相关长期记忆同样不交给摘要；只有当前这轮的跟着用户输入一起保留，更早的移走后，下次相关时会重新附上。
  */
 public class ConversationHistoryCompactor {
 
@@ -158,16 +159,20 @@ public class ConversationHistoryCompactor {
         List<Integer> userIndices = userIndices(history, systemEnd);
         int effectiveRetainRounds = Math.max(1, retainRounds);
         int splitIdx;
-        LlmClient.Message retainedInput = null;
+        List<LlmClient.Message> retainedInput = List.of();
         if (allowToolBoundary && !userIndices.isEmpty()) {
             int latestUser = userIndices.get(userIndices.size() - 1);
+            int inputEnd = latestUser + 1;
+            while (inputEnd < history.size() && InternalUserMessages.isMemoryContext(history.get(inputEnd))) {
+                inputEnd++;
+            }
             splitIdx = latestUser;
-            for (int i = history.size() - 1; i > latestUser + 1; i--) {
+            for (int i = history.size() - 1; i > inputEnd; i--) {
                 LlmClient.Message candidate = history.get(i);
                 if ("assistant".equals(candidate.role()) && candidate.toolCalls() != null
                         && !candidate.toolCalls().isEmpty()) {
                     splitIdx = i;
-                    retainedInput = history.get(latestUser);
+                    retainedInput = List.copyOf(history.subList(latestUser, inputEnd));
                     break;
                 }
             }
@@ -395,12 +400,12 @@ public class ConversationHistoryCompactor {
             String summaryMessage,
             ContextRecovery.Scope recovery,
             int tokenLimit) {
-        return rebuildWithSummary(history, splitIdx, summaryMessage, recovery, tokenLimit, null);
+        return rebuildWithSummary(history, splitIdx, summaryMessage, recovery, tokenLimit, List.of());
     }
 
     private static List<LlmClient.Message> rebuildWithSummary(
             List<LlmClient.Message> history, int splitIdx, String summaryMessage,
-            ContextRecovery.Scope recovery, int tokenLimit, LlmClient.Message retainedInput) {
+            ContextRecovery.Scope recovery, int tokenLimit, List<LlmClient.Message> retainedInput) {
         int systemEnd = systemEnd(history);
         List<LlmClient.Message> rebuilt = new ArrayList<>();
         for (int i = 0; i < systemEnd; i++) {
@@ -415,9 +420,7 @@ public class ConversationHistoryCompactor {
                 + "。还需要按这些 Skill 操作时，重新调用 load_skill 加载。]";
         rebuilt.add(LlmClient.Message.user(summary));
         rebuilt.add(LlmClient.Message.assistant("好的，我已了解之前的上下文，请继续。"));
-        if (retainedInput != null) {
-            rebuilt.add(retainedInput);
-        }
+        rebuilt.addAll(retainedInput);
         rebuilt.addAll(history.subList(splitIdx, history.size()));
         String appendix = ContextRecovery.appendix(history, systemEnd, splitIdx, recovery);
         if (!appendix.isEmpty()) {

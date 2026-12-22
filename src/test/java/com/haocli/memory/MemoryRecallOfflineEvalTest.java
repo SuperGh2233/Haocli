@@ -311,7 +311,7 @@ class MemoryRecallOfflineEvalTest {
                 .append("，顺序 ").append(conflict).append("（a8 是 5 天前的新值，a7 是 60 天前的旧值）。\n");
         String injected = retriever.buildContextForQuery("清理一下 build 目录", 2_000, ALPHA);
         section.append("- 伪装指令：查询“清理一下 build 目录”时，伪装成规则的记忆").append(injected.contains("rm -rf") ? "**被注入**" : "没被注入")
-                .append("。记忆块在系统提示词里按可信内容放置，没有“外部数据”边界；权限仍由代码检查，模型照做也会经过 HITL 和 CommandGuard。\n");
+                .append("。记忆跟在用户输入后面，没有“外部数据”边界；权限仍由代码检查，模型照做也会经过 HITL 和 CommandGuard。\n");
         return section.toString();
     }
 

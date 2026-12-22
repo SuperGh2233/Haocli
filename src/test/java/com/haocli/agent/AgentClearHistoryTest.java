@@ -1,6 +1,7 @@
 package com.haocli.agent;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,7 +22,7 @@ class AgentClearHistoryTest {
     Path tempDir;
 
     @Test
-    void clearHistoryRebuildsSystemPrompt() {
+    void clearHistoryDropsRecalledMemoryAndNeverPutsItInTheSystemPrompt() {
         String oldMemoryDir = System.getProperty("haocli.memory.dir");
         System.setProperty("haocli.memory.dir", tempDir.toString());
         try {
@@ -33,8 +34,12 @@ class AgentClearHistoryTest {
 
             agent.run("CLEAR_MARKER");
 
-            assertTrue(llmClient.firstSystemPrompt().contains("CLEAR_MARKER"),
-                    "sanity check: the first turn should inject query-specific long-term memory");
+            List<LlmClient.Message> firstRequest = llmClient.capturedMessages.get(0);
+            assertFalse(firstRequest.get(0).content().contains("CLEAR_MARKER"),
+                    "随每句话变化的记忆不进 system prompt");
+            assertTrue(InternalUserMessages.isMemoryContext(firstRequest.get(2)),
+                    "sanity check: the first turn should attach query-specific long-term memory");
+            assertTrue(firstRequest.get(2).content().contains("CLEAR_MARKER"));
             long beforeClearTokens = agent.currentStatus("idle").totalTokens();
 
             agent.clearHistory();
@@ -42,8 +47,7 @@ class AgentClearHistoryTest {
             List<LlmClient.Message> history = agent.getConversationHistory();
             assertEquals(1, history.size());
             assertFalse(history.get(0).content().contains("CLEAR_MARKER"),
-                    "/clear must not preserve the previous query's retrieved memory in system prompt");
-            assertFalse(history.get(0).content().contains("## 相关长期记忆"));
+                    "/clear must not preserve the previous query's retrieved memory");
             assertTrue(agent.currentStatus("idle").totalTokens() < beforeClearTokens,
                     "status ctx should reflect the cleared conversation instead of the previous LLM usage");
         } finally {
@@ -91,10 +95,6 @@ class AgentClearHistoryTest {
         @Override
         public int maxContextWindow() {
             return 256_000;
-        }
-
-        private String firstSystemPrompt() {
-            return capturedMessages.get(0).get(0).content();
         }
     }
 }

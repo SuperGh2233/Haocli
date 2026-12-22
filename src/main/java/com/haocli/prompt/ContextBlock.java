@@ -22,8 +22,7 @@ public record ContextBlock(String id, Source source, boolean trusted, boolean pi
         SKILL_INDEX("Skill 索引"),
         RUNTIME("运行时信息"),
         EXTERNAL("外部数据（不可信）"),
-        PROJECT_RULES("项目规则 HAO.md"),
-        MEMORY("长期记忆");
+        PROJECT_RULES("项目规则 HAO.md");
 
         private final String label;
 

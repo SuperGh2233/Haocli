@@ -3,6 +3,7 @@ package com.haocli.history;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -233,7 +234,7 @@ public final class SessionResume {
         }
         // 恢复后还没提过新问题的会话，退回到对话里最后一条用户消息
         for (int i = messages.size() - 1; i >= 0; i--) {
-            if ("user".equals(messages.get(i).role())) {
+            if ("user".equals(messages.get(i).role()) && !InternalUserMessages.isInternal(messages.get(i))) {
                 return messages.get(i).content();
             }
         }

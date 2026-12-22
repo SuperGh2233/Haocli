@@ -1,6 +1,7 @@
 package com.haocli.history;
 
 import com.haocli.llm.LlmClient;
+import com.haocli.memory.InternalUserMessages;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -76,6 +77,18 @@ class SessionResumeTest {
                         LlmClient.Message.user("压缩后"),
                         LlmClient.Message.assistant("压缩后回答")),
                 SessionResume.rebuild("clear", ledger.readAll()).messages());
+    }
+
+    @Test
+    void lastQuestionIsWhatTheUserSaidNotTheAttachedMemory(@TempDir Path tempDir) throws Exception {
+        ConversationLedger ledger = ConversationLedger.open(tempDir, "resumed");
+        ledger.appendEvent(ConversationLedger.VIEW_CHECKPOINT_EVENT, "react", "agent", "resume",
+                Map.of("messages", List.of(
+                        LlmClient.Message.user("第一问"),
+                        LlmClient.Message.user(InternalUserMessages.MEMORY_CONTEXT_MARKER + "\n长期记忆"),
+                        LlmClient.Message.assistant("第一答"))));
+
+        assertEquals("第一问", SessionResume.rebuild("resumed", ledger.readAll()).lastQuestion());
     }
 
     @Test
