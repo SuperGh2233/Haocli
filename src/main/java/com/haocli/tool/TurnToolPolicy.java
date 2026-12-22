@@ -377,7 +377,8 @@ public final class TurnToolPolicy {
                 merged.set(allowedIndexes.get(i), registry.offloadForContext(result));
             }
         }
-        List<ToolExecutionResult> completed = List.copyOf(merged);
+        // 逐条落盘之后再看整批合计（默认不限制，见 ToolResultOffloader.BATCH_MAX_TOKENS_PROPERTY）。
+        List<ToolExecutionResult> completed = List.copyOf(registry.offloadBatchForContext(merged));
         registry.onPolicyToolResults(completed);
         return completed;
     }

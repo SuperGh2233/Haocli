@@ -567,7 +567,7 @@ public class ToolRegistry {
                     } catch (IOException e) {
                         return ToolOutput.failure("写入文件失败: " + e.getMessage());
                     }
-                    ToolOutput writeProblem = writeContent(safe, content, path);
+                    ToolOutput writeProblem = withFileWriteLock(safe, () -> writeContent(safe, content, path));
                     if (writeProblem != null) {
                         return writeProblem;
                     }
@@ -633,7 +633,14 @@ public class ToolRegistry {
             throw new IllegalArgumentException("目标不是已有的普通文件: " + path);
         }
         try {
-            String before = Files.readString(safe, StandardCharsets.UTF_8);
+            // 读也在文件锁里：并行任务写文件时会先截空再写入，锁外读可能读到半个文件
+            String before;
+            try {
+                before = withFileWriteLock(safe, () -> Files.readString(safe, StandardCharsets.UTF_8));
+            } catch (WriteNotStartedException e) {
+                // 等锁时被取消或中断（中断标志已恢复）：按取消返回，不当成执行失败
+                return ToolOutput.cancelled("用户取消了此次工具调用");
+            }
             TextEditMatcher.Result edit = TextEditMatcher.apply(before, oldText, newText, replaceAll, path);
             String after = edit.content();
             if (after.equals(before)) {
@@ -648,18 +655,42 @@ public class ToolRegistry {
             ObjectNode write = mapper.createObjectNode().put("path", safe.toString())
                     .put("old_text", oldText).put("new_text", newText).put("replace_all", replaceAll);
             return invokeTool("edit_file", write, true, null, () -> {
-                ToolOutput writeProblem = writeContent(safe, after, path);
+                // 从读文件到真正写入之间可能等过人工确认，也可能有并行的 Plan/Team 步骤改了同一个文件。
+                // 写入前在文件锁里重读：内容变了就在最新内容上重新替换，原文已不在就报错，不覆盖别人的修改。
+                String[] applied = new String[2];
+                int[] replacements = {edit.replacements()};
+                ToolOutput writeProblem = withFileWriteLock(safe, () -> {
+                    String current = Files.readString(safe, StandardCharsets.UTF_8);
+                    String base = before;
+                    String target = after;
+                    if (!current.equals(before)) {
+                        TextEditMatcher.Result again = TextEditMatcher.apply(current, oldText, newText, replaceAll, path);
+                        if (again.content().equals(current)) {
+                            throw new IllegalArgumentException("替换前后内容相同，文件未修改: " + path);
+                        }
+                        if (again.content().getBytes(StandardCharsets.UTF_8).length > MAX_WRITE_FILE_BYTES) {
+                            throw new PolicyException("编辑后文件超过 " + (MAX_WRITE_FILE_BYTES / 1024 / 1024)
+                                    + "MB 上限", PolicyException.Kind.LIMIT);
+                        }
+                        base = current;
+                        target = again.content();
+                        replacements[0] = again.replacements();
+                    }
+                    applied[0] = base;
+                    applied[1] = target;
+                    return writeContent(safe, target, path);
+                });
                 if (writeProblem != null) {
                     return writeProblem;
                 }
                 try {
-                    writeFileObserver.accept(path, new String[]{before, after});
+                    writeFileObserver.accept(path, new String[]{applied[0], applied[1]});
                 } catch (Exception ignored) {
                     // diff 展示失败不影响已完成的文件编辑
                 }
                 runPostEditLspHook(path, safe);
                 return ToolOutput.text(replaceAll ? "文件已编辑: " + path + "（替换 "
-                        + edit.replacements() + " 处）" : "文件已编辑: " + path);
+                        + replacements[0] + " 处）" : "文件已编辑: " + path);
             });
         } catch (IOException e) {
             throw new IllegalStateException("编辑文件失败: " + e.getMessage(), e);
@@ -1721,6 +1752,20 @@ public class ToolRegistry {
         ToolOutput run() throws Exception;
     }
 
+    @FunctionalInterface
+    interface LockedBody<T> {
+        T run() throws Exception;
+    }
+
+    /** 等文件写锁时被取消或中断：文件还没动过。中断时已恢复中断标志。 */
+    static final class WriteNotStartedException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        WriteNotStartedException() {
+            super("等待文件写锁时被取消");
+        }
+    }
+
     private ToolOutput invokeTool(String name, JsonNode arguments, boolean mayMutate, Runnable beforeInvoke,
                                   ToolAction action) throws Exception {
         if (Thread.currentThread().isInterrupted() || CancellationContext.isCancelled()) {
@@ -1760,6 +1805,10 @@ public class ToolRegistry {
             ToolOutput output;
             try {
                 output = invokeWithApproval(beforeInvoke, action);
+            } catch (WriteNotStartedException e) {
+                // 还在等文件写锁就被取消或中断，文件一个字节都没动：按取消处理，不留待核实记录
+                attempt.complete();
+                return ToolOutput.cancelled("用户取消了此次工具调用");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return effectUnconfirmed(ToolStatus.UNKNOWN, "工具执行被中断，副作用待核实。", id);
@@ -1988,6 +2037,54 @@ public class ToolRegistry {
     }
 
     /**
+     * 按真实路径区分的进程级写锁：不同 ToolRegistry 实例（Team worker、并行 Plan 任务）也共用。
+     * 每个路径记着正在用的线程数，最后一个用完就从表里移除，表不会随编辑过的文件数一直增长。
+     */
+    private static final ConcurrentHashMap<Path, FileLock> FILE_WRITE_LOCKS = new ConcurrentHashMap<>();
+
+    private static final class FileLock {
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        int users;
+    }
+
+    static <T> T withFileWriteLock(Path target, LockedBody<T> body) throws Exception {
+        Path key = target.toAbsolutePath().normalize();
+        FileLock entry = FILE_WRITE_LOCKS.compute(key, (ignored, existing) -> {
+            FileLock current = existing == null ? new FileLock() : existing;
+            current.users++;
+            return current;
+        });
+        try {
+            try {
+                entry.lock.lockInterruptibly();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new WriteNotStartedException();
+            }
+            try {
+                // 等锁期间可能已经取消（取消只设标记、不中断线程），拿到锁后再看一次
+                if (CancellationContext.isCancelled()) {
+                    throw new WriteNotStartedException();
+                }
+                return body.run();
+            } finally {
+                entry.lock.unlock();
+            }
+        } finally {
+            FILE_WRITE_LOCKS.compute(key, (ignored, existing) -> {
+                if (existing == null) return null;
+                existing.users--;
+                return existing.users == 0 ? null : existing;
+            });
+        }
+    }
+
+    /** 这个路径当前是否还登记着文件锁，测试用（只看自己的路径，不受其他测试影响）。 */
+    static boolean hasFileWriteLock(Path target) {
+        return FILE_WRITE_LOCKS.containsKey(target.toAbsolutePath().normalize());
+    }
+
+    /**
      * 写文件并区分两种出错：文件打不开（目标是目录、没有权限、父路径不是目录）时一个字节都没动，
      * 是明确的失败，模型可以换个做法；打开成功后写入或关闭出错，原内容可能已被截断或只写了一半，
      * 结果未知，交给副作用保护登记待核实。成功返回 null。
@@ -2168,6 +2265,35 @@ public class ToolRegistry {
             return result;
         }
         return result.withResult(text);
+    }
+
+    /**
+     * 整批合计超过 {@link ToolResultOffloader#batchMaxTokens()} 时，把最大的几条换成落盘摘要；
+     * 默认上限为 0，不做任何事。在逐条 {@link #offloadForContext} 之后调用，结果的数量和顺序不变。
+     */
+    public List<ToolExecutionResult> offloadBatchForContext(List<ToolExecutionResult> results) {
+        if (!contextOffloadEnabled || results == null || results.size() < 2
+                || toolResultOffloader.batchMaxTokens() <= 0) {
+            return results;
+        }
+        List<String> names = new ArrayList<>(results.size());
+        List<String> arguments = new ArrayList<>(results.size());
+        List<String> contents = new ArrayList<>(results.size());
+        for (ToolExecutionResult result : results) {
+            names.add(result == null ? null : result.name());
+            arguments.add(result == null ? null : result.argumentsJson());
+            contents.add(result == null ? null : result.result());
+        }
+        List<String> replaced = toolResultOffloader.offloadBatchIfOversized(names, arguments, contents);
+        if (replaced == contents) {
+            return results;
+        }
+        List<ToolExecutionResult> out = new ArrayList<>(results.size());
+        for (int i = 0; i < results.size(); i++) {
+            ToolExecutionResult result = results.get(i);
+            out.add(Objects.equals(replaced.get(i), contents.get(i)) ? result : result.withResult(replaced.get(i)));
+        }
+        return out;
     }
 
     private long elapsedMillis(long startedAtNanos) {

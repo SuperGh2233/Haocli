@@ -32,6 +32,14 @@ public final class ToolResultOffloader {
     static final String THRESHOLD_ENV = "HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS";
     static final int DEFAULT_THRESHOLD_CHARS = 32_000;
     static final int MIN_THRESHOLD_CHARS = 2_000;
+    /**
+     * 同一批工具结果合计的估算 Token 上限，超过时从最大的结果起逐个落盘，尽量让合计回到上限以内
+     * （可落盘的都处理完仍超限就停）。
+     * 默认 0 表示关闭（行为和以前一样）。单条阈值按字符算，中文 30K 字符约合 2 万 Token，
+     * 小窗口下一批几条就能超过预算；按 Token 算才不会把字符和 Token 混比。
+     */
+    static final String BATCH_MAX_TOKENS_PROPERTY = "haocli.tool.offload.batch.max.tokens";
+    static final String BATCH_MAX_TOKENS_ENV = "HAOCLI_TOOL_OFFLOAD_BATCH_MAX_TOKENS";
     static final String OUTPUT_DIR = ".haocli/tool-outputs";
     /** 落盘摘要的第一行；评测按它统计第 1 层落盘次数。 */
     public static final String OFFLOAD_MARKER = "[工具输出过大，完整内容已卸载到会话文件]";
@@ -42,20 +50,27 @@ public final class ToolResultOffloader {
 
     private final boolean enabled;
     private final int thresholdChars;
+    private final int batchMaxTokens;
     private final String sessionId;
     private final AtomicInteger sequence = new AtomicInteger();
     private volatile Path projectRoot;
 
     public ToolResultOffloader(Path projectRoot, boolean enabled, int thresholdChars) {
+        this(projectRoot, enabled, thresholdChars, 0);
+    }
+
+    public ToolResultOffloader(Path projectRoot, boolean enabled, int thresholdChars, int batchMaxTokens) {
         this.projectRoot = projectRoot.toAbsolutePath().normalize();
         this.enabled = enabled;
         this.thresholdChars = Math.max(MIN_THRESHOLD_CHARS, thresholdChars);
+        this.batchMaxTokens = Math.max(0, batchMaxTokens);
         this.sessionId = "session-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
                 + "-" + UUID.randomUUID().toString().substring(0, 6);
     }
 
     public static ToolResultOffloader fromConfiguration(Path projectRoot) {
-        return new ToolResultOffloader(projectRoot, configuredEnabled(), configuredThreshold());
+        return new ToolResultOffloader(projectRoot, configuredEnabled(), configuredThreshold(),
+                configuredInt(BATCH_MAX_TOKENS_PROPERTY, BATCH_MAX_TOKENS_ENV, 0));
     }
 
     public boolean isEnabled() {
@@ -64,6 +79,76 @@ public final class ToolResultOffloader {
 
     public int thresholdChars() {
         return thresholdChars;
+    }
+
+    /** 同一批结果合计的估算 Token 上限；0 表示不限制。 */
+    public int batchMaxTokens() {
+        return batchMaxTokens;
+    }
+
+    /**
+     * 按整批合计控制上下文里的结果大小：合计超过 {@link #batchMaxTokens()} 时，从估算 Token 最大的结果起
+     * 逐个落盘（同样大时先落靠前的），直到合计回到上限以内或没有可落盘的结果（所以不保证一定回到上限以内）。
+     * 落盘后摘要不比原文小的那条保持原样，继续处理下一条。结果的数量和顺序不变，
+     * 只替换被落盘那几条的正文；已经落过盘的、读回落盘文件的、不到 {@link #MIN_THRESHOLD_CHARS} 字符的不动。
+     *
+     * @return 和输入等长的新正文列表；没有变化时返回同一个列表
+     */
+    public java.util.List<String> offloadBatchIfOversized(java.util.List<String> toolNames,
+                                                          java.util.List<String> argumentsJson,
+                                                          java.util.List<String> contents) {
+        if (!enabled || batchMaxTokens <= 0 || contents == null || contents.isEmpty()) {
+            return contents;
+        }
+        java.util.List<String> out = new java.util.ArrayList<>(contents);
+        int[] tokens = new int[out.size()];
+        long total = 0;
+        for (int i = 0; i < out.size(); i++) {
+            tokens[i] = com.haocli.memory.MemoryEntry.estimateTokens(out.get(i));
+            total += tokens[i];
+        }
+        boolean changed = false;
+        boolean[] skipped = new boolean[out.size()];
+        while (total > batchMaxTokens) {
+            int pick = -1;
+            for (int i = 0; i < out.size(); i++) {
+                String content = out.get(i);
+                if (skipped[i] || content == null || content.length() <= MIN_THRESHOLD_CHARS
+                        || content.startsWith(OFFLOAD_MARKER)
+                        || readsOffloadedOutput(toolNames.get(i), argumentsJson.get(i))) {
+                    continue;
+                }
+                if (pick < 0 || tokens[i] > tokens[pick]) pick = i;
+            }
+            if (pick < 0) break;
+            // 先按同样格式估算摘要大小，不变小就不写盘（原文只比预览长一点时会这样），这一条保持原样，继续看下一条
+            if (com.haocli.memory.MemoryEntry.estimateTokens(projectedSummary(toolNames.get(pick), out.get(pick)))
+                    >= tokens[pick]) {
+                skipped[pick] = true;
+                continue;
+            }
+            Written written = writeAndSummarize(toolNames.get(pick), out.get(pick));
+            String replaced = written == null ? null : written.summary();
+            int replacedTokens = replaced == null ? Integer.MAX_VALUE
+                    : com.haocli.memory.MemoryEntry.estimateTokens(replaced);
+            if (replacedTokens >= tokens[pick]) {
+                // 预估和实际可能差一点（并行落盘时文件编号会多一位）：实际没变小就删掉刚写的文件，保持原文
+                if (written != null) {
+                    try {
+                        Files.deleteIfExists(written.file());
+                    } catch (IOException e) {
+                        log.warn("删除未使用的落盘文件失败: {}", written.file());
+                    }
+                }
+                skipped[pick] = true;
+                continue;
+            }
+            total -= tokens[pick] - replacedTokens;
+            tokens[pick] = replacedTokens;
+            out.set(pick, replaced);
+            changed = true;
+        }
+        return changed ? out : contents;
     }
 
     public void setProjectRoot(Path projectRoot) {
@@ -98,8 +183,22 @@ public final class ToolResultOffloader {
             return summary(toolName, content, file, inlineHeadChars > 0 ? inlineHeadChars : HEAD_PREVIEW_CHARS);
         } catch (IOException | RuntimeException e) {
             log.warn("工具输出卸载失败，回退为截断: tool={}, error={}", toolName, e.getMessage());
-            return content.substring(0, Math.min(content.length(), thresholdChars))
+            return content.substring(0, safeEnd(content, Math.min(content.length(), thresholdChars)))
                     + "\n...(输出过大且写入会话文件失败，已截断，原始 " + content.length() + " 字符)";
+        }
+    }
+
+    private record Written(String summary, Path file) {
+    }
+
+    /** 整批处理用：写盘并返回摘要和文件；写盘失败返回 null（这一条保持原文，不截断）。 */
+    private Written writeAndSummarize(String toolName, String content) {
+        try {
+            Path file = write(toolName, content);
+            return new Written(summary(toolName, content, file, HEAD_PREVIEW_CHARS), file);
+        } catch (IOException | RuntimeException e) {
+            log.warn("整批落盘写文件失败，保持原文: tool={}, error={}", toolName, e.getMessage());
+            return null;
         }
     }
 
@@ -111,8 +210,25 @@ public final class ToolResultOffloader {
         if (args.hasNonNull("offset") || args.hasNonNull("limit")) {
             return true;
         }
-        String path = args.path("path").asText("").replace('\\', '/');
-        return path.startsWith(OUTPUT_DIR) || path.startsWith("./" + OUTPUT_DIR);
+        return readsOffloadedOutput(toolName, argumentsJson);
+    }
+
+    /** 读回已落盘的输出：再落一次会形成“读回 → 落盘 → 再读回”的循环。 */
+    private boolean readsOffloadedOutput(String toolName, String argumentsJson) {
+        if (!"read_file".equals(toolName)) {
+            return false;
+        }
+        String raw = parseArgs(argumentsJson).path("path").asText("").replace('\\', '/');
+        if (raw.isBlank()) {
+            return false;
+        }
+        try {
+            // 相对路径、./ 开头和项目内绝对路径都按解析后的位置判断
+            Path resolved = projectRoot.resolve(raw).normalize();
+            return resolved.startsWith(projectRoot.resolve(OUTPUT_DIR));
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     private Path write(String toolName, String content) throws IOException {
@@ -128,6 +244,13 @@ public final class ToolResultOffloader {
         Path file = sessionDir.resolve(fileName);
         Files.writeString(file, content, StandardCharsets.UTF_8);
         return file;
+    }
+
+    /** 落盘后摘要的样子（文件名用占位编号），只用来估算大小，不写盘。 */
+    private String projectedSummary(String toolName, String content) {
+        Path placeholder = projectRoot.resolve(OUTPUT_DIR).resolve(sessionId)
+                .resolve(String.format("%03d-%s.txt", sequence.get() + 1, sanitize(toolName)));
+        return summary(toolName, content, placeholder, HEAD_PREVIEW_CHARS);
     }
 
     private String summary(String toolName, String content, Path file, int headChars) {
@@ -152,15 +275,29 @@ public final class ToolResultOffloader {
         if (content.length() <= chars) {
             return content;
         }
-        String cut = content.substring(0, chars);
+        String cut = content.substring(0, safeEnd(content, chars));
         int newline = cut.lastIndexOf('\n');
         return newline > chars / 2 ? cut.substring(0, newline) : cut;
     }
 
     private static String tail(String content, int chars) {
-        String cut = content.substring(content.length() - chars);
+        int start = content.length() - chars;
+        if (start > 0 && Character.isLowSurrogate(content.charAt(start))
+                && Character.isHighSurrogate(content.charAt(start - 1))) {
+            start++;
+        }
+        String cut = content.substring(start);
         int newline = cut.indexOf('\n');
         return newline >= 0 && newline < chars / 2 ? cut.substring(newline + 1) : cut;
+    }
+
+    /** 截断位置落在代理对（表情符号等）中间时往前退一位，预览里不留半个字符。 */
+    private static int safeEnd(String content, int end) {
+        if (end > 0 && end < content.length() && Character.isHighSurrogate(content.charAt(end - 1))
+                && Character.isLowSurrogate(content.charAt(end))) {
+            return end - 1;
+        }
+        return end;
     }
 
     private static String sanitize(String toolName) {
@@ -190,21 +327,29 @@ public final class ToolResultOffloader {
     }
 
     private static int configuredThreshold() {
-        String raw = configValue(THRESHOLD_PROPERTY, THRESHOLD_ENV);
+        return configuredInt(THRESHOLD_PROPERTY, THRESHOLD_ENV, DEFAULT_THRESHOLD_CHARS);
+    }
+
+    private static int configuredInt(String property, String env, int fallback) {
+        String raw = configValue(property, env);
         if (raw == null) {
-            return DEFAULT_THRESHOLD_CHARS;
+            return fallback;
         }
         try {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException e) {
-            return DEFAULT_THRESHOLD_CHARS;
+            return fallback;
         }
     }
 
+    /** 系统属性 → 进程环境变量 → .env 文件（和 .env.example 的写法一致）。 */
     private static String configValue(String property, String env) {
         String raw = System.getProperty(property);
         if (raw == null || raw.isBlank()) {
             raw = System.getenv(env);
+        }
+        if (raw == null || raw.isBlank()) {
+            raw = com.haocli.config.DotEnv.lookupNonBlank(env);
         }
         return raw == null || raw.isBlank() ? null : raw;
     }

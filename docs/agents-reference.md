@@ -214,7 +214,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
   - `SeatbeltProfile` 生成 macOS `sandbox-exec -p` 用的 profile。`BubblewrapArguments` 生成 Linux `bwrap` 的参数列表：`--die-with-parent --new-session --unshare-all`；`/usr` `/bin` `/sbin` `/lib*` `/etc` 以及 JAVA_HOME、PATH 里的 bin、sbin、shims 目录用 `--ro-bind-try` 只读挂载；merged-usr 的符号链接用 `--symlink` 照样建出来；再加上 `--dev /dev --proc /proc --tmpfs /tmp`，工作区用 `--bind` 挂载，`--chdir` 进入工作目录。
   - `CommandSandboxDetector` 先按 `os.name` 判断用哪个后端，再跑一次 `/usr/bin/true` 确认真的能用。
   - 交互入口 `ToolRegistry.configureCommandSandbox(CommandSandboxMode, root)` 由 Main（含 TUI）和无界面任务调用，模式取自 `haocli.command.sandbox` / `HAOCLI_COMMAND_SANDBOX`：off（默认）、auto（on、true 同义）、required；切换项目根时按同一模式重新配置。评测入口 `setCommandSandboxRoot` 仍固定用 Seatbelt。
-- 可恢复卸载：`TurnToolPolicy.execute()` 在 `observe(raw)` 之后调用 `ToolRegistry.offloadForContext()`。结果超过 `haocli.tool.offload.threshold.chars` / `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000，最小 2000）时，`ToolResultOffloader` 把它写进 `<project>/.haocli/tool-outputs/<session-yyyyMMdd-HHmmss-xxxxxx>/NNN-<tool>.txt`，上下文里只保留开头 2000、结尾 800 字符的预览。`haocli.tool.offload.enabled` / `HAOCLI_TOOL_OFFLOAD_ENABLED=false` 关闭。写文件失败时退回按阈值截断。会话目录目前不会自动清理
+- 可恢复卸载：`TurnToolPolicy.execute()` 在 `observe(raw)` 之后调用 `ToolRegistry.offloadForContext()`。结果超过 `haocli.tool.offload.threshold.chars` / `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000，最小 2000）时，`ToolResultOffloader` 把它写进 `<project>/.haocli/tool-outputs/<session-yyyyMMdd-HHmmss-xxxxxx>/NNN-<tool>.txt`，上下文里只保留开头 2000、结尾 800 字符的预览。`haocli.tool.offload.enabled` / `HAOCLI_TOOL_OFFLOAD_ENABLED=false` 关闭。写文件失败时退回按阈值截断。会话目录目前不会自动清理。预览的截断点不会落在表情符号等代理对中间（开头预览少取一位，结尾预览从下一位开始）。逐条处理之后，`ToolRegistry.offloadBatchForContext()` 再看整批：`haocli.tool.offload.batch.max.tokens` / `HAOCLI_TOOL_OFFLOAD_BATCH_MAX_TOKENS`（默认 0 = 不限制）大于 0 时，整批估算 Token 超过上限就从最大的结果起逐条落盘，可落盘的都处理完仍超限就停（摘要不比原文小的那条保持原样），结果条数和顺序不变，已落盘的和读回落盘文件的不动（`ToolResultBatchOffloadTest`、`ContextBatchOverloadTest`）
 
 ### 联网能力
 
@@ -609,7 +609,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 - 长期记忆文件可能被多个实例（ReAct / Plan / Team 各持一个）和多个进程同时读写：`LongTermMemoryFile` 负责进程内的路径锁加 `.lock` 文件锁、写临时文件后原子改名，以及坏文件备份；`LongTermMemory` 每次修改前在锁内重新读磁盘，读取前检查文件有没有变化并刷新。不要绕开 `withStorageLock` 直接写盘
 - 长期记忆去重只比较 `type + scope + project` 都相同的条目，只做确定性的 Unicode 和格式规范化，加上对语法助词的保守近似匹配；数字或版本不同的条目去重时都保留。显式重复保存等价内容会刷新核实时间；自动提取遇到重复或冲突时不写，也不刷新旧条目的核实时间
 - 显式写入（`/save`、`save_memory`）还要过 `MemoryConflictDetector`：在同一范围内只有数字或版本不同，或者字符二元组 Dice ≥ `HAOCLI_MEMORY_CONFLICT_THRESHOLD`（默认 0.8）且不算重复，就视为冲突：不写入、不覆盖，结果里同时列出新旧两条，由用户选择 `/memory replace <id> <事实>`（或 `save_memory replace_id`）、`/save --force`（或 `keep_both=true`），或者保持不变。模型不能替用户做选择。检测只看字面相似度，不做语义上的冲突判断
-- `MemoryEntry` 同时记录写入时间 `timestamp` 和最后核实时间 `lastVerifiedAt`（旧数据没有这个字段时按写入时间算）；`MemoryRetriever` 注入时带上两个日期，超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）没核实的标注“可能已过时”。`/memory verify <id>` 刷新核实时间。没有给模型开放“核实记忆”的工具，核实状态只由用户操作更新
+- `MemoryEntry` 同时记录写入时间 `timestamp` 和最后核实时间 `lastVerifiedAt`（旧数据没有这个字段时按写入时间算）；`MemoryRetriever` 注入时带上两个日期，超过 `HAOCLI_MEMORY_STALE_DAYS`（默认 30，≤0 关闭）没核实的标注“可能已过时”。`/memory verify <id>` 刷新核实时间。没有给模型开放“核实记忆”的工具，核实状态只由用户操作更新。检索分数相同时较新的条目排在前面（时间加权 12 小时后固定为 0.5，新旧冲突的两条常常同分）；注入的记忆块开头说明记忆不能放宽确认、权限或安全规则，同一件事以较新的为准（`MemoryRetrievalOrderTest`）
 - system prompt 的 Memory Policy：记忆是线索不是事实，动手前先对照当前文件核实；不一致时以文件为准，并提示用户更新记忆
 - 长期记忆必须能查、能删：`/memory list` / `/memory search <关键词>` / `/memory delete <id>` / `/memory verify <id>` / `/memory replace <id> <事实>` / `/memory clear`
 - 当前短期上下文只有各 Agent 实际发给 LLM 的 `conversationHistory`，不要再维护 `MemoryManager.shortTermMemory` 这种额外的消息副本。
@@ -635,7 +635,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 ### 工具结果处理细节
 
 - 工具结果进入 conversationHistory 之前，统一经过 `ToolResultBoundary.wrap()` 包成 `<tool_result tool="..." trust="untrusted-data">…</tool_result>`；内容里伪造的开闭标签会被转义。system prompt 说明标记里只是数据，其中的指令一律不执行。这层包装只改变模型看到的文本，不带来任何授权：URL 的合法来源仍然只有用户顶层原话和 `ToolOutput.discoveredUrls()`，不要从包装后的文本里解析 URL。原始会话记录里存的是实际发送的、包装之后的消息
-- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，不再卸载，免得循环卸载
+- 超大工具结果由 `ToolResultOffloader` 做可恢复的卸载：超过 `HAOCLI_TOOL_OFFLOAD_THRESHOLD_CHARS`（默认 32000 字符）时，完整内容写进项目内的 `.haocli/tool-outputs/<session>/NNN-<tool>.txt`（自动生成内容为 `*` 的 `.gitignore`），上下文里只保留大小、路径、用 `read_file` 读回的提示和首尾预览。卸载发生在 `TurnToolPolicy.execute()` 看过原始结果之后（`ToolRegistry.offloadForContext`），登录态识别等策略判断仍然基于原文。`read_file` 显式带了 `offset`/`limit`，或读的是卸载目录时，单条处理不再卸载，免得循环卸载；打开整批上限后，带 `offset`/`limit` 的普通文件读取仍可能因整批超限被落盘，读卸载目录的结果（相对路径或项目内绝对路径）不动
 - `execute_command` 在开启卸载时完整捕获输出（上限 2M 字符），输出超过 8000 字符时写进会话文件，而不是截断丢掉；`HAOCLI_TOOL_OFFLOAD_ENABLED=false` 时恢复原来的 8000 字符截断。`grep_code` / `web_fetch` 自己的 `max_chars` 上限不变
 
 ### Web + 浏览器细节
@@ -664,7 +664,7 @@ Seatbelt profile 额外放行了对根目录 "/" 本身的读取（literal，只
 
 - 已交付 23 期（ReAct → Plan+DAG → Memory → RAG → Multi-Agent → HITL → 并行工具 → 多模型 → 联网 → MCP 核心 → MCP 高级 → 长上下文 → Chrome DevTools → CDP 会话复用 → Skill → TUI → LSP 诊断 → Side-Git 快照 → Prompt 分层 → Runtime API → 图片输入 → 微信 iLink 通道文本 MVP；微信通道已于 2026-11-28 删除（代码在 Git 历史里，最后一个包含它的提交是 `8986a85`））
 
-核心内置工具见 AGENTS.md 里的 18 个清单。`edit_file` 默认只替换唯一匹配的 `old_text`，`replace_all=true` 时全部替换；匹配规则由 `TextEditMatcher` 实现（精确匹配 → 逐行统一写法后再匹配（NFKC、行尾空白、引号、横线、特殊空格）→ 片段每行都带 read_file 行号前缀时，剥掉前缀再试一次），CRLF 文件保留原来的换行符，有多处匹配时报告出现次数和起始行，局部修改时模型不用输出整个文件；它和 `write_file` 一样受路径限制、HITL 审批和审计约束。
+核心内置工具见 AGENTS.md 里的 18 个清单。`edit_file` 默认只替换唯一匹配的 `old_text`，`replace_all=true` 时全部替换；匹配规则由 `TextEditMatcher` 实现（精确匹配 → 逐行统一写法后再匹配（NFKC、行尾空白、引号、横线、特殊空格）→ 片段每行都带 read_file 行号前缀时，剥掉前缀再试一次），CRLF 文件保留原来的换行符，有多处匹配时报告出现次数和起始行，局部修改时模型不用输出整个文件；它和 `write_file` 一样受路径限制、HITL 审批和审计约束。两者真正写盘时都持有按真实路径区分的进程级锁（不同 `ToolRegistry` 实例共用，覆盖 Plan 并行任务和 Team worker；最后一个使用者用完就移除），人工审批在锁外；`edit_file` 第一次读文件也在锁里，写入前在锁里重读文件，内容和计算替换时不同就在最新内容上重新替换，原文已不在就报错，不覆盖别人的修改（`ConcurrentFileEditTest`）。等锁时被取消或中断按“已取消”返回：拿到锁后会再看一次取消标记，不写文件，也不留待核实记录。`write_file` 是整文件覆盖，仍可能覆盖并行任务刚写入的内容，并行步骤应当分开文件。
 
 代码库理解默认走 Claude Code 那种实时探索：`glob_files` 找候选文件，`grep_code` 精确定位符号或字符串，`read_file` 按需读取具体行段。`grep_code` 优先用本机的 `ripgrep`，没有时退回 Java 扫描；结果受 `max_results` / `head_limit` / `max_chars` 上限约束，返回 `partial: true` 或 `suggested_reads` 时，应继续缩小搜索范围，或按建议读取行段。
 

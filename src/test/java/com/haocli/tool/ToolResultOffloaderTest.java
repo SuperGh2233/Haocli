@@ -71,6 +71,9 @@ class ToolResultOffloaderTest {
         assertEquals(big, offloader.offloadIfOversized("read_file",
                 "{\"path\":\".haocli/tool-outputs/s/001-x.txt\"}", big));
         assertNotEquals(big, offloader.offloadIfOversized("read_file", "{\"path\":\"A.java\"}", big));
+        String absolute = projectRoot.resolve(".haocli/tool-outputs/s/001-x.txt").toString().replace('\\', '/');
+        assertEquals(big, offloader.offloadIfOversized("read_file", "{\"path\":\"" + absolute + "\"}", big),
+                "用项目内绝对路径读回落盘文件也不再落盘");
     }
 
     @Test
