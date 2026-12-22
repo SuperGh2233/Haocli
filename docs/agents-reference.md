@@ -140,8 +140,8 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - 运行时按落盘、Snip、空闲清理、请求投影和摘要五层处理。Snip 的 ID 只在当次模型请求有效。空闲清理保留最近 5 个合格结果。请求投影按有效输入预算的 90% / 95% 两档缩减可恢复结果，不写入视图检查点。完整的阈值、保护范围和开关见 [上下文工程](architecture/CONTEXT-ENGINEERING.md)。
 - 摘要阶段有两条路径：
   1. `HAOCLI_SESSION_MEMORY_COMPACTION_ENABLED=true` 时，`SessionMemoryCompactor` 在到达阈值前就在后台为每份 history 单独维护一份增量会话摘要，到阈值后优先用这份摘要，并保留最近的原始消息。
-  2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。原始消息仍从 user 消息处切开，最近几轮原样保留。
-- 两条路径都在 user 消息处切开，直接原地重建真实的 conversationHistory；Plan 并行任务和 Team worker 各自的预计算状态互不影响。
+  2. 摘要还没准备好、摘要对应的切分位置在当前历史里已找不到、压缩后仍超阈值，或功能关闭时，退回 `ConversationHistoryCompactor` 做完整摘要。旧历史超过单次 60000 字符的输入时，按顺序分段摘要，再把各段摘要逐层合并；最终必须包含目标、用户要求、已完成证据、未解决事项四个栏目，格式不对会重新整理一次，仍不对就保持原 history 不动。任务进行中自动摘要时，原样留下用户这一轮说的话（含中途补充）和最后一批工具调用。
+- 切分点只落在用户输入或一批工具调用的开头，两条路径都直接原地重建真实的 conversationHistory；Plan 并行任务和 Team worker 各自的预计算状态互不影响。
 - ReAct、Plan、SubAgent 都接入同一个协调器；`/compact` 总是走稳定的完整摘要路径，并保留最近 1 个 user 轮次。
 - `ConversationLedger` 和可变的 conversationHistory 是分开的：默认 CLI 的 ReAct、Plan、Team（含 planner / worker / reviewer）共用一个只追加的 JSONL 文件。每行带 schemaVersion、sessionId、sequence、timestamp、event、mode、actor、source，并保存完整的 `LlmClient.Message`；最终回复的 reasoning 也只在会话记录里完整保存，不影响发给 provider 的对话内容
 - `/clear`、裁剪历史图片数据、压缩 conversationHistory 时，只能往会话记录里追加一条说明记录，不能覆盖或删除里面的旧行。原始工具参数、工具结果和图片数据可能含敏感信息；POSIX 下 `history/raw` 目录权限为 0700，记录文件为 0600
@@ -314,7 +314,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 ### LSP 诊断（第 17 期）
 
 - write_file 成功后，对 Java 文件做 JavaParser 语法诊断
-- 诊断结果作为一条程序生成的 user 消息，注入下一轮 LLM 请求
+- 诊断结果作为一条程序生成的 user 消息，注入下一轮 LLM 请求；压缩时不算用户说的话，交给摘要时标成 TOOL
 - `HAOCLI_LSP_ENABLED=false` 关闭
 
 ### Side-Git 快照（第 18 期）
