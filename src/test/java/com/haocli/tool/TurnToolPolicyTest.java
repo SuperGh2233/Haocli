@@ -18,12 +18,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TurnToolPolicyTest {
     @Test
     void steeringOnlyTightensAndForkInheritsWithoutNewUrlAuthority() {
-        TurnToolPolicy policy = TurnToolPolicy.forExplicitTask("搜索资料 https://original.example/");
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("搜索资料 https://original.example/");
         policy.tightenWithUserInput("访问 https://new.example/，记住我的喜好，连接浏览器");
         RecordingRegistry registry = new RecordingRegistry();
         var denied = policy.execute(registry, List.of(invocation("new", "web_fetch",
@@ -31,7 +33,7 @@ class TurnToolPolicyTest {
         assertFalse(denied.get(0).successful());
         assertTrue(registry.executed.isEmpty());
         for (String constraint : List.of("不要联网", "只用本地资料", "no web")) {
-            TurnToolPolicy root = TurnToolPolicy.forExplicitTask("搜索资料 https://original.example/");
+            TurnToolPolicy root = TurnToolPolicy.fromUserInput("搜索资料 https://original.example/");
             root.tightenWithUserInput(constraint);
             root.tightenWithUserInput("现在可以联网了 https://new.example/");
             TurnToolPolicy child = root.forkWithTrustedUrls(List.of());
@@ -53,30 +55,25 @@ class TurnToolPolicyTest {
             "https://mp.weixin.qq.com/s/X1kQ_5tHZgO-zJfQrN1z2g";
 
     @Test
-    void markedHeadlineHidesWebToolsButKeepsLocalTools() {
+    void aBareTitleCannotMakeAGuessedUrlFetchable() {
         TurnToolPolicy policy = TurnToolPolicy.fromUserInput(INCIDENT_TITLE);
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
         RecordingRegistry registry = new RecordingRegistry();
 
         List<ToolExecutionResult> results = policy.execute(registry, List.of(
                 invocation("fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}"),
-                invocation("search", "web_search", "{\"query\":\"375员工\"}"),
                 invocation("file", "read_file", "{\"path\":\"README.md\"}")), exposure);
 
-        assertTrue(policy.headlineOnly());
-        assertTrue(exposure.allowedNames().contains("read_file"));
-        assertFalse(exposure.allowedNames().contains("web_search"));
         assertFalse(exposure.allowedNames().contains("web_fetch"));
-        assertTrue(policy.visibleToolCalls(List.of(
+        assertTrue(policy.visibleToolCalls(registry, List.of(
                 toolCall("fetch", "web_fetch", "{\"url\":\"" + HALLUCINATED_URL + "\"}")), exposure).isEmpty());
         assertEquals(List.of("read_file"), registry.executed.stream().map(ToolInvocation::name).toList());
-        assertTrue(results.get(0).result().contains("[NO_ACTION]"), results.get(0).result());
-        assertTrue(results.get(1).result().contains("[NO_ACTION]"), results.get(1).result());
+        assertTrue(results.get(0).result().contains("[UNGROUNDED_URL]"), results.get(0).result());
     }
 
     @Test
     void headlinesNeverLoseLocalToolsOrGainUngroundedFetch() {
-        // 自然语言判断只能收紧：标题再像命令，也只影响联网工具；没有可信 URL 时 web_fetch 始终不可见
+        // 标题再像命令也不会放开抓取：没有可信 URL 时 web_fetch 始终不能用
         List<String> headlines = List.of(
                 "打开 Agent 世界的大门：从 Tool Calling 到 MCP",
                 "搜索改变编程的方式：AI Agent 实战",
@@ -93,16 +90,31 @@ class TurnToolPolicyTest {
     }
 
     @Test
-    void onlyHighPrecisionHeadlineMarkersHideWebSearch() {
-        for (String marked : List.of(
+    void sentencesThatLookLikeTitlesOrTextEditsKeepTheWebTools() {
+        // 以前这些话会被当成“一个标题”或“改一段文本”，搜索、装依赖、拉代码都不让做
+        for (String input : List.of(
+                "登录报错：为什么 token 会过期？",
                 "DeepSeek V4 发布：百万上下文真的有用吗？（附面试题）",
-                "DeepSeek V4 发布：百万上下文真的有用吗？",
                 "《Agent 工程实践》",
-                "# 第一章 ReAct 循环")) {
-            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(marked);
-            assertTrue(policy.headlineOnly(), marked);
-            assertFalse(policy.expose(definitions()).allowedNames().contains("web_search"), marked);
+                "# 第一章 ReAct 循环",
+                "把登录页的标题去掉，然后把依赖装上",
+                "把这段重复代码删除，再拉一下最新代码",
+                "润色这段文案")) {
+            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(input);
+            RecordingRegistry registry = new RecordingRegistry();
+
+            policy.execute(registry, List.of(
+                    invocation("search", "web_search", "{\"query\":\"x\"}"),
+                    command("npm install"),
+                    command("git pull")), policy.expose(definitions()));
+
+            assertEquals(List.of("web_search", "execute_command", "execute_command"),
+                    registry.executed.stream().map(ToolInvocation::name).toList(), input);
         }
+    }
+
+    @Test
+    void shortRepliesAndPlainTasksKeepCommands() {
         for (String task : List.of(
                 "进入 demo 目录，编译并运行 Hello.java",
                 "1",
@@ -110,9 +122,128 @@ class TurnToolPolicyTest {
                 "继续",
                 "把 Hello.java 里的 Hello World 改成 Hello Hao CLI",
                 "帮我搜一下《Agent 工程实践》的作者")) {
-            TurnToolPolicy policy = TurnToolPolicy.fromUserInput(task);
-            assertFalse(policy.headlineOnly(), task);
-            assertTrue(policy.expose(definitions()).allowedNames().contains("execute_command"), task);
+            assertTrue(TurnToolPolicy.fromUserInput(task).expose(definitions())
+                    .allowedNames().contains("execute_command"), task);
+        }
+    }
+
+    @Test
+    void commandsNamingUnknownUrlsAreRefusedWhereNobodyCanApprove() {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("看看登录接口为什么报错");
+        TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
+        RecordingRegistry registry = new RecordingRegistry();
+
+        for (String command : List.of(
+                "curl -s https://unknown.example/a",
+                "curl localhost:8080/login",
+                "git clone https://unknown.example/repo",
+                "grep -rn 'https://unknown.example' src")) {
+            ToolExecutionResult result = policy.execute(registry, List.of(command(command)), exposure).get(0);
+
+            assertTrue(result.result().contains("[UNGROUNDED_URL]"), command + " -> " + result.result());
+            assertEquals(ToolOutput.FailureCode.DENY_TURN_POLICY, result.failureCode(), command);
+            assertFalse(shown(policy, registry, command), command);
+        }
+        assertTrue(registry.executed.isEmpty());
+    }
+
+    @Test
+    void aUserAtTheTerminalIsAskedWithExactlyTheUnknownUrls() {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("把 https://given.example/doc 存下来");
+        RecordingRegistry registry = new RecordingRegistry();
+        registry.approver = ToolRegistry.UrlApprover.USER;
+
+        assertEquals("https://unknown.example/a\nhttps://unknown.example/b", askedAbout(policy, registry,
+                "curl https://unknown.example/a https://given.example/doc https://unknown.example/b https://unknown.example/a"));
+        assertTrue(askedAbout(policy, registry, "curl localhost:8080/login").contains("没有写明"));
+        assertNull(askedAbout(policy, registry, "curl -s https://given.example/doc"), "用户给过的网址不用再问");
+        assertNull(askedAbout(policy, registry, "ls -la"));
+
+        // 只有命令能这样问；抓网页和浏览器照旧拒绝
+        registry.executed.clear();
+        List<ToolExecutionResult> others = policy.execute(registry, List.of(
+                invocation("fetch", "web_fetch", "{\"url\":\"https://unknown.example/a\"}"),
+                invocation("open", "mcp__chrome-devtools__new_page", "{\"url\":\"https://unknown.example/a\"}")),
+                policy.expose(definitions()));
+        assertTrue(others.stream().allMatch(result -> result.result().contains("[UNGROUNDED_URL]")), others.toString());
+        assertTrue(registry.executed.isEmpty());
+    }
+
+    @Test
+    void commandsDecidedAtLaunchAreNotAskedAbout() {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("装好依赖");
+        RecordingRegistry registry = new RecordingRegistry();
+        registry.approver = ToolRegistry.UrlApprover.LAUNCH_OPTIONS;
+
+        assertNull(askedAbout(policy, registry, "pip install --index-url https://mirror.example/simple torch"));
+    }
+
+    @Test
+    void aGitSuffixDoesNotMakeAGivenRepositoryUnknown() {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput(
+                "参考 https://github.com/ChaoningZhang/MobileSAM 和 https://git.example/a/b.git ，主页是 https://example.com");
+        RecordingRegistry registry = new RecordingRegistry();
+        registry.approver = ToolRegistry.UrlApprover.USER;
+
+        assertNull(askedAbout(policy, registry, "git clone https://github.com/ChaoningZhang/MobileSAM.git"));
+        assertNull(askedAbout(policy, registry, "git clone --depth 1 https://git.example/a/b"));
+        for (String other : List.of(
+                "https://github.com/ChaoningZhang/Other.git",
+                "https://github.com.git/ChaoningZhang/MobileSAM",
+                "https://example.com.git",
+                "https://github.com/ChaoningZhang/MobileSAM?x=.git")) {
+            assertEquals(other, askedAbout(policy, registry, "git clone " + other));
+        }
+        assertTrue(policy.execute(registry, List.of(invocation("fetch", "web_fetch",
+                        "{\"url\":\"https://github.com/ChaoningZhang/MobileSAM.git\"}")), policy.expose(definitions()))
+                .get(0).result().contains("[UNGROUNDED_URL]"), "放宽只给命令用，抓网页仍要一字不差");
+    }
+
+    @Test
+    void askingWhetherCurlIsInstalledIsNotAWebCall() {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("看看环境里有什么");
+        RecordingRegistry registry = new RecordingRegistry();
+        registry.approver = ToolRegistry.UrlApprover.USER;
+
+        // 写法取自真实运行记录
+        for (String lookup : List.of(
+                "which gcc g++ make curl wget tar xz 2>&1; echo ---; gcc --version 2>&1 | head -3",
+                "pwd && ls -la && which python3 curl",
+                "command -v curl || echo NO_CURL; command -v wget || echo NO_WGET",
+                "command -v curl >/dev/null 2>&1 && echo yes",
+                "cat /etc/os-release\nwhich apt-get dpkg-deb curl wget 2>/dev/null\nls /opt",
+                "type curl; whereis wget")) {
+            assertNull(askedAbout(policy, registry, lookup), lookup);
+        }
+        assertFalse(policy.hasConsumedExternalContent(), "没读过外部内容，不影响写长期记忆");
+
+        for (String realCall : List.of(
+                "which curl; curl unknown.example/x",
+                "which curl\ncurl unknown.example/x",
+                "which curl && wget unknown.example/x",
+                "which curl & curl unknown.example/x",
+                "$(which curl ) unknown.example/x",
+                "which curl | xargs -I{} {} unknown.example/x",
+                "which curl 2>&1 | xargs -I{} {} unknown.example/x",
+                "which curl > tool.txt; sh -c \"$(cat tool.txt) unknown.example/x\"")) {
+            assertNotNull(askedAbout(policy, registry, realCall), realCall);
+        }
+    }
+
+    @Test
+    void noWebRefusesNetworkCommandsWhoeverCouldApprove() {
+        for (ToolRegistry.UrlApprover approver : ToolRegistry.UrlApprover.values()) {
+            TurnToolPolicy policy = TurnToolPolicy.fromUserInput("不要联网，先看代码");
+            RecordingRegistry registry = new RecordingRegistry();
+            registry.approver = approver;
+
+            List<ToolExecutionResult> results = policy.execute(registry, List.of(
+                    command("curl https://unknown.example/a"), command("npm install"), command("git pull")),
+                    policy.expose(definitions()));
+
+            assertTrue(results.stream().allMatch(result -> result.result().contains("[WEB_FORBIDDEN]")),
+                    approver + " " + results);
+            assertTrue(registry.executed.isEmpty());
         }
     }
 
@@ -892,12 +1023,39 @@ class TurnToolPolicyTest {
         return new LlmClient.ToolCall(id, new LlmClient.ToolCall.Function(name, arguments));
     }
 
+    private static ToolInvocation command(String command) {
+        return invocation("command", "execute_command",
+                JsonNodeFactory.instance.objectNode().put("command", command).toString());
+    }
+
+    private static boolean shown(TurnToolPolicy policy, ToolRegistry registry, String command) {
+        ToolInvocation call = command(command);
+        return !policy.visibleToolCalls(registry, List.of(toolCall(call.id(), call.name(), call.argumentsJson())),
+                policy.expose(definitions())).isEmpty();
+    }
+
+    /** 命令交给了注册表执行；返回要用户点头的网址，不用问就是 null。 */
+    private static String askedAbout(TurnToolPolicy policy, RecordingRegistry registry, String command) {
+        registry.executed.clear();
+        policy.execute(registry, List.of(command(command)), policy.expose(definitions()));
+        assertEquals(1, registry.executed.size(), command);
+        assertTrue(shown(policy, registry, command), "能执行的命令要照常显示: " + command);
+        return registry.executed.get(0).unknownUrls();
+    }
+
     private static final class RecordingRegistry extends ToolRegistry {
         private final List<ToolInvocation> executed = new ArrayList<>();
         private String searchResult = "searched";
         private List<String> discoveredUrls = List.of();
         private String readResult = "read";
         private String browserResult = "browser";
+        /** 不设就是基类的默认值：没说谁能点头的入口一律拒绝。 */
+        private UrlApprover approver = super.unknownUrlApprover();
+
+        @Override
+        protected UrlApprover unknownUrlApprover() {
+            return approver;
+        }
 
         @Override
         public List<ToolExecutionResult> executeTools(List<ToolInvocation> invocations) {

@@ -90,7 +90,7 @@ echo "列出 src 下的入口类" | java -jar target/haocli-1.0-SNAPSHOT.jar -p 
 java -jar target/haocli-1.0-SNAPSHOT.jar -p "修复编译错误" --permission-mode edit --allow-command "mvn -q compile" --output-format stream-json
 ```
 
-执行一次任务后退出，不弹任何确认。默认只读（读文件、搜代码、联网读取）；`--permission-mode edit` 另外允许写文件和改文件；命令默认一条都不执行，要用 `--allow-command` 逐条精确列出。`text` 只输出最终回答，`json` 结束时输出一个结果对象，`stream-json` 每个事件一行 JSON。每个任务默认最多 50 次模型请求、200 万 Token、30 分钟（`--max-turns`、`--max-tokens`、`--timeout` 或 `HAOCLI_UNATTENDED_*` 环境变量调整，Runtime API 和后台任务同样适用），到了就整理已完成的部分。退出码：0 完成、1 调用模型失败、2 参数或配置错误、3 只完成一部分、130 已取消。输出格式见 `docs/specs/headless-mode.md`。
+执行一次任务后退出，不弹任何确认。默认只读（读文件、搜代码、联网读取）；`--permission-mode edit` 另外允许写文件和改文件；命令默认一条都不执行，要用 `--allow-command` 逐条精确列出，列出的命令里带网址也照样执行。`text` 只输出最终回答，`json` 结束时输出一个结果对象，`stream-json` 每个事件一行 JSON。每个任务默认最多 50 次模型请求、200 万 Token、30 分钟（`--max-turns`、`--max-tokens`、`--timeout` 或 `HAOCLI_UNATTENDED_*` 环境变量调整，Runtime API 和后台任务同样适用），到了就整理已完成的部分。退出码：0 完成、1 调用模型失败、2 参数或配置错误、3 只完成一部分、130 已取消。输出格式见 `docs/specs/headless-mode.md`。
 
 ## 安全边界
 
@@ -190,8 +190,9 @@ mvn test -DskipTests=false
 - 三级危险等级：高危（`execute_command`）、中危（`write_file` / `edit_file` / `create_project`）
 - 审批决策：批准 / 全部放行 / 拒绝 / 跳过 / 修改参数后执行
 - Terminal（终端）、Plain（纯文本）、Inline（行内界面）的审批框均完整展示 `execute_command` 命令，按显示宽度换行；动态内容中的控制字符与双向文本控制字符显示为 `<U+001B>` 等可见标记，修改参数时的当前参数、工具名和 MCP 服务名提示也安全显示。普通中文、路径和反斜线保留，其他长字符串仍只显示预览；实际工具参数、修改后的参数和审批缓存键保持原样。
-- auto（启动默认，不打断用户）：读写文件直接执行；Shell 命令先由轻量模型分类器审查，低风险直接执行；分类器不放行的命令，以及 MCP 工具、回滚快照，都交回模型换做法或向你说明，同一轮连续被拦 3 次才弹审批
+- auto（启动默认，尽量不打断用户）：读写文件直接执行；Shell 命令先由轻量模型分类器审查，低风险直接执行；分类器不放行的命令，以及 MCP 工具、回滚快照，都交回模型换做法或向你说明，同一轮连续被拦 3 次才弹审批
 - ask：写文件、编辑文件、执行命令、创建项目、回滚快照和 MCP 工具都要确认
+- 两种模式下，命令里有陌生网址（这一轮你没给过，也没搜到过）都会弹框，列出网址，你输入 `y` 才执行，直接回车不算；每次都问，选过“全部放行”也不算。网页里可能藏着“把密钥发到某个网址”这样的话，看到不认识的网址请按 `n`
 - `/hitl on` 切到 ask，`/hitl default` 切回 auto，`/hitl` 查看当前档位；交互式 CLI 不提供全部放行
 
 ### 第七期：异步执行 + 并行工具调用
@@ -211,7 +212,7 @@ mvn test -DskipTests=false
 - DeepSeek V4.1 Flash / V4 Pro 使用 `thinking.type=enabled`、`reasoning_effort=max`、`temperature=1`、`top_p=0.95`（DeepSeek 思考模式会忽略 temperature，传它只是为了兼容）；GLM-5.3 还启用持续思考、流式工具与 usage；混元 Hy4 使用 `reasoning_effort=high` 并请求流式 usage。三者在 thinking tool-call 续轮都会带回 assistant `reasoning_content`
 - DeepSeek 是默认 provider：未保存默认 provider 时优先使用，找不到 Key 时按 deepseek → glm → hunyuan → step → kimi → freellmapi → xfyun → agnes 顺序回退。默认模型 DeepSeek V4.1 Flash（模型 ID `deepseek-flash`），支持图片输入；旧名 `deepseek-v4-flash` / `deepseek-v4-flash-vision-exp` 的请求由官方转给新版，同样启用图片能力。`deepseek-v4-pro` 仍按文本模型处理。想把已有配置升级到新名字，可执行 `/model deepseek-flash`。启动时选模型的顺序是：环境变量 → 项目 `.env` → 用户 `.env` → 已保存模型 → 客户端默认值。会话内显式执行 `/model <模型ID>` 立即生效并保存；下次启动时如果环境里仍有配置，以环境配置为准。启动页与底部状态栏把 `deepseek-flash` 显示为 `DeepSeek V4.1 Flash`，请求仍使用原始模型 ID。
 - DeepSeek V4.1 Flash / V4 Pro 会兼容处理写在正文里的 DSML 工具调用，拿不准就不转换：支持 `tool_calls` / `calls` 容器及标记后的空白，只转换当前请求已提供给模型的工具，未知或格式不对的块保持原文；普通正文与 reasoning 仍保持流式输出
-- 工具默认开放给模型，不看用户措辞里有没有动作词；只有明确的标题标记会在本轮禁用联网工具并在终端提示（工具仍列给模型，调用时拒绝）。模型在正文里写了工具调用却没被执行时，终端会提示“工具调用未执行”
+- 工具默认开放给模型，不看用户措辞里有没有动作词，也不猜一句话像不像标题；只有你明说“不要联网”才在本轮禁用联网工具（工具仍列给模型，调用时拒绝）。模型在正文里写了工具调用却没被执行时，终端会提示“工具调用未执行”
 - 多步骤任务会检查逗号、分号和换行后的动作，支持“进入 demo 目录，编译并运行 Hello.java”和“在 demo 目录下运行 Hello.java”等表达；引用文字、代码块与明确标注的摘录不会因此触发工具
 - OpenAI-compatible provider 共用有次数上限的重试：`408` / `429` / 可恢复的 `5xx` 和瞬时连接故障，默认总共尝试 3 次，用指数退避加随机抖动，并读取 `Retry-After`；重试也没用的 `4xx` 直接失败。SSE 还没输出内容时可以安全重发；已经流式输出到终端的半截内容不会自动重放
 
@@ -243,9 +244,9 @@ DeepSeek 的当前内置列表按[官方文档](https://api-docs.deepseek.com/zh
 - `web_search` 抽象成 `SearchProvider` 接口，内置四个实现：智谱 Web Search（与 GLM 共用 Key）、SerpAPI（国际通用付费）、SearXNG（开源自托管免费）、DeepSeek 原生搜索（与 DeepSeek 对话共用 Key）。未指定 `SEARCH_PROVIDER` 时按 GLM Key → SerpAPI Key → SearXNG URL → DeepSeek Key 自动选择，保留已有搜索配置的优先级
 - 仅配置 `DEEPSEEK_API_KEY` 即可启用 DeepSeek 搜索；同时配置了其他搜索服务时，用 `SEARCH_PROVIDER=deepseek` 指定。可用 `DEEPSEEK_SEARCH_MODEL` 单独设置搜索模型，默认 `deepseek-flash`，不随 `/model` 切换。每次搜索通过 Anthropic Messages API 发起独立模型请求（最多 4096 输出 Token、5 次服务端搜索、120 秒总超时），会产生额外 Token 费用；不自动重试或跟随重定向。只提取结构化搜索结果中的 URL，引用摘要按 URL 匹配，缺少搜索结果块或搜索工具报错会明确失败。`top_k` 在本地去重后截断，不保证减少服务端调用。
 - `web_fetch` 新工具：有可信来源的 URL → OkHttp 抓取 → Jsoup 解析 → 简易 readability → Markdown 正文
-- 联网不会根据“最新/当前/今天/趋势/新闻/版本”等关键词自动做时效性预检。顶层用户输入只是标题、主题或摘录而没有任务目标时，Hao CLI 会先询问用户，本轮不调用工具；用户明确要求不要联网时始终优先遵从。
+- 联网不会根据“最新/当前/今天/趋势/新闻/版本”等关键词自动做时效性预检。顶层用户输入只是标题、主题或摘录而没有任务目标时，提示词要求模型先问你想做什么，本轮不调用工具；用户明确要求不要联网时始终优先遵从。
 - 模型不得根据标题猜测 URL。明确要求查找但没有 URL 时先 `web_search`；`web_fetch` 和浏览器导航只接受用户实际提交的顶层原文（不含 `@path` / MCP resource 展开正文）中的 URL，或当前执行分支由搜索 provider 返回的结构化 `discoveredUrls`。搜索结果正文、摘要（snippet）、回显的查询词、错误提示，`web_fetch` 抓到的正文，浏览器返回的结果，以及普通文件和命令输出里的链接，都不会自动获得访问许可；StepSearch MCP 返回的非结构化文本也不会产生 URL 凭据。
-- 运行时的 `TurnToolPolicy` 对 ReAct / Plan / Team 都生效：请求交给 StepSearch、内置 Web provider 或 MCP / Chrome 之前，先检查用户顶层意图和 URL 来源；Plan 审阅时补充要求，会重新生成这套策略。并行任务或 worker 之间不共享新发现的 URL，只有 DAG 中声明了依赖的后续任务，才会继承前面分支 `web_search` 返回的结构化 URL 凭据，不会从任务回复文本里重新提取。来源可信的 URL 一开始只允许导航；导航成功只代表可以读取当前页面，读页面不会扩大可访问的 URL 范围；点击、填写等交互需要用户在顶层原文里明确允许。shared 模式的 Chrome 状态可以跨轮读取；不是 Hao CLI 创建的标签页，只在用户明确要求时开放只读，Agent 不能导航、改写或关闭它们；导航工具返回的完整标签页清单，会在放回给模型之前删掉。被拒绝的调用不能靠换个工具绕过去。
+- 运行时的 `TurnToolPolicy` 对 ReAct / Plan / Team 都生效：请求交给 StepSearch、内置 Web provider 或 MCP / Chrome 之前，先检查用户顶层意图和 URL 来源；Plan 审阅时补充要求，会重新生成这套策略。并行任务或 worker 之间不共享新发现的 URL，只有 DAG 中声明了依赖的后续任务，才会继承前面分支 `web_search` 返回的结构化 URL 凭据，不会从任务回复文本里重新提取。来源可信的 URL 一开始只允许导航；导航成功只代表可以读取当前页面，读页面不会扩大可访问的 URL 范围；点击、填写等交互需要用户在顶层原文里明确允许。shared 模式的 Chrome 状态可以跨轮读取；不是 Hao CLI 创建的标签页，只在用户明确要求时开放只读，Agent 不能导航、改写或关闭它们；导航工具返回的完整标签页清单，会在放回给模型之前删掉。被拒绝的调用不能靠换个工具绕过去；命令里的陌生网址要你在弹框里逐次同意。
 - 当前模型是 `step-3.7-flash*` 且自动/显式 `step_search` 远程 server 已就绪时，通过 `TurnToolPolicy` 后的内置 `web_search` / `web_fetch` 会优先走 StepSearch MCP；未就绪或调用失败时自动回退到原 provider。
 - 默认安全策略：屏蔽 `file://` / 内网 / loopback；30 秒超时；5MB 响应上限；每分钟 30 次限流
 - 能力范围明确：SPA / 有防爬墙的站点会返回空正文，并附上已知限制的提示，Agent 会改走浏览器 MCP
@@ -553,7 +554,7 @@ Tips for getting started:
 - 🔒 危险操作静态规则识别（`write_file` / `edit_file` / `execute_command` / `create_project` / `revert_turn`）
 - ⚠️ 三级危险等级展示（高危 / 中危 / 安全）
 - ✅ 审批决策：批准、全部放行、拒绝、跳过、修改参数后执行
-- 🔒 auto 模式下 Shell 命令由模型分类器审查，低风险直接执行、有风险才确认；`/hitl on` 全部确认
+- 🔒 auto 模式下 Shell 命令由模型分类器审查，低风险直接执行、有风险才确认；`/hitl on` 全部确认；命令里有陌生网址时，两种模式都逐次确认
 
 ### 第七期
 
@@ -984,7 +985,7 @@ I
 - `/team <任务>` - 直接用 Multi-Agent 协作模式执行这条任务
 - `/cancel` - 运行中请求取消当前任务；空闲时会提示当前没有正在运行的任务
 - `Shift+Tab` - 在 auto、plan、ask 三个模式之间循环切换，状态栏左侧显示当前模式
-- `/mode [auto|plan|ask]` - 查看或切换模式：auto 由模型审查 Shell 命令、低风险直接执行、有风险的交回模型处理（默认）；plan 让每条输入先规划、审阅后执行；ask 全部确认
+- `/mode [auto|plan|ask]` - 查看或切换模式：auto 由模型审查 Shell 命令、低风险直接执行、有风险的交回模型处理、命令里有陌生网址才问你（默认）；plan 让每条输入先规划、审阅后执行；ask 全部确认
 - `/hitl on` - 全部危险操作都确认（含写文件、编辑文件、创建项目）
 - `/hitl default` - 切回 auto（启动默认）
 - `/hitl` - 查看 HITL 当前档位

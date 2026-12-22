@@ -67,7 +67,7 @@ class TurnToolPolicyMemoryGuardTest {
     void sessionLevelExternalContextCarriesIntoLaterTurns() {
         FakeRegistry registry = new FakeRegistry();
         registry.getExternalContextTracker().record("mcp__docs__search");
-        TurnToolPolicy nextTurn = TurnToolPolicy.forExplicitTask("整理刚才的结论");
+        TurnToolPolicy nextTurn = TurnToolPolicy.fromUserInput("整理刚才的结论");
 
         List<ToolExecutionResult> results = nextTurn.execute(
                 registry, List.of(saveMemory()), nextTurn.expose(definitions()));
@@ -79,7 +79,7 @@ class TurnToolPolicyMemoryGuardTest {
     @Test
     void mcpToolResultsAndCurlCommandsMarkExternalContent() {
         FakeRegistry registry = new FakeRegistry();
-        TurnToolPolicy policy = TurnToolPolicy.forExplicitTask("用文档服务搜索部署说明");
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput("用文档服务搜索部署说明");
         TurnToolPolicy.ToolExposure exposure = policy.expose(definitions());
 
         List<ToolExecutionResult> mcpResults = policy.execute(registry, List.of(

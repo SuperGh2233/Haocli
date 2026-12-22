@@ -70,6 +70,7 @@ public class ToolRegistry {
     private final Map<String, Tool> tools = new ConcurrentHashMap<>();
     // 实例级、非继承的线程上下文：只包住一次派发，finally 清理，不跨 Turn 注册回调。
     private final ThreadLocal<PendingToolStart> pendingToolStart = new ThreadLocal<>();
+    private final ThreadLocal<String> unknownUrls = new ThreadLocal<>();
 
     /** null 表示允许；非 null 是未启动原因。只在审批后、执行器入口调用一次。 */
     @FunctionalInterface
@@ -1604,6 +1605,25 @@ public class ToolRegistry {
         this.approvalStage = Objects.requireNonNull(stage, "stage");
     }
 
+    /** 命令里有陌生网址（这一轮用户没给过、也没搜到过）时，由谁点头。 */
+    public enum UrlApprover {
+        /** 没有人能点头，直接拒绝。默认就是它，新增入口忘了处理也不会放开。 */
+        NOBODY,
+        /** 用户在终端前。返回它的入口，审批阶段必须弹框列出 {@link #unknownUrls()}，每次都问；不弹就等于放行。 */
+        USER,
+        /** 用户启动时已经定好：{@code --allow-command} 逐字列出的命令，或者整个程序跑在容器里。 */
+        LAUNCH_OPTIONS
+    }
+
+    protected UrlApprover unknownUrlApprover() {
+        return UrlApprover.NOBODY;
+    }
+
+    /** 审批阶段用：正在派发的这次调用里要用户点头的陌生网址，一行一个；没有就是 null。 */
+    protected final String unknownUrls() {
+        return unknownUrls.get();
+    }
+
     /**
      * 唯一的工具执行管道，两个公开入口都走这里：
      * 1. 检查链（{@link ToolGate}：无人值守白名单等非交互检查，拒绝统一审计）
@@ -2162,6 +2182,17 @@ public class ToolRegistry {
     }
 
     private ToolOutput executeInvocation(ToolInvocation invocation, ToolStartGate startGate) {
+        String previous = unknownUrls.get();
+        unknownUrls.set(invocation.unknownUrls());
+        try {
+            return executeAfterStartGate(invocation, startGate);
+        } finally {
+            if (previous == null) unknownUrls.remove();
+            else unknownUrls.set(previous);
+        }
+    }
+
+    private ToolOutput executeAfterStartGate(ToolInvocation invocation, ToolStartGate startGate) {
         if (startGate == null) return executeToolOutput(invocation.name(), invocation.argumentsJson());
         PendingToolStart previous = pendingToolStart.get();
         pendingToolStart.set(new PendingToolStart(invocation, startGate));
@@ -2384,7 +2415,16 @@ public class ToolRegistry {
 
     protected static record McpRegisteredTool(McpToolDescriptor descriptor, Function<String, ToolOutput> invoker) {}
 
-    public record ToolInvocation(String id, String name, String argumentsJson) {}
+    /** {@code unknownUrls}：执行前要用户看过并点头的陌生网址，一行一个；没有就是 null。 */
+    public record ToolInvocation(String id, String name, String argumentsJson, String unknownUrls) {
+        public ToolInvocation(String id, String name, String argumentsJson) {
+            this(id, name, argumentsJson, null);
+        }
+
+        ToolInvocation askingAboutUrls(String urls) {
+            return new ToolInvocation(id, name, argumentsJson, urls);
+        }
+    }
 
     /**
      * 调度层对一次调用的记录。{@code status} 见 {@link ToolStatus}；{@link #successful()} 按状态算。

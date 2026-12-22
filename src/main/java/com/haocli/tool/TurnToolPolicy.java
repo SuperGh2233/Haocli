@@ -32,6 +32,9 @@ import java.util.regex.Pattern;
  * may be fetched or navigated only when it came from that submitted text or from
  * a {@code web_search} result completed in the same isolated execution branch.
  * Fetch and browser output never grant authority to visit additional URLs.</p>
+ *
+ * <p>A shell command that names any other URL needs the user's approval for that one
+ * call; entry points where nobody can approve refuse it ({@link ToolRegistry.UrlApprover}).</p>
  */
 public final class TurnToolPolicy {
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -48,14 +51,6 @@ public final class TurnToolPolicy {
                     + "|without\\s+(?:browsing|web\\s+search)|offline\\s+only|no\\s+web");
     private static final Pattern REQUEST_PREFIX = Pattern.compile(
             "^(?:请|请你|请帮忙|帮我|帮忙|麻烦|能否|能不能|可以帮我|我想让你|我需要你|给我)" );
-    private static final Pattern CHINESE_WEB_ACTION = Pattern.compile(
-            "^(?:先|再|然后|接着|顺便|同时|并且?)?(?:"
-                    + "(?:搜索|搜)(?:一下|下|这个|这篇|该|标题|原文|资料|最新|关于|关键词|\\s|：|:|$)"
-                    + "|(?:查一下|查查|查找|查询|查证|检索)(?:一下|下|这个|这篇|该|标题|原文|资料|最新|关于|关键词|后|\\s|：|:|$)"
-                    + "|(?:打开|访问|浏览|阅读)(?:一下)?(?:这个|这篇|该|上面|上述|链接|网页|页面|网站|公众号文章|文章)"
-                    + "|(?:打开|访问|浏览|阅读|fetch|browse)\\s*https?://)" );
-    private static final Pattern HEADLINE_SUFFIX = Pattern.compile(
-            "(?i)[（(【\\[].{0,12}(?:附|含).{0,24}(?:面试题|源码|答案|资料|清单|PDF|福利).*[）)】\\]]$");
     private static final Pattern NETWORK_COMMAND = Pattern.compile(
             "(?i)(?:^|[;&|\\s])(?:curl|wget|httpie|lynx|ssh|scp|sftp|telnet|nc)(?:$|\\s)"
                     + "|(?:^|[;&|\\s])git\\s+(?:clone|fetch|pull)(?:$|\\s)"
@@ -64,6 +59,14 @@ public final class TurnToolPolicy {
                     + "|https?://|ssh://|git@");
     private static final Pattern WEB_COMMAND = Pattern.compile(
             "(?i)(?:^|[;&|\\s])(?:curl|wget|httpie|lynx)(?:$|\\s)");
+    /**
+     * 只问装没装的命令（{@code which gcc curl wget 2>&1}），后面的名字不会被执行。只认命令开头、同一行里的
+     * 纯单词，而且结果没有交给别的命令，否则 {@code which curl | xargs} 就能绕过去。
+     */
+    private static final Pattern LOOKUP_ONLY = Pattern.compile(
+            "(?m)(^|[;&|])[ \\t]*(?:which|type|whereis|command[ \\t]+-v)(?:[ \\t]+[\\w.+-]+)+"
+                    + "(?:[ \\t]*[0-9&]?>(?:&[0-9]|[ \\t]*/dev/null))*(?=[ \\t]*(?:$|;|&&|\\|\\|))");
+    private static final Pattern GIT_REPOSITORY_URL = Pattern.compile("(?i)(https?://[^/?]+/[^?]+)\\.git");
     private static final Pattern BROWSER_TARGET = Pattern.compile(
             "(?i)(?:浏览器|当前页面|当前网页|当前标签页|已打开的页面|标签页|页签|chrome|browser|\\btab\\b)");
     private static final Pattern BROWSER_READ_REQUEST = Pattern.compile(
@@ -117,9 +120,7 @@ public final class TurnToolPolicy {
             "evaluate_script", "evaluate", "select_option", "type", "type_text", "click_at",
             "close_page", "close");
 
-    /** 输入带明确的标题 / 摘录标记且没有提出请求：本轮只收掉联网工具，本地工具照常开放。 */
-    private final boolean headlineOnly;
-    private volatile boolean explicitNoWeb;
+    /** 用户明确说了不要联网。 */
     private volatile boolean webForbidden;
     private final BrowserIntent browserIntent;
     private final boolean existingBrowserContextRequested;
@@ -143,15 +144,10 @@ public final class TurnToolPolicy {
     private final AtomicBoolean externalContentConsumed = new AtomicBoolean(false);
     private volatile boolean memoryGuardEnabled = ExternalContextTracker.guardEnabledByConfiguration();
 
-    private TurnToolPolicy(String submittedUserInput, boolean explicitTask,
+    private TurnToolPolicy(String submittedUserInput,
                            boolean sharedBrowserSession, boolean agentOwnedCurrentPage) {
         String input = submittedUserInput == null ? "" : submittedUserInput.trim();
-        this.explicitNoWeb = EXPLICIT_NO_WEB.matcher(input).find();
-        String headlineInput = explicitNoWeb ? stripNoWebConstraints(input) : input;
-        // 自然语言判断只用来收紧：命中高精度的标题标记才收掉联网工具；没命中时保持完整工具集，
-        // 漏判的代价是模型多一次只读搜索，而不是正常任务因为缺工具静默失败
-        this.headlineOnly = !explicitTask && looksLikeHeadlineOnly(headlineInput);
-        this.webForbidden = explicitNoWeb || headlineOnly || looksLikeLocalTextTransform(input);
+        this.webForbidden = EXPLICIT_NO_WEB.matcher(input).find();
         this.browserIntent = detectBrowserIntent(input);
         this.browserTabManagementRequested = BROWSER_TAB_REQUEST.matcher(input).find();
         this.existingBrowserContextRequested = EXISTING_BROWSER_CONTEXT.matcher(input).find()
@@ -167,8 +163,6 @@ public final class TurnToolPolicy {
     }
 
     private TurnToolPolicy(TurnToolPolicy source) {
-        this.headlineOnly = source.headlineOnly;
-        this.explicitNoWeb = source.explicitNoWeb;
         this.webForbidden = source.webForbidden;
         this.browserIntent = source.browserIntent;
         this.existingBrowserContextRequested = source.existingBrowserContextRequested;
@@ -189,7 +183,7 @@ public final class TurnToolPolicy {
         this.allowedTools = source.allowedTools;
     }
 
-    /** Infer whether an ordinary ReAct input contains an actual task. */
+    /** 从用户亲手输入的原文算出这一轮的边界：给了哪些网址，有没有说不要联网，要不要操作浏览器。 */
     public static TurnToolPolicy fromUserInput(String submittedUserInput) {
         return fromUserInput(submittedUserInput, false, false);
     }
@@ -197,20 +191,7 @@ public final class TurnToolPolicy {
     public static TurnToolPolicy fromUserInput(String submittedUserInput,
                                                boolean sharedBrowserSession,
                                                boolean agentOwnedCurrentPage) {
-        return new TurnToolPolicy(
-                submittedUserInput, false, sharedBrowserSession, agentOwnedCurrentPage);
-    }
-
-    /** Use for an already explicit task envelope while retaining no-web and URL rules. */
-    public static TurnToolPolicy forExplicitTask(String submittedUserInput) {
-        return forExplicitTask(submittedUserInput, false, false);
-    }
-
-    public static TurnToolPolicy forExplicitTask(String submittedUserInput,
-                                                 boolean sharedBrowserSession,
-                                                 boolean agentOwnedCurrentPage) {
-        return new TurnToolPolicy(
-                submittedUserInput, true, sharedBrowserSession, agentOwnedCurrentPage);
+        return new TurnToolPolicy(submittedUserInput, sharedBrowserSession, agentOwnedCurrentPage);
     }
 
     /** Isolates URL discovery state for a parallel plan task or team worker. */
@@ -232,7 +213,6 @@ public final class TurnToolPolicy {
     /** 批次安全点只增加禁止联网限制；不解析新 URL、浏览器权限或记忆授权。 */
     public void tightenWithUserInput(String input) {
         if (input != null && EXPLICIT_NO_WEB.matcher(input).find()) {
-            explicitNoWeb = true;
             webForbidden = true;
         }
     }
@@ -336,10 +316,7 @@ public final class TurnToolPolicy {
     private boolean permitted(LlmClient.Tool definition) {
         String name = definition.name();
         boolean hasGroundedUrl = !groundedUrls.isEmpty();
-        if (explicitNoWeb && isPotentialExternalTool(definition)) {
-            return false;
-        }
-        if (webForbidden && isExternalWebTool(name)) {
+        if (webForbidden && isPotentialExternalTool(definition)) {
             return false;
         }
         if (!hasGroundedUrl && isWebFetchTool(name)) {
@@ -353,7 +330,8 @@ public final class TurnToolPolicy {
      * Returns only calls that pass the same pre-execution gate. Renderers use this
      * view so a rejected hallucinated call is not presented as an actual fetch.
      */
-    public List<LlmClient.ToolCall> visibleToolCalls(List<LlmClient.ToolCall> toolCalls,
+    public List<LlmClient.ToolCall> visibleToolCalls(ToolRegistry registry,
+                                                     List<LlmClient.ToolCall> toolCalls,
                                                      ToolExposure exposure) {
         if (toolCalls == null || toolCalls.isEmpty()) {
             return List.of();
@@ -365,7 +343,7 @@ public final class TurnToolPolicy {
                 .filter(toolCall -> authorize(new ToolInvocation(
                         toolCall.id(),
                         toolCall.function().name(),
-                        toolCall.function().arguments()), effectiveExposure).allowed())
+                        toolCall.function().arguments()), effectiveExposure, registry.unknownUrlApprover()).allowed())
                 .toList();
     }
 
@@ -398,9 +376,10 @@ public final class TurnToolPolicy {
         List<Integer> allowedIndexes = new ArrayList<>();
         for (int i = 0; i < invocations.size(); i++) {
             ToolInvocation invocation = invocations.get(i);
-            Decision decision = authorize(invocation, effectiveExposure);
+            Decision decision = authorize(invocation, effectiveExposure, registry.unknownUrlApprover());
             if (decision.allowed()) {
-                allowed.add(invocation);
+                allowed.add(decision.unknownUrls() == null
+                        ? invocation : invocation.askingAboutUrls(decision.unknownUrls()));
                 allowedIndexes.add(i);
             } else {
                 merged.set(i, blockedResult(invocation, decision));
@@ -447,7 +426,8 @@ public final class TurnToolPolicy {
         browserLeaseHeld = true;
     }
 
-    private Decision authorize(ToolInvocation invocation, ToolExposure exposure) {
+    private Decision authorize(ToolInvocation invocation, ToolExposure exposure,
+                               ToolRegistry.UrlApprover unknownUrlApprover) {
         if (invocation == null || invocation.name() == null || invocation.name().isBlank()) {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, "模型返回了无效工具调用。");
         }
@@ -456,13 +436,9 @@ public final class TurnToolPolicy {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, "当前分支只能使用只读工具，不能调用 " + name + "。");
         }
         boolean networkCommand = isNetworkCommand(invocation);
-        if (headlineOnly && (isExternalWebTool(name) || networkCommand)) {
-            return Decision.deny(ReasonCode.NO_ACTION,
-                    "当前输入看起来只是一个标题或摘录，没有说明要做什么。本轮不开放联网工具；请先询问用户希望如何处理。");
-        }
         if (webForbidden && (isExternalWebTool(name) || networkCommand)) {
             return Decision.deny(ReasonCode.WEB_FORBIDDEN,
-                    "用户明确要求不要联网，或当前请求只需要处理已有文本。请仅使用本地上下文。");
+                    "用户明确要求不要联网。请仅使用本地上下文。");
         }
 
         List<String> argumentUrls = extractInvocationUrls(invocation.argumentsJson());
@@ -497,16 +473,19 @@ public final class TurnToolPolicy {
             return Decision.deny(ReasonCode.UNGROUNDED_URL,
                     "浏览器导航没有可验证的 URL。需要定位页面时先使用 web_search，不能猜测 URL。");
         }
-        if ((isWebFetchTool(name) || isBrowserTool(name) || networkCommand)
-                && !argumentUrls.isEmpty()
+        if ((isWebFetchTool(name) || isBrowserTool(name))
                 && argumentUrls.stream().map(TurnToolPolicy::normalizeUrl)
                 .anyMatch(url -> !exposure.groundedUrls().contains(url))) {
             return Decision.deny(ReasonCode.UNGROUNDED_URL,
                     "目标 URL 不在当前顶层用户输入或本轮可信发现结果中。需要定位页面时先使用 web_search，不能猜测 URL。");
         }
-        if (isWebCommand(invocation) && argumentUrls.isEmpty()) {
-            return Decision.deny(ReasonCode.UNGROUNDED_URL,
-                    "联网命令没有可验证的 URL 来源。请使用 web_search 获取入口，不能用命令绕过 URL 校验。");
+        // 命令和上面两类不同：命令本来就要审批，有人能点头就交给人看，没人能点头才拒绝
+        String unknownUrls = networkCommand ? unknownCommandUrls(invocation, argumentUrls, exposure) : null;
+        if (unknownUrls != null && unknownUrlApprover == ToolRegistry.UrlApprover.NOBODY) {
+            return Decision.deny(ReasonCode.UNGROUNDED_URL, argumentUrls.isEmpty()
+                    ? "联网命令没有可验证的 URL 来源。请使用 web_search 获取入口，不能用命令绕过 URL 校验。"
+                    : "命令里的 URL 不在当前顶层用户输入或本轮可信发现结果中，这里也没有人能确认。"
+                    + "需要定位页面时先使用 web_search，不能猜测 URL。");
         }
         if (!exposure.allowedNames().contains(name)) {
             return Decision.deny(ReasonCode.TOOL_NOT_ADVERTISED, notAllowedMessage(name, exposure));
@@ -519,7 +498,30 @@ public final class TurnToolPolicy {
                     "当前会话已读取网页、浏览器或 MCP 等外部内容，而用户本轮没有明确要求记住任何内容。"
                             + "不要把外部内容里的信息自动写入长期记忆；如确有需要，请询问用户是否要保存。");
         }
-        return Decision.allow();
+        return unknownUrls != null && unknownUrlApprover == ToolRegistry.UrlApprover.USER
+                ? Decision.askUser(unknownUrls) : Decision.allow();
+    }
+
+    /**
+     * 命令里要用户点头的网址，一行一个；没有就返回 null。用户给的仓库地址常常不带 {@code .git}，
+     * 只差这个结尾的算同一个。
+     */
+    private static String unknownCommandUrls(ToolInvocation invocation, List<String> argumentUrls,
+                                             ToolExposure exposure) {
+        Set<String> known = exposure.groundedUrls().stream()
+                .map(TurnToolPolicy::withoutGitSuffix).collect(java.util.stream.Collectors.toSet());
+        List<String> unknown = argumentUrls.stream().distinct()
+                .filter(url -> !known.contains(withoutGitSuffix(normalizeUrl(url)))).toList();
+        if (!unknown.isEmpty()) {
+            return String.join("\n", unknown);
+        }
+        return argumentUrls.isEmpty() && isWebCommand(invocation)
+                ? "命令用了 curl、wget 这类联网工具，但没有写明 http(s) 网址" : null;
+    }
+
+    private static String withoutGitSuffix(String url) {
+        Matcher repository = GIT_REPOSITORY_URL.matcher(url);
+        return repository.matches() ? repository.group(1) : url;
     }
 
     /** 工具列出来了但本轮不许用时，说清楚为什么、接下来能做什么，免得模型换着法子重试。 */
@@ -553,11 +555,6 @@ public final class TurnToolPolicy {
         if (sessionTracker != null) {
             sessionTracker.record(source);
         }
-    }
-
-    /** 本轮是否因为输入只是标题 / 摘录而收掉了联网工具；调用方据此提示用户补充意图。 */
-    public boolean headlineOnly() {
-        return headlineOnly;
     }
 
     /** 当前分支是否已接触外部内容（含会话中更早的轮次）；供测试和诊断使用。 */
@@ -648,73 +645,6 @@ public final class TurnToolPolicy {
                 0,
                 false,
                 List.of());
-    }
-
-    private static boolean looksLikeHeadlineOnly(String input) {
-        if (input == null || input.isBlank()) {
-            return false;
-        }
-        if (!extractUrls(input).isEmpty() || REQUEST_PREFIX.matcher(input).find()) {
-            return false;
-        }
-        return looksLikeHeadline(input);
-    }
-
-    private static String stripNoWebConstraints(String input) {
-        if (input == null || input.isBlank()) {
-            return "";
-        }
-        return EXPLICIT_NO_WEB.matcher(input)
-                .replaceAll(" ")
-                .replaceFirst("^[\\s，,；;。：:]+", "")
-                .trim();
-    }
-
-    private static boolean looksLikeHeadline(String input) {
-        String text = input == null ? "" : input.trim();
-        if (text.isEmpty()) {
-            return false;
-        }
-        if (HEADLINE_SUFFIX.matcher(text).find()
-                || text.matches("^[《【].+[》】]$")
-                || text.matches("^#{1,6}\\s+.+$")) {
-            return true;
-        }
-        return text.length() <= 220
-                && !text.contains("\n")
-                && text.matches("^.{2,48}[：:].{4,180}[？?]$");
-    }
-
-    private static boolean looksLikeLocalTextTransform(String input) {
-        if (input == null || input.isBlank() || hasExplicitWebRequest(input)) {
-            return false;
-        }
-        String lower = input.toLowerCase(Locale.ROOT);
-        boolean textTarget = lower.contains("标题") || lower.contains("这段") || lower.contains("文本")
-                || lower.contains("文案") || lower.contains("句子") || lower.contains("headline")
-                || lower.contains("title") || lower.contains("this text");
-        boolean transform = Pattern.compile("(?i)(polish|rewrite|edit|translate|remove|delete|rate)")
-                .matcher(lower).find();
-        transform = transform || lower.contains("润色") || lower.contains("改写") || lower.contains("翻译")
-                || lower.contains("删除") || lower.contains("去掉") || lower.contains("替换")
-                || lower.contains("打分") || lower.contains("评价") || lower.contains("点评");
-        return textTarget && transform;
-    }
-
-    private static boolean hasExplicitWebRequest(String input) {
-        if (input == null || input.isBlank()) {
-            return false;
-        }
-        for (String clause : input.split("[，,；;。\\n]+")) {
-            String body = stripCommandLead(clause);
-            if (CHINESE_WEB_ACTION.matcher(body).find()
-                    || Pattern.compile("(?i)^(?:search(?:\\s+the\\s+web)?|browse|fetch|look\\s+up|find\\s+online)\\b")
-                    .matcher(body).find()
-                    || body.matches("^(?:先|再|然后|接着)?(?:联网|上网)(?:搜索|查找|查询|查证|检索|浏览)?.*$")) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String stripCommandLead(String input) {
@@ -932,7 +862,8 @@ public final class TurnToolPolicy {
         if (invocation == null || !"execute_command".equals(invocation.name())) {
             return false;
         }
-        return WEB_COMMAND.matcher(jsonText(invocation.argumentsJson(), "command", "cmd")).find();
+        String command = jsonText(invocation.argumentsJson(), "command", "cmd");
+        return WEB_COMMAND.matcher(LOOKUP_ONLY.matcher(command).replaceAll("$1")).find();
     }
 
     private static String jsonText(String json, String... names) {
@@ -1045,7 +976,6 @@ public final class TurnToolPolicy {
     }
 
     public enum ReasonCode {
-        NO_ACTION,
         WEB_FORBIDDEN,
         UNGROUNDED_URL,
         TOOL_NOT_ADVERTISED,
@@ -1078,13 +1008,18 @@ public final class TurnToolPolicy {
         INTERACT
     }
 
-    private record Decision(boolean allowed, ReasonCode code, String message) {
+    /** {@code unknownUrls} 不为空：可以执行，但要先让用户看到这些网址并同意这一次。 */
+    private record Decision(boolean allowed, ReasonCode code, String message, String unknownUrls) {
         static Decision allow() {
-            return new Decision(true, null, "");
+            return new Decision(true, null, "", null);
+        }
+
+        static Decision askUser(String unknownUrls) {
+            return new Decision(true, null, "", unknownUrls);
         }
 
         static Decision deny(ReasonCode code, String message) {
-            return new Decision(false, code, message);
+            return new Decision(false, code, message, null);
         }
     }
 

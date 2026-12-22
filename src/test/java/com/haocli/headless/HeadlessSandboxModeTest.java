@@ -1,8 +1,14 @@
 package com.haocli.headless;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.haocli.tool.ToolOutput;
+import com.haocli.tool.ToolRegistry;
+import com.haocli.tool.TurnToolPolicy;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -45,6 +51,37 @@ class HeadlessSandboxModeTest {
         assertNull(registry.denialReason("write_file", "{}"));
         assertTrue(registry.getToolDefinitions().stream().anyMatch(t -> t.name().equals("execute_command")));
         assertNotNull(registry.denialReason("save_memory", "{}"), "tools outside the lists stay denied");
+    }
+
+    /** 能跑哪些命令，用户启动时已经定好；命令里的网址不再另外拦，抓网页和“不要联网”照旧。 */
+    @Test
+    void commandsDecidedAtLaunchMayNameAnyUrl(@TempDir Path project) {
+        String listed = "echo https://unknown.example/a";
+        String unlisted = "echo https://unknown.example/b";
+        HeadlessToolRegistry edit = new HeadlessToolRegistry(HeadlessOptions.PermissionMode.EDIT, List.of(listed));
+        edit.setProjectPath(project.toString());
+        assertTrue(run(edit, "看看接口", "execute_command", "command", listed).successful());
+        assertEquals(ToolOutput.FailureCode.DENY_UNATTENDED,
+                run(edit, "看看接口", "execute_command", "command", unlisted).failureCode(), "没列出的由白名单拒绝");
+
+        HeadlessToolRegistry sandbox = new HeadlessToolRegistry(HeadlessOptions.PermissionMode.SANDBOX, List.of());
+        sandbox.setProjectPath(project.toString());
+        assertTrue(run(sandbox, "看看接口", "execute_command", "command", unlisted).successful());
+
+        for (HeadlessToolRegistry registry : List.of(edit, sandbox)) {
+            assertTrue(run(registry, "不要联网，看看接口", "execute_command", "command", listed)
+                    .result().contains("[WEB_FORBIDDEN]"));
+            assertTrue(run(registry, "看看接口", "web_fetch", "url", "https://unknown.example/a")
+                    .result().contains("[UNGROUNDED_URL]"));
+        }
+    }
+
+    private static ToolRegistry.ToolExecutionResult run(HeadlessToolRegistry registry, String userInput,
+                                                        String tool, String argument, String value) {
+        TurnToolPolicy policy = TurnToolPolicy.fromUserInput(userInput);
+        return policy.execute(registry, List.of(new ToolRegistry.ToolInvocation("call", tool,
+                JsonNodeFactory.instance.objectNode().put(argument, value).toString())),
+                policy.expose(registry.getToolDefinitions())).get(0);
     }
 
     @Test

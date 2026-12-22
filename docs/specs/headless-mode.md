@@ -48,7 +48,8 @@ Terminal-Bench 评测脚本（`benchmarks/harbor/run.sh`）把时间上限单独
 
 - `execute_command`：只有给了 `--allow-command` 才暴露给模型，执行时命令文本去掉首尾空白后必须和某一条完全相同（`git status && rm -rf x` 不等于 `git status`）
 - 其余工具一律不暴露也不执行：`save_memory`、`save_skill_reference`、`revert_turn`、浏览器工具、所有 MCP 工具（无界面模式不启动 MCP server）
-- 白名单之外的检查照常生效：PathGuard（路径必须在项目根目录内）、CommandGuard、命令沙箱（`HAOCLI_COMMAND_SANDBOX`）、本轮网址来源规则
+- 白名单之外的检查照常生效：PathGuard（路径必须在项目根目录内）、CommandGuard、命令沙箱（`HAOCLI_COMMAND_SANDBOX`）、`web_fetch` 的网址来源规则
+- `--allow-command` 逐字列出的命令是你自己写的，里面的网址不再另查；任务里写了“不要联网”时，`curl`、`git clone`、`npm install` 这类联网命令仍然拒绝
 - 被拒绝的调用写一条 deny 审计记录，失败结果还给模型
 
 ## 退出码

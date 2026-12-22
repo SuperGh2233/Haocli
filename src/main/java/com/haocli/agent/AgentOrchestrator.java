@@ -174,11 +174,7 @@ public class AgentOrchestrator {
         return runInternal(userInput, submittedUserInput, false);
     }
 
-    /**
-     * Runs an input that a trusted caller has already classified as an explicit task envelope.
-     * URL provenance and no-web rules still come from {@code submittedUserInput}; only the
-     * bare-title actionability heuristic is bypassed.
-     */
+    /** 和 {@link #run(String, String)} 执行方式相同，只在运行事件和保存的执行图里记一笔：任务由可信调用方直接下达。 */
     public String runExplicitTask(String userInput, String submittedUserInput) {
         return runInternal(userInput, submittedUserInput, true);
     }
@@ -247,15 +243,10 @@ public class AgentOrchestrator {
     private String runObserved(String userInput, String submittedUserInput,
                                boolean explicitTaskEnvelope, TeamObservation observation, Definition restored) {
         log.info("Multi-Agent run started: inputLength={}", userInput == null ? 0 : userInput.length());
-        TurnToolPolicy turnToolPolicy = explicitTaskEnvelope
-                ? TurnToolPolicy.forExplicitTask(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage())
-                : TurnToolPolicy.fromUserInput(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage());
+        TurnToolPolicy turnToolPolicy = TurnToolPolicy.fromUserInput(
+                submittedUserInput,
+                toolRegistry.isSharedBrowserSession(),
+                toolRegistry.hasAgentOwnedCurrentBrowserPage());
         planner.setTurnToolPolicy(turnToolPolicy);
         workers.forEach(worker -> worker.setTurnToolPolicy(turnToolPolicy));
         reviewer.setTurnToolPolicy(turnToolPolicy);

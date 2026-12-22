@@ -197,16 +197,12 @@ public class Agent {
      * the text the user actually submitted.
      */
     public String run(String userInput, String submittedUserInput) {
-        return runInternal(userInput, submittedUserInput, false, false, AgentLoop.Checkpoints.NONE);
+        return runInternal(userInput, submittedUserInput, false, AgentLoop.Checkpoints.NONE);
     }
 
-    /**
-     * Runs an input that a trusted caller has already classified as an explicit task envelope.
-     * URL provenance and no-web rules still come from {@code submittedUserInput}; only the
-     * bare-title actionability heuristic is bypassed.
-     */
+    /** 和 {@link #run(String, String)} 相同；评测模块对三种 Agent 统一用这个名字。 */
     public String runExplicitTask(String userInput, String submittedUserInput) {
-        return runInternal(userInput, submittedUserInput, true, false, AgentLoop.Checkpoints.NONE);
+        return run(userInput, submittedUserInput);
     }
 
     public enum CheckpointPoint { BEFORE_MODEL, BEFORE_FINALIZATION, BEFORE_TOOLS, AFTER_TOOLS }
@@ -225,25 +221,16 @@ public class Agent {
                 () -> checkpoint.accept(CheckpointPoint.BEFORE_FINALIZATION),
                 () -> checkpoint.accept(CheckpointPoint.BEFORE_TOOLS),
                 () -> checkpoint.accept(CheckpointPoint.AFTER_TOOLS));
-        return runInternal(prompt, prompt, false, continuing, checkpoints);
+        return runInternal(prompt, prompt, continuing, checkpoints);
     }
 
-    private String runInternal(String userInput, String submittedUserInput, boolean explicitTaskEnvelope,
+    private String runInternal(String userInput, String submittedUserInput,
                                boolean continuing, AgentLoop.Checkpoints checkpoints) {
         log.info("ReAct run started: inputLength={}", userInput == null ? 0 : userInput.length());
-        TurnToolPolicy turnToolPolicy = explicitTaskEnvelope
-                ? TurnToolPolicy.forExplicitTask(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage())
-                : TurnToolPolicy.fromUserInput(
-                        submittedUserInput,
-                        toolRegistry.isSharedBrowserSession(),
-                        toolRegistry.hasAgentOwnedCurrentBrowserPage());
-        if (turnToolPolicy.headlineOnly()) {
-            renderer().stream().println(AnsiStyle.subtle(
-                    "  ℹ 这句输入看起来是标题或摘录，本轮未开放联网工具；需要搜索或抓取时请说明要做什么"));
-        }
+        TurnToolPolicy turnToolPolicy = TurnToolPolicy.fromUserInput(
+                submittedUserInput,
+                toolRegistry.isSharedBrowserSession(),
+                toolRegistry.hasAgentOwnedCurrentBrowserPage());
         conversation.pruneHistoricalImages("before_next_turn");
         if (!continuing) {
             recordExpandedMcpResources(userInput, submittedUserInput);

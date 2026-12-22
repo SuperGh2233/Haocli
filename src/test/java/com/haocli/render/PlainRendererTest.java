@@ -90,6 +90,19 @@ class PlainRendererTest {
     }
 
     @Test
+    void emptyEnterNeverApprovesAnUnknownUrl() {
+        var request = new ApprovalRequest("execute_command", "{}", "高危", "", "", null, null, null, true,
+            "https://unknown.example/x");
+        var sink = new ByteArrayOutputStream();
+        assertEquals(ApprovalResult.Decision.APPROVED, new PlainRenderer(new PrintStream(sink, true, StandardCharsets.UTF_8),
+                new BufferedReader(new StringReader("\ny\n"))).promptApproval(request).decision());
+        String output = sink.toString(StandardCharsets.UTF_8);
+        assertTrue(output.contains("回车不算同意") && !output.contains("[y/Enter]"), output);
+        assertEquals(ApprovalResult.Decision.REJECTED, new PlainRenderer(new PrintStream(sink, true, StandardCharsets.UTF_8),
+                new BufferedReader(new StringReader("\nm\n\nn\n\n"))).promptApproval(request).decision());
+    }
+
+    @Test
     void permanentAllowShowsExactScopeAndRequiresSecondConfirmation() throws Exception {
         String root = java.nio.file.Path.of(".").toRealPath().toString();
         PermissionRule proposal = PermissionRule.create(root, PermissionRule.Effect.ALLOW,

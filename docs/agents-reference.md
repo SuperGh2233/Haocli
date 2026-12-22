@@ -189,6 +189,10 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
   - 20 秒超时、异常、无法解析、参数超过 32000 字符（不截断，截断会漏掉危险部分）都判为不放行；只缓存 allow 结论，换了用户请求就清空。
   - 放行时写 `AuditEntry.allowByAutoClassifier`（approver=`auto-classifier`），并由 `HitlHandler.onAutoApproved` 在终端打一行说明；不放行时写 `denyByAutoClassifier`，由 `onAutoDenied` 打一行说明，再把 `[AUTO] 自动审查未放行：…` 作为失败结果交给模型（提示它换只读的做法，或请用户切到 ask），不弹框。
   - 同一轮连续被拦 3 次就转人工审批，审批框的“自动审查”栏写明连续次数和原因；`RunawayGuard` 把 `[AUTO]` 当作没执行的调用，不计入重复
+- 命令里有陌生网址（用户这一轮没给过，也不是本轮 `web_search` 搜到的），或者用了 `curl` / `wget` 却没写明 http(s) 网址时，auto 和 ask 都直接弹框：不交给审查模型，框里逐个列出网址，要输入 `y` 才执行，只能批准这一次。其他审批框里直接回车等于 `y`，这个框不算（`ApprovalRequest.enterApproves()`）
+  - “全部放行”和 `COMMAND_PREFIX` 规则不能代替用户同意；只有 `COMMAND_EXACT` 规则（用户永久允许过一模一样的命令）才跳过弹框
+  - 只差结尾 `.git` 的算同一个网址；`which curl`、`command -v wget` 这类只问装没装的不弹框
+  - 批准之后 CommandGuard 照常检查，`curl … | sh` 仍然拒绝
 - `revert_turn`、所有 `mcp__*` 和敏感页面改写在 auto 下不经过分类器，直接交回模型（计入连续被拦次数）。原因是：MCP 实际做什么由第三方 server 决定，分类器只看得到名字和参数；项目级 server 虽然要 `/mcp trust` 才启动，但确认的只是“可以运行这个 server”，不代表它的每个工具调用都安全。转人工后，用户选“全部放行”仍然只对该工具或该 server 生效
 - 状态栏在有会话模式时显示 `AUTO/PLAN/ASK shift+tab to cycle`；没有模式（非交互）时退回 HITL/YOLO 文案
 - 审批选项：y(批准) / a(全部放行) / n(拒绝) / s(跳过) / m(修改参数)
@@ -201,7 +205,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - `CommandGuard`：命中就立即拒绝的黑名单（sudo、rm -rf、mkfs、dd、fork bomb、curl|sh 等）
 - `ResourceLimit`：write_file 最大 5MB；execute_command 最长 60s，输出最多 8KB
 - `AuditLog`：JSONL 格式，字段有 timestamp、tool、args、outcome、reason、approver、durationMs
-- 拦截顺序：TurnToolPolicy（网址来源等本轮工具策略）→ HitlToolRegistry → ToolRegistry（参数校验）→ 策略层。策略层拒绝的请求，用户也没法批准
+- 拦截顺序：TurnToolPolicy（网址来源等本轮工具策略；命令里的陌生网址只标出来）→ HitlToolRegistry（有标出来的网址就弹框）→ ToolRegistry（参数校验）→ 策略层。策略层拒绝的请求，用户也没法批准
 
 ### 并行工具执行
 
@@ -221,7 +225,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
 - `web_search`：SearchProvider 接口，返回 SearchResult 列表
 - `web_fetch`：NetworkPolicy → WebFetcher → HtmlExtractor；遇到 SPA 或防爬页面时返回空正文，并附上取不到内容的说明
 - Prompt 里没有 Freshness Policy，也不会因为“最新/当前/今天”这类关键词就自动先跑一次 `web_search`。只有顶层用户目标明确时，模型才能主动选联网工具；用户明确说“不要联网”时，始终以此为准。
-- 工具默认开放；对自然语言的判断只能收紧、不能放开能力。顶层输入命中高精度的标题标记（`《…》`、`# `、“（附…面试题）”后缀、“X：Y？”），并且没有请求前缀和 URL 时，本轮禁用联网工具（和禁网走同一套 `webForbidden` 逻辑）：工具照样列在请求里，调用时以 `NO_ACTION` 拒绝，Agent 在终端提示用户补充意图；本地工具照常开放。没有标记的裸标题，由提示词要求模型先澄清。模型不能根据标题、记忆或自己的 reasoning 去猜 URL。
+- 工具默认开放；对自然语言的判断只能收紧、不能放开能力。禁用联网只认用户明说的“不要联网”（`webForbidden`）：工具照样列在请求里，调用时以 `WEB_FORBIDDEN` 拒绝。以前还会猜一句话像标题还是像改文本，2026-12-22 删掉了，因为常常猜错：“登录报错：为什么 token 会过期？”不能搜索，“把登录页的标题去掉，然后把依赖装上”不能 `npm install`。输入只是一个标题时，由提示词要求模型先澄清；模型根据标题、记忆或自己的 reasoning 编出来的 URL，由下一条的来源检查拦下。
 - 用户明确要求查找但没给 URL 时，先 `web_search`。`web_fetch` 或 Chrome / MCP 导航用的 URL 只能来自两处：用户实际提交的顶层原话（不包括 `@path` 或 MCP resource 展开出来的正文），或同一执行分支里搜索 provider 返回的结构化 `discoveredUrls`。搜索正文、snippet、query 回显、错误提示、`web_fetch` 正文、浏览器导航/快照/网络请求列表、普通本地工具结果、assistant reasoning、回复文本和 tool arguments，都不能作为 URL 的合法来源；当前 StepSearch MCP 返回的非结构化文本也不会被当成可信来源。
 - `TurnToolPolicy` 是运行时按固定规则执行的检查：
   - ReAct、Plan、Team 都必须分别传入用户提交的原话和展开后的执行内容，不能让 planner / worker 拆出来的“搜索”子任务自己拿到联网权限。
@@ -229,6 +233,7 @@ OAuth 与 MCP 协议版本独立，默认 2025-03-26，也支持显式固定 202
   - 有合法来源的 URL 先只开放导航；导航成功后只获得读取当前页的权限，读取到的内容不会带来新的 URL 授权；交互类工具必须有用户顶层原话的明确授权。
   - shared Chrome 是否真的处于 shared 模式、当前页是不是 Hao CLI 打开的，都从 `BrowserSession` 读出来，每轮交给策略；不是 Hao CLI 打开的标签页，只有用户明确要求时才开放只读，导航、写入、关闭一律直接拒绝；导航结果里完整的 `# Pages` 列表在放回对话前会裁成只含单个页面的简短回执。
   - 策略检查发生在 StepSearch、内置 SearchProvider / WebFetcher 和 Chrome / MCP 路由之前，被拒绝后不能借备用路径绕过。
+  - `execute_command` 里的陌生网址看这个入口谁能点头（`ToolRegistry.unknownUrlApprover()`）：交互式命令行弹框问用户（`USER`）；`-p`、Runtime API、SDK 只执行启动时逐字列出的命令，容器模式执行任意命令，都算启动时已经定好，不再另查网址（`LAUNCH_OPTIONS`）；其他入口默认 `NOBODY`，以 `UNGROUNDED_URL` 拒绝，评测的 `BenchmarkToolRegistry` 就是这种。用户说了“不要联网”时，联网命令在哪个入口都拒绝。
 - StepSearch 优先：通过 `TurnToolPolicy` 检查后，如果当前 provider=`step`、model 以 `step-3.7-flash` 开头，并且自动或显式配置的 `mcp__step_search__web_search` / `mcp__step_search__web_fetch` 已注册，内置 `web_search` / `web_fetch` 会先转给 StepSearch MCP；MCP 还没就绪或返回不可用的结果时，退回原来的实现。
 - 本地的“当前项目/当前 README/当前文件/当前代码”属于代码库任务，应该用 `glob_files` / `grep_code` / `read_file`，而不是联网工具。
 - 需要 JS 渲染的页面改用 Chrome DevTools MCP
@@ -547,7 +552,7 @@ DEEPSEEK_API_KEY=your_deepseek_api_key_here   # 默认 provider
 
 不覆盖：真实 LLM 联调、真实 MCP server 联调、终端上完整的手工体验。
 
-完整测试类列表：CliCommandParserTest / MainBrowserCommandTest / PlanReviewInputParserTest / MainInputNormalizationTest / ExecutionPlanTest / MemoryEntryTest / SessionMemoryCompactorTest / AutoCompactionManagerTest / ToolResultClearerTest / ExternalContextTrackerTest / ConversationHistoryCompactorTest / LongTermMemoryTest / MemoryRetrieverTest / MemoryManagerTest / ExplicitMemoryHintsTest / ContextProfileTest / PlanExecuteAgentTest / AgentMemoryHintTest / AgentWebSearchDecisionTest / AgentRoleTest / AgentMessageTest / AgentOrchestratorTest / SearchResultTest / NetworkPolicyTest / HtmlExtractorTest / WebFetcherTest / SearchProviderFactoryTest / ZhipuSearchProviderTest / CodeSearchGoldenSetTest / ApprovalPolicyTest / ApprovalResultTest / HitlToolRegistryTest / TerminalHitlHandlerTest / ToolRegistryTest / TurnToolPolicyTest / TurnToolPolicyMemoryGuardTest / CommandSandboxDetectorTest / BubblewrapArgumentsTest / BrowserSessionTest / BrowserConnectivityCheckTest / SensitivePagePolicyTest / BrowserGuardTest / McpSchemaSanitizerTest / McpConfigLoaderTest / JsonRpcClientTest / McpToolBridgeTest / McpResourceCacheTest / AtMentionParserTest / AtMentionExpanderTest / AtMentionCompleterTest / NotificationRouterTest / PathGuardTest / CommandGuardTest / AuditLogTest / SkillFrontmatterParserTest / SkillRegistryTest / SkillStateStoreTest / SkillBuiltinExtractorTest / SkillIndexFormatterTest / LoadSkillToolTest / LoadSkillSameTurnTest / CompactorIgnoresInternalUserMessagesTest / SkillCommandHandlerTest / BetterHarnessOptionsTest / BetterHarnessEvidenceCollectorTest / BetterHarnessRunnerTest
+完整测试类列表：CliCommandParserTest / MainBrowserCommandTest / PlanReviewInputParserTest / MainInputNormalizationTest / ExecutionPlanTest / MemoryEntryTest / SessionMemoryCompactorTest / AutoCompactionManagerTest / ToolResultClearerTest / ExternalContextTrackerTest / ConversationHistoryCompactorTest / LongTermMemoryTest / MemoryRetrieverTest / MemoryManagerTest / ExplicitMemoryHintsTest / ContextProfileTest / PlanExecuteAgentTest / AgentMemoryHintTest / AgentWebSearchDecisionTest / AgentRoleTest / AgentMessageTest / AgentOrchestratorTest / SearchResultTest / NetworkPolicyTest / HtmlExtractorTest / WebFetcherTest / SearchProviderFactoryTest / ZhipuSearchProviderTest / CodeSearchGoldenSetTest / ApprovalPolicyTest / ApprovalResultTest / HitlToolRegistryTest / UnknownUrlApprovalTest / TerminalHitlHandlerTest / ToolRegistryTest / TurnToolPolicyTest / TurnToolPolicyMemoryGuardTest / CommandSandboxDetectorTest / BubblewrapArgumentsTest / BrowserSessionTest / BrowserConnectivityCheckTest / SensitivePagePolicyTest / BrowserGuardTest / McpSchemaSanitizerTest / McpConfigLoaderTest / JsonRpcClientTest / McpToolBridgeTest / McpResourceCacheTest / AtMentionParserTest / AtMentionExpanderTest / AtMentionCompleterTest / NotificationRouterTest / PathGuardTest / CommandGuardTest / AuditLogTest / SkillFrontmatterParserTest / SkillRegistryTest / SkillStateStoreTest / SkillBuiltinExtractorTest / SkillIndexFormatterTest / LoadSkillToolTest / LoadSkillSameTurnTest / CompactorIgnoresInternalUserMessagesTest / SkillCommandHandlerTest / BetterHarnessOptionsTest / BetterHarnessEvidenceCollectorTest / BetterHarnessRunnerTest
 
 ## 从 AGENTS.md 迁入的细节（2026-09-24）
 
@@ -642,7 +647,7 @@ Agnes 的 provider 名为 `agnes`，默认 Base URL 是 `https://apihub.agnes-ai
 ### Web + 浏览器细节
 
 - 每轮 system prompt 会注入当前日期和时区，用来理解相对日期；不会根据“最新/当前/今天”这类关键词自动预先联网检索。只有顶层用户目标明确时，模型才能选联网工具；用户明确要求不要联网时，以用户为准。
-- 当前顶层输入只是一个裸标题、主题或摘录，没有动作、问题或目标时，由提示词要求模型先澄清；带明确标题标记时，代码层在本轮禁用联网工具（照样列出，调用时拒绝）。不能自己猜 URL。
+- 当前顶层输入只是一个裸标题、主题或摘录，没有动作、问题或目标时，由提示词要求模型先澄清，代码不猜输入像不像标题。不能自己猜 URL。
 - 用户明确要求查找但没给 URL 时，先 `web_search`，再根据结果继续。`web_fetch` 和浏览器导航的 URL 只能来自两处：用户实际提交的顶层原话（不含 `@path` 或 MCP resource 展开出来的正文），或本执行分支里成功完成的 `web_search` 返回的结构化 `discoveredUrls`。搜索正文、snippet、query 回显、错误提示、`web_fetch` 正文、浏览器导航/快照/网络请求列表、普通本地工具输出、模型的 reasoning / 回复 / tool arguments，都不能扩充 URL 授权；当前 StepSearch MCP 返回的非结构化文本也不会被当成可信的 URL 来源。
 - 运行时的 `TurnToolPolicy` 覆盖 ReAct / Plan / Team，在 StepSearch、内置 Web provider 或 MCP / Chrome 路由之前执行；Plan 审阅时的补充要求会重建策略。Plan 并行任务和 Team worker 各用一份独立的策略副本，新发现的 URL 不能跨分支共享；只有 DAG 里声明了依赖的后续任务，才会继承前置分支按类型记录的 `web_search` URL 凭据，不会从任务回复文本里重新提取。有合法来源的 URL 只开放导航，导航成功后只获得读取当前页的权限；读取到的内容不会带来新的 URL 授权，点击、填写等交互仍需要用户顶层原话明确授权。shared Chrome 的状态必须每轮从真实的 `BrowserSession` 读取；不是 Hao CLI 创建的标签页，只有用户明确要求时才能只读，Agent 不能导航、改写或关闭它们；导航结果不能把完整的标签页列表放回对话。被策略拒绝后，不能换工具或换 provider 绕过。
 - “当前项目/当前 README/当前文件/当前代码”这类说法属于本地上下文任务，通常应由模型选择 `glob_files` / `grep_code` / `read_file`，而不是联网工具。
@@ -713,6 +718,7 @@ Seatbelt profile 额外放行了对根目录 "/" 本身的读取（literal，只
 - auto 模式（`/hitl default`，启动默认）：
   - 读写文件直接执行
   - `execute_command` 先交给 `LlmApprovalClassifier` 审查：用当前供应商发一个关闭思考的小请求，可用 `HAOCLI_AUTO_CLASSIFIER_MODEL` 换模型。通过就执行，并写一条 `auto-classifier` 审计记录
+  - 命令里有陌生网址时不审查，直接弹框问用户（ask 模式也一样），只能批准这一次
   - 没通过、审查出错（超时、异常、返回的不是约定格式的 JSON、参数超过 32000 字符、没有可用的审查模型），以及 `revert_turn`、所有 `mcp__*` 工具、改动敏感页面，都直接以 `[AUTO]` 开头的失败结果还给模型，不弹确认框
   - 同一轮里连续被拦 3 次（`AUTO_ESCALATE_AFTER`）才转成人工确认；有一次通过或用户输入新一轮（`startAutoReviewTurn`）就重新计数
   - 审查只看用户本轮原话、工具名和参数，不看工具结果；审查出错时绝不放行；“通过”的结论只在同一个请求里复用；审查之后 PathGuard、CommandGuard 照常检查

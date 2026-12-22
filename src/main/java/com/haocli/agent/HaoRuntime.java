@@ -157,7 +157,7 @@ public final class HaoRuntime {
             hooks.forEach(hook -> all.add(adapt(hook)));
             return all;
         });
-        AgentLoop.Turn turn = new AgentLoop.Turn(model, TurnToolPolicy.forExplicitTask(task), null, AgentLoop.Host.STREAMED,
+        AgentLoop.Turn turn = new AgentLoop.Turn(model, TurnToolPolicy.fromUserInput(task), null, AgentLoop.Host.STREAMED,
                 profile::compressionTriggerTokens, events, limits);
 
         AgentLoop.Result result = loop.run(turn);

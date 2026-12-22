@@ -319,7 +319,7 @@ final class AgentLoop {
                     // 工具执行前整批发完开始事件：终端收到第一条就收尾本轮流式显示（避免按行缓冲的文字
                     // 被审批提示“跨过”造成错位），收到最后一条时把放行的调用按工具名分组显示。
                     emitToolCallsStarted(turn, response.toolCalls(),
-                            turn.toolPolicy().visibleToolCalls(response.toolCalls(), toolExposure));
+                            turn.toolPolicy().visibleToolCalls(toolRegistry, response.toolCalls(), toolExposure));
 
                     turn.checkpoints().beforeTools().run();
                     List<ToolExecutionResult> executedResults =

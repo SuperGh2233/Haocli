@@ -161,11 +161,13 @@ public final class LanternaRenderer implements Renderer {
         boolean perCallOnly = request.forcePerCall()
                 || (request.sensitiveNotice() != null && !request.sensitiveNotice().isBlank());
         if (request.permanentAllowProposal() == null || perCallOnly) {
+            // 对话框默认选中第一个按钮：有陌生网址时把“拒绝”放第一个，误按回车不会放行
+            boolean yesFirst = request.enterApproves();
             MessageDialogButton button = new MessageDialogBuilder()
                     .setTitle(title)
                     .setText(body + "\n\n[Yes] 批准  [No] 拒绝  [Cancel] 跳过")
-                    .addButton(MessageDialogButton.Yes)
-                    .addButton(MessageDialogButton.No)
+                    .addButton(yesFirst ? MessageDialogButton.Yes : MessageDialogButton.No)
+                    .addButton(yesFirst ? MessageDialogButton.No : MessageDialogButton.Yes)
                     .addButton(MessageDialogButton.Cancel)
                     .build()
                     .showDialog(gui);
