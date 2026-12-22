@@ -61,7 +61,8 @@ def arm_rows(arm, order):
                           status='SKIPPED' if k in skipped else end.get('status'), reason=end.get('reason'),
                           requests=len(rows),
                           overflows=sum(e['event'] == 'overflow' and e['data']['task'] == k for e in events),
-                          collapses=sum(c['trigger'] == 'context_collapse' for c in ctx),
+                          collapses=sum(c['trigger'] == 'context_collapse' for c in ctx)
+                          + sum(e['event'] == 'sticky' and e['data']['task'] == k and e['data']['added'] > 0 for e in events),
                           snips=sum(c['trigger'] == 'snip' for c in ctx),
                           summaries=sum(bool(c['summarized']) for c in ctx),
                           emergencies=sum(c['trigger'] == 'emergency' for c in ctx),
@@ -85,7 +86,7 @@ def main(out):
         tasks += t
         traces += r
     summary = {}
-    for arm in 'ABC':
+    for arm in arms:
         rows = [t for t in tasks if t['arm'] == arm]
         inp = sum(t['input'] for t in rows)
         cached = sum(t['cached'] for t in rows)

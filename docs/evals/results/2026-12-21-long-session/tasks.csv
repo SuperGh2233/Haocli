@@ -35,3 +35,15 @@ A,11,False,requirementOne|requirementTwo,PARTIAL,context_overflow,0,1,0,0,0,0,,0
 A,09,False,continuesSequenceWhenAnExistingSessionIsReopened(Path)|requirementOne,PARTIAL,context_overflow,0,1,0,0,0,0,,0,283748,0,0,0,0,0
 A,02,False,keyParamFallsBackToTruncatedRawArgumentsForUnknownToolsAndBadJson|requirementOne|requirementTwo,PARTIAL,context_overflow,0,1,0,0,0,0,,0,301731,0,0,0,0,0
 A,10,False,subsequentCompactionRetainsReferencesButUsesLatestTaskStates|requirementOne,PARTIAL,context_overflow,0,1,0,0,0,0,,0,319631,0,0,0,0,0
+D,01,False,narrowLayoutsPreserveNamesAndFitEveryLine(int)[2]|wrapsMultilineNotesWithoutLosingCharactersOrColours|alignsChineseAndAnsiCellsByDisplayColumns|requirementOne,PARTIAL,output_truncated,9,0,0,0,0,0,,0,31944,32659,236497,208384,15950,6.98
+D,07,True,,COMPLETED,null,3,0,0,0,0,0,1,0,57858,58472,175949,151296,1696,2.50
+D,06,True,,COMPLETED,null,3,0,0,0,0,0,1,0,77919,78531,238420,217856,1082,2.13
+D,12,True,,COMPLETED,null,3,0,0,0,0,0,1,0,103134,103768,317776,292608,1291,2.62
+D,03,True,,COMPLETED,null,3,0,0,0,0,0,1,0,127394,128039,396097,369920,526,2.59
+D,08,True,,COMPLETED,null,3,0,0,0,0,0,1,0,152600,153237,471131,446464,1720,2.94
+D,04,True,,COMPLETED,null,3,0,0,0,0,0,1,0,178947,179575,552548,526080,2399,3.38
+D,05,True,,COMPLETED,null,5,0,1,0,0,0,4,0,201077,199706,964989,595456,4576,29.02
+D,11,True,,COMPLETED,null,4,0,0,0,0,0,1,0,229707,162138,683715,654336,2922,3.93
+D,09,True,,COMPLETED,null,3,0,0,0,0,0,1,0,248416,180872,575711,555264,597,2.46
+D,02,True,,COMPLETED,null,3,0,0,0,0,0,1,0,268143,200581,638056,616704,1578,2.90
+D,10,True,,COMPLETED,null,4,0,1,0,0,0,1,0,290758,137525,614426,458496,4875,13.40

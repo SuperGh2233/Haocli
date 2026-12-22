@@ -169,7 +169,7 @@ public final class Chain extends MagpieClient {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 5 || !List.of("A", "B", "C").contains(args[0])
+        if (args.length != 5 || !List.of("A", "B", "C", "D").contains(args[0])
                 || !List.of("dry", "live").contains(args[1])) throw new IllegalArgumentException();
         var client = new Chain(args);
         String arm = args[0];
@@ -182,9 +182,16 @@ public final class Chain extends MagpieClient {
         c.restoreHistory(JSON.treeToValue(spec.path("system"), Message.class), List.of(), "chain", 0L);
         int w = client.window;
         int trigger = w - Math.min(20_000, w / 4) - Math.min(13_000, w / 8);
+        // D keeps one instance for the whole session so its replaced set survives across tasks.
+        var sticky = new StickyOldestFirst(row -> {
+            var data = new LinkedHashMap<String, Object>(row);
+            data.put("task", client.task);
+            client.log("sticky", data);
+        });
         var loop = new AgentLoop(registry, c, () -> {
             var hooks = new ArrayList<>(DefaultTurnHooks.create(f, registry));
             if ("B".equals(arm)) hooks.add(new OldestFirst());
+            if ("D".equals(arm)) hooks.add(sticky);
             return hooks;
         });
         for (JsonNode taskSpec : spec.path("tasks")) {
